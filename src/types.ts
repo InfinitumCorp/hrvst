@@ -50,6 +50,22 @@ export type CaptureStatus = "captured" | "refined" | "excluded" | "deleted";
 export type PacketStatus = "draft" | "private" | "listed" | "retired";
 export type MissionStatus = "open" | "claimed" | "submitted" | "accepted" | "rejected" | "cancelled";
 
+/**
+ * A photo attached to a capture, after its metadata was stripped. The bytes are kept apart from the
+ * board; this is what the board shows. digest is the SHA-256 of the stored bytes, so a buyer can check
+ * the file they received.
+ */
+export interface PhotoRef {
+  type: "image/jpeg" | "image/png";
+  bytes: number;
+  width: number;
+  height: number;
+  digest: string;
+  /** What was taken out of the file before it was kept. */
+  removed: string[];
+  addedAt: string;
+}
+
 export interface Capture extends Details {
   id: string;
   owner: string;
@@ -63,6 +79,7 @@ export interface Capture extends Details {
   redactions: string[];
   excludedReason?: string;
   area?: Area;
+  photo?: PhotoRef;
 }
 
 export interface Packet extends Details {
@@ -77,6 +94,7 @@ export interface Packet extends Details {
   proof: string;
   previousProof: string | null;
   area?: Area;
+  photo?: PhotoRef;
   createdAt: string;
   expiresAt: string;
   priceCredits: number;
@@ -126,6 +144,8 @@ export interface Listing {
   tags: string[];
   severity?: number;
   area?: Area;
+  /** The packet comes with a photo, delivered with the licence. */
+  hasPhoto?: boolean;
   quality: number;
   permittedUses: string[];
   priceCredits: number;

@@ -117,6 +117,21 @@ How it behaves:
 
 In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV.
 
+## Photos
+
+A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
+- **Metadata is stripped twice.**
+  - The web app redraws the picture on the device, at most 1600 pixels a side, so the camera's metadata never leaves the phone.
+  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
+  - The capture's `photo` lists what was removed, along with the size and a SHA-256 of the stored file.
+- **The person confirms what is in it.** HRVST cannot see faces, number plates or screens, so the owner must confirm there are none (`confirmClear`). Restricted places take no photo at all.
+- **It travels with the packet.** The photo adds 0.02 quality, the listing shows `hasPhoto`, and the market filters with `withPhoto=1`.
+- **Who can fetch it.** The licensee fetches it at `GET /v1/grants/:id/photo` and can check it against the digest. The owner sees theirs at `GET /v1/captures/:id/photo`.
+- **How it is served.** Images are never cached, are sandboxed, and are only ever served as images.
+- **Removing.** `DELETE /v1/captures/:id/photo` removes a photo before refining.
+- **Export and erase.** The export includes the files. Erasing deletes them, except a photo a buyer already paid for.
+- **Limit.** At most 50 photos per person.
+
 ## App usage sharing (opt-in)
 
 Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.
