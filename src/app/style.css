@@ -75,3 +75,5 @@ label.check input { width: auto; min-height: 0; margin-top: 4px; }
 .qa { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .qa dt { color: var(--muted); }
 .qa dd { margin: 0; }
+label.inline { display: flex; gap: 8px; align-items: flex-start; color: var(--fg); }
+label.inline input { width: auto; min-height: 0; margin-top: 4px; }

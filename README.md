@@ -103,6 +103,53 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 - **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
 - **Turned down.** Turning a submission down drops its answers.
 
+## App usage sharing (opt-in)
+
+Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.
+
+**What is kept.** An event name, the minute it happened, and at most 8 small properties:
+- Keys made of identity or location words are dropped: email, phone, name, address, IP, coordinates, device, user or session ID, and the like.
+- Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
+- No IP address or browser string is stored.
+- Raw events are kept for 30 days, at most 5,000 per person, then pruned hourly.
+
+**What the person can do.**
+- See per app what is kept.
+- Read a summary: active days, sessions (a 30-minute gap starts a new one), median session length, and top actions.
+- Turn a summary of at least 20 actions into a packet. It becomes a refined capture of the new `digital` kind, part of the proof chain, kept or sold like any other packet, with the usual 85% share.
+- Turn sharing off. This deletes everything kept for that app.
+- Export and erase cover usage too.
+
+**Group reports.** A person who shares from an app can also say yes to pooling (`POST /v1/usage/consents/:app/pool { pooled }`). This is a second, separate consent.
+- `GET /v1/usage/cohorts` lists apps with at least 10 pooled people active in the window. Smaller groups are not mentioned.
+- `POST /v1/usage/cohorts/:app/buy { days?, buyer? }` sells a report holding only group figures:
+  - people, rounded down to a multiple of 5;
+  - median active days, sessions and session length;
+  - for each action, the share of people who used it (only actions at least 10 people used).
+- The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
+
+**Who can never take part.** Defense products (AETHER, E(O)N, Infinitum Defense) and the VEIL / Tor apps are refused by name and by pattern.
+
+| Method | Path | |
+|---|---|---|
+| GET | `/v1/usage` | the person's consents and, per app, how many events are kept |
+| POST | `/v1/usage/consents` | `{ app }`: switch sharing on for an app |
+| POST | `/v1/usage/consents/:app/pool` | `{ pooled }`: join or leave group reports for that app |
+| GET | `/v1/usage/cohorts?days=` | group reports on sale (10+ people only) |
+| POST | `/v1/usage/cohorts/:app/buy` | `{ days?, buyer? }`: buy one; a service may name the buyer |
+| POST | `/v1/usage/consents/:app/revoke` | switch it off; deletes that app's events |
+| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch; `403` without consent |
+| GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
+| POST | `/v1/usage/package` | `{ app, days? }`: make a packet from the summary (`409` under 20 actions) |
+
+These calls take only a person's Cumulus ID token; the service token cannot opt anyone in.
+
+**Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated, exact). Only those get CORS headers, and only on `/v1/usage/`.
+
+**For app teams.** Copy `src/collector/hrvst-usage.js` into the app, and add the HRVST origin to the app's CSP `connect-src`.
+- `HRVSTUsage.init({ app, endpoint, token })` gives `track(name, props)`, which does nothing until the person opts in.
+- `renderToggle(el)` draws the opt-in switch, in English and Russian. Call `enable()` only from the person's own click.
+
 ## Activity
 
 Each person has an activity feed in their board (`activity`, newest first, latest 50). It covers:
