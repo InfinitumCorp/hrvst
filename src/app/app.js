@@ -232,6 +232,40 @@
     return out;
   }
 
+  const ACTIVITY = {
+    sold: "Your packet at {title} sold. You earned {n} credits.",
+    packet_expired: "Your packet at {title} expired and left the market.",
+    mission_claimed: "Someone claimed your mission \"{title}\".",
+    mission_released: "Your mission \"{title}\" was given back and is open again.",
+    mission_submitted: "A submission arrived for \"{title}\". Preview it in Missions.",
+    mission_lapsed: "\"{title}\" passed its deadline and was cancelled.",
+    submission_accepted: "Your submission for \"{title}\" was accepted. You earned {n} credits.",
+    submission_rejected: "Your submission for \"{title}\" was turned down.",
+    claim_cancelled: "\"{title}\" was cancelled after your claim went 7 days without a submission.",
+  };
+  const seenKey = () => `hrvst:seen:${me}`;
+  const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
+
+  function renderActivity() {
+    const items = board.activity || [];
+    const last = seenAt();
+    const fresh = items.filter((a) => a.at > last).length;
+    const badge = $("activity-new");
+    badge.textContent = String(fresh);
+    badge.hidden = !fresh;
+    fill($("activity"), items.map((a) => h("li", { class: a.at > last ? "item fresh" : "item" },
+      h("p", {}, t(ACTIVITY[a.kind] || a.kind, { title: a.title, n: a.credits ?? 0 })),
+      h("div", { class: "meta" }, when(a.at)),
+    )), t("Nothing has happened yet."));
+  }
+
+  function markActivitySeen() {
+    const newest = board && board.activity && board.activity[0];
+    if (!newest) return;
+    try { localStorage.setItem(seenKey(), newest.at); } catch { /* private mode: the badge comes back next visit */ }
+    $("activity-new").hidden = true;
+  }
+
   function renderCredits() {
     $("balance").textContent = String(board.balances[me] ?? 0);
     const sales = [...salesByPacket().values()];
@@ -250,6 +284,7 @@
       renderMissions();
       renderPurchases();
       renderCredits();
+      renderActivity();
       await renderMarket();
     } catch (e) {
       status(e.message, true);
@@ -268,6 +303,7 @@
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
     $("mission-place").replaceChildren(...PLACES.filter(([v]) => !RESTRICTED.has(v)).map(([v, label]) => h("option", { value: v }, t(label))));
     for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => showTab(b.dataset.tab));
+    document.querySelector('[data-tab="activity"]').addEventListener("click", () => setTimeout(markActivitySeen, 1500));
 
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();

@@ -32,6 +32,7 @@
       <button type="button" data-tab="missions">Missions</button>
       <button type="button" data-tab="purchases">Purchases</button>
       <button type="button" data-tab="credits">Credits</button>
+      <button type="button" data-tab="activity">Activity <span id="activity-new" class="badge" hidden></span></button>
     </nav>
 
     <section data-panel="silo" class="panel">
@@ -105,6 +106,12 @@
       <h2>Purchases</h2>
       <ul id="purchases" class="list"></ul>
       <div id="delivery" class="delivery" hidden></div>
+    </section>
+
+    <section data-panel="activity" class="panel" hidden>
+      <h2>Activity</h2>
+      <p class="muted">What happened to your packets and missions. Nobody else is named here.</p>
+      <ul id="activity" class="list"></ul>
     </section>
 
     <section data-panel="credits" class="panel" hidden>

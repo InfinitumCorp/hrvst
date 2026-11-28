@@ -37,6 +37,7 @@ test("every string the app shows has a Russian translation", () => {
   const keys = new Set<string>();
   for (const m of app.matchAll(/\bt\(\s*(["'])((?:(?!\1).)+)\1/g)) keys.add(m[2]!);
   for (const m of app.matchAll(/\["\w+", "([^"]+)"\]/g)) keys.add(m[1]!); // place names
+  for (const m of app.matchAll(/^ {4}\w+: "((?:[^"\\]|\\.)+)",$/gm)) keys.add(JSON.parse(`"${m[1]}"`)); // activity lines
   assert.ok(keys.size > 50, `found ${keys.size} strings`);
 
   const html = read("index.html").replace(/<script[\s\S]*?<\/script>/g, "").replace(/<title>[\s\S]*?<\/title>/, "");
