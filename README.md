@@ -151,6 +151,10 @@ The price and availability checklists have a `barcode` field: a GTIN (EAN-8, UPC
 
 In the web app, the field has a "Scan" button where the browser has a built-in barcode detector (Chrome on Android and macOS). The person takes or picks a picture, the code is read on the device, and only the digits go into the field; the picture is never sent. Elsewhere the digits are typed.
 
+### Noise meter
+
+The environment checklist has a **Loudness (dB, approximate)** field. In the app, **Measure for 5 seconds** listens through the microphone, works out an average level on the phone, and puts the number in the field. The sound is never recorded or sent: only the number leaves the device, and the microphone is released when the 5 seconds are over. Phone microphones are not calibrated, so the figure is a rough guide (about ±10 dB). People can also type a figure or leave it empty.
+
 ## Missions for several people
 
 A buyer who wants the same thing seen by several people sends `copies` (2 to 20) with `POST /v1/missions`. The answer is `{ batch, missions }`: one ordinary mission per copy, each carrying `batch: { id, index, size }`.

@@ -75,6 +75,7 @@
     openCounters: "Open tills or counters",
     waitMinutes: "Wait in minutes",
     level: "Level",
+    loudnessDb: "Loudness (dB, approximate)",
   };
   const FACT_OPTION = {
     trip: "trip or fall",
@@ -135,6 +136,52 @@
     });
     return h("span", { class: "scan" }, file, h("button", { type: "button", onclick: () => file.click() }, t("Scan")));
   }
+  /**
+   * "Measure": listen through the microphone for 5 seconds and put an approximate loudness in dB into
+   * the field. The sound is analysed on this device and never recorded or sent; only the number goes
+   * into the field. The microphone is released as soon as the 5 seconds are over. Phone microphones are
+   * not calibrated, so the figure is a rough guide (about ±10 dB). Hidden where the browser has no
+   * microphone access.
+   */
+  function meterButton(input) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.AudioContext) return null;
+    const button = h("button", { type: "button" }, t("Measure for 5 seconds"));
+    button.addEventListener("click", async () => {
+      let stream = null;
+      let ctx = null;
+      button.disabled = true;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 2048;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const buf = new Float32Array(analyser.fftSize);
+        const levels = [];
+        const until = Date.now() + 5000;
+        status(t("Listening for 5 seconds… nothing is recorded."));
+        while (Date.now() < until) {
+          await new Promise((r) => setTimeout(r, 100));
+          analyser.getFloatTimeDomainData(buf);
+          let sum = 0;
+          for (const x of buf) sum += x * x;
+          levels.push(Math.sqrt(sum / buf.length));
+        }
+        const rms = Math.sqrt(levels.reduce((a, x) => a + x * x, 0) / Math.max(1, levels.length));
+        // Full scale taken as about 94 dB SPL, the usual reference for phone microphones.
+        const db = Math.round(Math.min(130, Math.max(20, 20 * Math.log10(Math.max(rms, 1e-6)) + 94)));
+        input.value = String(db);
+        status(t("About {db} dB, measured on this device. Phone microphones are a rough guide.", { db }));
+      } catch (e) {
+        status(e && e.name === "NotAllowedError" ? t("Microphone not allowed. Type a figure instead, or leave it empty.") : e.message, true);
+      } finally {
+        if (stream) for (const track of stream.getTracks()) track.stop();
+        if (ctx) ctx.close().catch(() => {});
+        button.disabled = false;
+      }
+    });
+    return h("span", { class: "scan" }, button);
+  }
   /** The checklist fields per category, fetched once from the server. */
   let checklists = null;
   /** Inputs for one category's checklist; read() returns only what was filled in. */
@@ -147,7 +194,7 @@
       else if (f.kind === "number") input = h("input", { type: "number", min: f.min, max: f.max, step: f.whole ? 1 : "any", inputmode: f.whole ? "numeric" : "decimal" });
       else if (f.kind === "gtin") input = h("input", { type: "text", inputmode: "numeric", maxlength: 20, autocomplete: "off" });
       else input = h("input", { type: "text", maxlength: f.maxLength });
-      return { f, input, el: h("label", {}, factLabel(f.key), input, f.kind === "gtin" ? scanButton(input) : null) };
+      return { f, input, el: h("label", {}, factLabel(f.key), input, f.kind === "gtin" ? scanButton(input) : f.key === "loudnessDb" ? meterButton(input) : null) };
     });
     return {
       el: inputs.length ? h("div", { class: "row facts" }, inputs.map((x) => x.el)) : null,
