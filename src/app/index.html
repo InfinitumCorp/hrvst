@@ -166,7 +166,9 @@
           <label>Reward (credits) <input name="rewardCredits" type="number" min="1" max="1000000" step="1" required value="50"></label>
           <label>Kind of place <select name="placeClass" id="mission-place"></select></label>
           <label>Deadline in days (optional) <input name="deadlineDays" type="number" min="1" max="90" step="1" placeholder="none"></label>
+          <label>How many people (1 to 20) <input name="copies" type="number" min="1" max="20" step="1" value="1"></label>
         </div>
+        <p class="muted">With more than one, each person can take one copy, and the reward is held for every copy: reward × people.</p>
         <label>Questions for the contributor (optional, up to 10, one per line)
           <textarea name="questions" rows="4" maxlength="3000" placeholder="Is there a step-free entrance? (yes/no)
 How many steps at the main door? (number)

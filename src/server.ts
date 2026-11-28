@@ -487,7 +487,8 @@ export function createHrvstServer(
 
       if (resource === "missions" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        return saved(201, store.missionFor(store.postMission({
+        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : Number(body.copies);
+        const input = {
           buyer: ownerFor(who, body.buyer),
           title: String(body.title ?? ""),
           brief: String(body.brief ?? ""),
@@ -495,7 +496,11 @@ export function createHrvstServer(
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
           questions: body.questions,
-        }), actor));
+        };
+        // Several copies come back as { batch, missions }; one stays the mission itself, as before.
+        if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
+        const missions = store.postMissionBatch(input, copies);
+        return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
       }
 
       if (resource === "missions" && id && action === "submission" && req.method === "GET") return json(res, 200, store.submissionPreview(id, actor));

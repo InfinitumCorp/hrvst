@@ -113,6 +113,9 @@ function sha256Bytes(value: Buffer): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/** The most copies one mission can be posted in. */
+export const MISSION_MAX_COPIES = 20;
+
 /** How far back a capture sent late may say it was seen. */
 export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -631,6 +634,30 @@ export class HrvstBackend {
     return mission;
   }
 
+  /**
+   * The same mission for several people at once ("I need 10 observations of supermarket queues"). Each
+   * copy is an ordinary mission with its own held reward, so claiming, answering, accepting and lapsing
+   * work as for one; they share a batch so one person can take only one copy at a time.
+   */
+  postMissionBatch(input: Parameters<HrvstBackend["postMission"]>[0], copies: number): Mission[] {
+    if (!Number.isInteger(copies) || copies < 2 || copies > MISSION_MAX_COPIES) {
+      throw new HrvstError(`copies must be a whole number from 2 to ${MISSION_MAX_COPIES}`);
+    }
+    const buyer = input.buyer.trim();
+    const total = Math.round(input.rewardCredits) * copies;
+    if (Number.isFinite(total) && (this.balances.get(buyer) ?? 0) < total) {
+      throw new HrvstError(`buyer cannot cover ${copies} rewards (${total} credits)`);
+    }
+    const batch = nid("bat");
+    const missions: Mission[] = [];
+    for (let i = 0; i < copies; i++) {
+      const mission = this.postMission(input);
+      mission.batch = { id: batch, index: i + 1, size: copies };
+      missions.push(mission);
+    }
+    return missions;
+  }
+
   /** The buyer withdraws an open mission and the held reward comes back. */
   cancelMission(missionId: string, actor?: string): Mission {
     const mission = this.requireMission(missionId);
@@ -655,6 +682,12 @@ export class HrvstBackend {
     if (!owner.trim()) throw new HrvstError("owner is required");
     bounded(owner, LIMITS.id, "owner");
     if (owner === mission.buyer) throw new HrvstError("buyer cannot claim their own mission");
+    if (mission.batch) {
+      const taken = [...this.missions.values()].some((m) =>
+        m.batch?.id === mission.batch!.id && m.id !== mission.id && m.claimer === owner &&
+        (m.status === "claimed" || m.status === "submitted" || m.status === "accepted"));
+      if (taken) throw new HrvstError("you already have a copy of this mission; each copy goes to someone else", 409);
+    }
     mission.status = "claimed";
     mission.claimer = owner;
     mission.claimedAt = iso();

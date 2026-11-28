@@ -389,7 +389,23 @@
 
   function renderMissions() {
     const usable = board.packets.filter((p) => p.status === "private" || p.status === "listed");
-    fill($("missions"), board.missions.slice().reverse().map((m) => {
+    // Copies of one mission: the buyer sees each; anyone else sees one open copy with how many are left,
+    // and none once they hold a copy of their own.
+    const openLeft = new Map();
+    const holding = new Set();
+    for (const m of board.missions) {
+      if (!m.batch) continue;
+      if (m.status === "open") openLeft.set(m.batch.id, (openLeft.get(m.batch.id) || 0) + 1);
+      if (m.claimer === me && ["claimed", "submitted", "accepted"].includes(m.status)) holding.add(m.batch.id);
+    }
+    const shown = new Set();
+    const visible = board.missions.slice().reverse().filter((m) => {
+      if (!m.batch || m.buyer === me || m.status !== "open") return true;
+      if (holding.has(m.batch.id) || shown.has(m.batch.id)) return false;
+      shown.add(m.batch.id);
+      return true;
+    });
+    fill($("missions"), visible.map((m) => {
       const mineAsBuyer = m.buyer === me;
       const mineAsClaimer = m.claimer === me;
       const actions = [];
@@ -397,6 +413,10 @@
       if (m.status === "open" && !mineAsBuyer) {
         actions.push(h("button", { type: "button", onclick: () => act(t("Claim"), () => api(`/v1/missions/${m.id}/claim`, {})) }, t("Claim")));
       }
+      const batchChip = !m.batch ? null
+        : mineAsBuyer ? chip(t("copy {i} of {n}", { i: m.batch.index, n: m.batch.size }))
+        : m.status === "open" ? chip(t("{left} of {n} still open", { left: openLeft.get(m.batch.id) || 0, n: m.batch.size }))
+        : chip(t("one of {n} copies", { n: m.batch.size }));
       if (m.status === "claimed" && mineAsClaimer) {
         const pick = h("select", { "aria-label": t("Packet to submit") }, usable.map((p) => h("option", { value: p.id }, `${p.placeLabel}: ${p.observation.slice(0, 40)}`)));
         const form = m.questions ? answerForm(m.questions) : null;
@@ -429,7 +449,7 @@
       return h("li", { class: "item" },
         h("p", {}, m.title),
         m.brief ? h("p", { class: "muted" }, m.brief) : null,
-        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
+        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), batchChip, m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
         preview,
         actions.length ? h("div", { class: "actions" }, actions) : null,
       );
@@ -767,6 +787,7 @@
       act(t("Post mission"), async () => {
         const days = f.get("deadlineDays");
         const questions = parseQuestions(f.get("questions"));
+        const copies = Number(f.get("copies") || 1);
         await api("/v1/missions", {
           title: f.get("title"),
           brief: f.get("brief"),
@@ -774,6 +795,7 @@
           placeClass: f.get("placeClass"),
           ...(days ? { deadlineDays: Number(days) } : {}),
           ...(questions.length ? { questions } : {}),
+          ...(copies > 1 ? { copies } : {}),
         });
         ev.target.reset();
       });
