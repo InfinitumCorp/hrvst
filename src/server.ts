@@ -6,6 +6,7 @@ import { firmSuite } from "./firm.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
+import { purchasesCsv } from "./export-csv.ts";
 
 /** A photo comes as base64, a third larger than the file, plus a little JSON. */
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
@@ -366,6 +367,19 @@ export function createHrvstServer(
       // The checklist fields per category, for clients that build their own forms.
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
+      // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
+      if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
+        const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
+        if (!licensee) throw new HrvstError("licensee is required");
+        const csv = purchasesCsv(store.purchasesFor(licensee));
+        res.writeHead(200, {
+          ...API_HEADERS,
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": 'attachment; filename="hrvst-purchases.csv"',
+        });
+        // A byte-order mark so spreadsheet programs read Cyrillic text as UTF-8.
+        return res.end(`﻿${csv}`);
+      }
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
       if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));

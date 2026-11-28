@@ -138,6 +138,13 @@ A buyer can buy figures over many listed packets instead of reading them one by 
 - **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times shows only its count. The newest 500 packets count, never the buyer's own.
 - **Payment.** The price is 4 credits per packet. After the platform fee, each packet's owner gets an equal share per packet and an Activity line, without learning who bought.
 
+### Purchases as CSV
+
+`GET /v1/grants/export.csv` gives everything the signed-in person licensed as a spreadsheet, one row per licence. A service names the licensee with `?licensee=`. The row holds the observation, place, category, tags, urgency, times, area, follow-up thread, quality, proof and proof check. Each checklist field gets its own `fact:<field>` column. The contributor never appears.
+- **Encoding.** The file is UTF-8 with a byte-order mark, so Cyrillic opens correctly in Excel.
+- **Formula guard.** A cell starting with =, +, -, @, tab or carriage return gets a leading apostrophe, so text someone typed cannot run as a formula.
+- **Web app.** Purchases has "Download as CSV".
+
 ### Product barcodes
 
 The price and availability checklists have a `barcode` field: a GTIN (EAN-8, UPC-A, EAN-13 or GTIN-14). The server checks the check digit and keeps only the digits; spaces and hyphens are dropped. A barcode names a product, not a person, so it is not run through the privacy filter. Buyers search with `GET /v1/market?barcode=4600605027349`.
