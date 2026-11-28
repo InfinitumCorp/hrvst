@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { AddressInfo } from "node:net";
+import { HrvstBackend, getBackend } from "../src/domain.ts";
+import { checkApp, cleanProps, UsageLedger, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
+import { createHrvstServer } from "../src/server.ts";
+import { createCidVerifier } from "../src/cid.ts";
+
+const DAY = 24 * 60 * 60 * 1000;
+const MIN = 60_000;
+
+test("defense and VEIL / Tor apps can never take part, and app ids are strict", () => {
+  for (const app of ["aether", "eon", "veil", "veil-phase1", "veil-extension", "infinitum-defense", "aether-ops", "tor-start", "my-defence-tool"]) {
+    assert.throws(() => checkApp(app), /does not take part/, app);
+  }
+  for (const app of ["", "Notes", "a", "notes app", "x".repeat(50), 42]) assert.throws(() => checkApp(app), /app id/);
+  assert.equal(checkApp("cumulus-notes"), "cumulus-notes");
+  assert.equal(checkApp("storyteller"), "storyteller", "a word merely containing 'tor' is fine");
+});
+
+test("nothing is kept without consent, and turning it off deletes that app's events", () => {
+  const u = new UsageLedger();
+  assert.throws(() => u.record("cid:ada", "cumulus-notes", [{ name: "note.create" }]), /turn on usage sharing/);
+  assert.deepEqual(u.events("cid:ada"), []);
+
+  u.grant("cid:ada", "cumulus-notes");
+  u.grant("cid:ada", "cumulus-mail");
+  assert.deepEqual(u.record("cid:ada", "cumulus-notes", [{ name: "note.create" }, { name: "Bad Name" }, {}]), { accepted: 1, dropped: 2 });
+  u.record("cid:ada", "cumulus-mail", [{ name: "mail.open" }]);
+  assert.deepEqual(u.revoke("cid:ada", "cumulus-notes"), { eventsDeleted: 1 });
+  assert.equal(u.hasConsent("cid:ada", "cumulus-notes"), false);
+  assert.deepEqual(u.events("cid:ada").map((e) => e.app), ["cumulus-mail"]);
+  assert.throws(() => u.record("cid:ada", "cumulus-notes", [{ name: "note.create" }]), /turn on usage sharing/);
+});
+
+test("properties that could identify or locate someone are dropped", () => {
+  assert.deepEqual(
+    cleanProps({
+      screen: "inbox",
+      count: 3.14159,
+      dark_mode: true,
+      user_id: "u-1",
+      email: "a@b.co",
+      ip: "1.2.3.4",
+      geo_lat: 55.7,
+      device_model: "Pixel",
+      session_token: "x",
+      query: "call me on 555 123 4567",
+      ref: "order 1234567",
+      Long: "x",
+      nested: { a: 1 },
+      long_text: "y".repeat(81),
+    }),
+    { screen: "inbox", count: 3.142, dark_mode: true },
+  );
+  assert.equal(cleanProps({ email: "x" }), undefined);
+  assert.equal(cleanProps("nope"), undefined);
+  const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
+  assert.equal(Object.keys(cleanProps(many)!).length, 8);
+});
+
+test("times are rounded to the minute, odd times become now, and batches and storage are bounded", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  u.grant("cid:ada", "cumulus-notes", now);
+  u.record("cid:ada", "cumulus-notes", [
+    { name: "a", at: "2026-11-28T11:58:42.123Z" },
+    { name: "b", at: "2026-10-01T00:00:00Z" },
+    { name: "c", at: "2026-11-29T00:00:00Z" },
+    { name: "d", at: "not a date" },
+  ], now);
+  assert.deepEqual(u.events("cid:ada").map((e) => e.at), ["2026-11-28T11:58:00.000Z", ...Array(3).fill("2026-11-28T12:00:00.000Z")]);
+  assert.throws(() => u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH + 1).fill({ name: "x" }), now), /at most/);
+  assert.throws(() => u.record("cid:ada", "cumulus-notes", "x", now), /list/);
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now);
+  assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+});
+
+test("old events are pruned after 30 days", () => {
+  const u = new UsageLedger();
+  const now = Date.now();
+  u.grant("cid:ada", "cumulus-notes", now);
+  u.record("cid:ada", "cumulus-notes", [{ name: "old", at: new Date(now - 6 * DAY).toISOString() }, { name: "new" }], now);
+  assert.equal(u.prune(now + 25 * DAY), 1);
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["new"]);
+  assert.equal(u.prune(now + 31 * DAY), 1);
+  assert.deepEqual(u.events("cid:ada"), []);
+});
+
+test("the summary counts active days, sessions split by 30-minute gaps, the median session and top actions", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T20:00:00Z");
+  u.grant("cid:ada", "cumulus-notes", now);
+  const at = (iso: string, name: string) => ({ name, at: iso });
+  u.record("cid:ada", "cumulus-notes", [
+    // Day 1: one 10-minute session.
+    at("2026-11-27T09:00:00Z", "note.open"), at("2026-11-27T09:05:00Z", "note.edit"), at("2026-11-27T09:10:00Z", "note.edit"),
+    // Day 2: a 1-minute session, then 40 minutes later a 20-minute one.
+    at("2026-11-28T08:00:00Z", "search"),
+    at("2026-11-28T08:40:00Z", "note.open"), at("2026-11-28T09:00:00Z", "note.edit"),
+  ], now);
+  const s = u.summarise("cid:ada", "cumulus-notes", 7, now);
+  assert.deepEqual(
+    { events: s.events, activeDays: s.activeDays, sessions: s.sessions, median: s.medianSessionMinutes, top: s.topActions },
+    { events: 6, activeDays: 2, sessions: 3, median: 10, top: [{ name: "note.edit", count: 3 }, { name: "note.open", count: 2 }, { name: "search", count: 1 }] },
+  );
+  assert.equal(u.summarise("cid:ada", "cumulus-notes", 1, now).events, 3, "the window narrows");
+  assert.throws(() => u.summarise("cid:ada", "cumulus-notes", 31, now), /1 to 30/);
+});
+
+test("a summary becomes a packet in the person's own silo, then sells like any other", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 500, "top up");
+  s.usage.grant("cid:ada", "cumulus-notes");
+  s.usage.record("cid:ada", "cumulus-notes", Array.from({ length: 10 }, () => ({ name: "note.edit" })));
+  assert.throws(() => s.packageUsage("cid:ada", "cumulus-notes"), /not enough usage yet: 10 of 20/);
+  assert.throws(() => s.packageUsage("cid:bob", "cumulus-notes"), /turn on usage sharing/);
+  s.usage.record("cid:ada", "cumulus-notes", Array.from({ length: 15 }, (_, i) => ({ name: i % 3 ? "note.edit" : "search", props: { email: "a@b.co" } })));
+
+  const { packet, summary } = s.packageUsage("cid:ada", "cumulus-notes");
+  assert.equal(summary.events, 25);
+  assert.equal(packet.owner, "cid:ada");
+  assert.equal(packet.placeLabel, "cumulus-notes app");
+  assert.match(packet.observation, /^App usage for cumulus-notes over 14 days: active on 1 of them, 1 sessions/);
+  assert.doesNotMatch(packet.observation, /@|cid:/);
+  assert.equal(s.verifyChain().ok, true);
+
+  s.decide(packet.id, "list", 40, "cid:ada");
+  s.license(packet.id, "cid:buyer");
+  assert.equal(s.balance("cid:ada"), 34, "the contributor gets 85%");
+});
+
+test("usage is saved, exported and erased with the rest of a person's data", () => {
+  const s = new HrvstBackend();
+  s.usage.grant("cid:ada", "cumulus-notes");
+  s.usage.record("cid:ada", "cumulus-notes", [{ name: "note.edit" }]);
+  const again = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(again.usage.events("cid:ada").length, 1);
+  assert.equal(again.usage.hasConsent("cid:ada", "cumulus-notes"), true);
+
+  const old = s.toJSON() as Record<string, unknown>;
+  delete old.usage;
+  assert.deepEqual(HrvstBackend.fromJSON(old as never).usage.events("cid:ada"), []);
+
+  const exported = s.exportFor("cid:ada");
+  assert.deepEqual(exported.usage.consents.map((c) => c.app), ["cumulus-notes"]);
+  assert.equal(exported.usage.events.length, 1);
+  assert.deepEqual(s.exportFor("cid:bob").usage, { consents: [], events: [] });
+
+  s.eraseAccount("cid:ada");
+  assert.deepEqual(s.usage.overview("cid:ada"), { consents: [], apps: [] });
+});
+
+test("over HTTP: only the signed-in person can opt in and send, and only allowed origins get CORS", async () => {
+  process.env.HRVST_USAGE_ORIGINS = "https://notes.cumuluscloud.app/";
+  const people: Record<string, string> = { "t-ada": "cid:usage-ada" };
+  const verify = createCidVerifier("https://id.example", async (_url, init) => {
+    const token = String(new Headers(init?.headers).get("authorization")).replace(/^Bearer /, "");
+    const cid = people[token];
+    return new Response(JSON.stringify(cid ? { cid, username: cid } : {}), { status: cid ? 200 : 401 });
+  });
+  const server = createHrvstServer("svc", verify);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (path: string, token: string, body?: unknown, origin?: string) =>
+    fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(origin ? { origin } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  try {
+    const events = { app: "cumulus-notes", events: [{ name: "note.edit" }] };
+    assert.equal((await call("/v1/usage/events", "t-ada", events)).status, 403, "no consent yet");
+    assert.equal((await call("/v1/usage/consents", "svc", { app: "cumulus-notes" })).status, 403, "a service cannot opt a person in");
+    assert.equal((await call("/v1/usage/consents", "t-ada", { app: "veil" })).status, 403);
+    assert.equal((await call("/v1/usage/consents", "t-ada", { app: "cumulus-notes" })).status, 201);
+
+    const sent = await call("/v1/usage/events", "t-ada", events, "https://notes.cumuluscloud.app");
+    assert.equal(sent.status, 202);
+    assert.deepEqual(await sent.json(), { accepted: 1, dropped: 0 });
+    assert.equal(sent.headers.get("access-control-allow-origin"), "https://notes.cumuluscloud.app");
+    const stranger = await call("/v1/usage/events", "t-ada", events, "https://evil.example");
+    assert.equal(stranger.headers.get("access-control-allow-origin"), null, "a browser on another origin cannot read the reply");
+    assert.equal(stranger.status, 202, "CORS limits browsers, not the person's own token");
+
+    const pre = await fetch(`${base}/v1/usage/events`, { method: "OPTIONS", headers: { origin: "https://notes.cumuluscloud.app" } });
+    assert.equal(pre.status, 204);
+    assert.match(pre.headers.get("access-control-allow-headers") ?? "", /authorization/);
+
+    const overview = await (await call("/v1/usage", "t-ada")).json();
+    assert.deepEqual(overview.apps.map((a: { app: string; events: number }) => [a.app, a.events]), [["cumulus-notes", 2]]);
+    const summary = await (await call("/v1/usage/summary?app=cumulus-notes&days=7", "t-ada")).json();
+    assert.equal(summary.events, 2);
+    assert.equal((await call("/v1/usage/package", "t-ada", { app: "cumulus-notes" })).status, 409, "not enough usage yet");
+    assert.deepEqual(await (await call("/v1/usage/consents/cumulus-notes/revoke", "t-ada", {})).json(), { eventsDeleted: 2 });
+    assert.equal(getBackend().usage.events("cid:usage-ada").length, 0);
+  } finally {
+    delete process.env.HRVST_USAGE_ORIGINS;
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("the summary does not reveal times of day beyond the minute or anything from props", () => {
+  const u = new UsageLedger();
+  const now = Date.now();
+  u.grant("cid:ada", "cumulus-notes", now);
+  u.record("cid:ada", "cumulus-notes", [{ name: "note.edit", props: { screen: "secret-project" } }], now);
+  const text = JSON.stringify(u.summarise("cid:ada", "cumulus-notes", 7, now + MIN));
+  assert.doesNotMatch(text, /secret-project/);
+});
