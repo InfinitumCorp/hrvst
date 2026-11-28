@@ -33,6 +33,21 @@ export type { ArchitectSignal, Board, Capture, Delivery, Grant, Listing, Mission
 
 export type MarketSort = "newest" | "cheapest" | "quality" | "urgent";
 
+/** What one capture needs; see HrvstBackend.capture. */
+export type CaptureInput = Parameters<HrvstBackend["capture"]>[0];
+
+/** The outcome of a bulk import. Row numbers count from 1, the first data row. */
+export interface ImportResult {
+  imported: number;
+  /** New captures turned into packets (with refine). */
+  refined: number;
+  /** New captures at restricted places, kept on the device (with refine). */
+  excluded: number;
+  duplicates: number[];
+  errors: Array<{ row: number; error: string }>;
+  captureIds: string[];
+}
+
 /**
  * Narrow the market: place text, minimum quality (0 to 1), maximum price, a permitted use, a category,
  * a tag and a minimum severity; and an order ("urgent" puts the most severe first).
@@ -316,6 +331,42 @@ export class HrvstBackend {
     }
     this.captures.set(capture.id, capture);
     return capture;
+  }
+
+  /**
+   * Many captures at once, for one owner. Each row stands alone: a bad row is reported by its number and
+   * the rest go in. A row whose note and place match a capture the owner already has is skipped, so
+   * importing the same file twice adds nothing. With refine, each new capture goes through the privacy
+   * filter into a packet straight away; restricted places still stay on the device (no opt-in here).
+   */
+  importCaptures(owner: string, rows: Array<Omit<CaptureInput, "owner"> | { error: string }>, refine = false): ImportResult {
+    if (!rows.length) throw new HrvstError("nothing to import");
+    if (rows.length > 100) throw new HrvstError("at most 100 rows in one import");
+    const who = owner.trim();
+    const seen = new Set<string>();
+    for (const c of this.captures.values()) if (c.owner === who && c.status !== "deleted") seen.add(c.rawDigest);
+    const result: ImportResult = { imported: 0, refined: 0, excluded: 0, duplicates: [], errors: [], captureIds: [] };
+    rows.forEach((row, n) => {
+      const line = n + 1;
+      if ("error" in row) return void result.errors.push({ row: line, error: row.error });
+      const digest = sha256(`${who}|${String(row.note ?? "").trim()}|${row.placeLabel}`);
+      if (seen.has(digest)) return void result.duplicates.push(line);
+      try {
+        const capture = this.capture({ ...row, owner: who });
+        seen.add(capture.rawDigest);
+        result.imported++;
+        result.captureIds.push(capture.id);
+        if (refine) {
+          const done = this.refine(capture.id, false, who);
+          if (done.packet) result.refined++;
+          else result.excluded++;
+        }
+      } catch (error) {
+        if (!(error instanceof HrvstError)) throw error;
+        result.errors.push({ row: line, error: error.message });
+      }
+    });
+    return result;
   }
 
   refine(captureId: string, optedIn = false, actor?: string): { capture: Capture; packet?: Packet } {

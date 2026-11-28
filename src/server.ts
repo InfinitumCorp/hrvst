@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { coarseArea, getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details } from "./types.ts";
 import { firmSuite } from "./firm.ts";
+import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
@@ -286,6 +287,38 @@ export function createHrvstServer(
       if (resource === "firm" && req.method === "GET" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined) || undefined;
         return json(res, 200, firmSuite(owner, owner ? store.balance(owner) : undefined));
+      }
+
+      // Many captures at once: { csv } (a header line, then one capture per line) or { rows: [...] }.
+      // No areas here; an import is notes typed or exported elsewhere, not a position.
+      if (resource === "captures" && id === "import" && !action && req.method === "POST") {
+        const body = await readBody(req);
+        const owner = ownerFor(who, body.owner);
+        if (!owner) throw new HrvstError("owner is required");
+        let rows: unknown[];
+        if (typeof body.csv === "string") rows = parseCsv(body.csv);
+        else if (Array.isArray(body.rows)) rows = body.rows;
+        else throw new HrvstError("send csv text or a rows array");
+        if (rows.length > IMPORT_MAX_ROWS) throw new HrvstError(`at most ${IMPORT_MAX_ROWS} rows in one import`);
+        const prepared = rows.map((row) => {
+          try {
+            if (!row || typeof row !== "object" || Array.isArray(row)) throw new HrvstError("a row must be an object");
+            const r = row as Record<string, unknown>;
+            if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
+            const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
+            return {
+              note: String(r.note ?? ""),
+              placeLabel: String(r.placeLabel ?? ""),
+              placeClass: place(r.placeClass ?? "street"),
+              mediaKind: "note" as const,
+              ...captureDetails({ ...r, tags }),
+            };
+          } catch (error) {
+            if (error instanceof HrvstError) return { error: error.message };
+            throw error;
+          }
+        });
+        return saved(201, store.importCaptures(owner, prepared, body.refine === true));
       }
 
       if (resource === "captures" && req.method === "POST" && !id) {

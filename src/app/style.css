@@ -75,3 +75,9 @@ label.check input { width: auto; min-height: 0; margin-top: 4px; }
 .qa { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
 .qa dt { color: var(--muted); }
 .qa dd { margin: 0; }
+
+/* Bulk import: tucked away under the capture form until opened. */
+details.import { margin: 16px 0; border: 1px solid var(--line); padding: 8px 12px; }
+details.import summary { cursor: pointer; font-weight: 600; }
+details.import[open] summary { margin-bottom: 8px; }
+#import-errors .item { color: var(--error); padding: 4px 0; }
