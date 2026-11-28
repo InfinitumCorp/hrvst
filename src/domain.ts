@@ -36,6 +36,7 @@ import {
   type Grant,
   type Listing,
   type Mission,
+  type Recurrence,
   type Packet,
   type PlaceClass,
   type ProofCheck,
@@ -147,6 +148,11 @@ export const REMIND_MAX_DAYS = 90;
 export const FOLLOW_UP_ASK_GAP_MS = 7 * 24 * 60 * 60 * 1000;
 /** How far from a mission's area a submission may be when the buyer does not say. */
 export const MISSION_DEFAULT_KM = 5;
+/** A repeating mission comes back every 1 to this many days. */
+export const RECUR_MAX_EVERY_DAYS = 30;
+/** ...and at most this many times, the first included. */
+export const RECUR_MAX_TIMES = 12;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** How far back a capture sent late may say it was seen. */
 export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -412,6 +418,7 @@ export class HrvstBackend {
   captures = new Map<string, Capture>();
   packets = new Map<string, Packet>();
   missions = new Map<string, Mission>();
+  recurrences = new Map<string, Recurrence>();
   grants: Grant[] = [];
   ledger: CreditEntry[] = [];
   signals: ArchitectSignal[] = [];
@@ -759,7 +766,7 @@ export class HrvstBackend {
     area?: { lat: unknown; lon: unknown };
     /** With area: how far from it a submission may be, 1 to 50 km (default 5). */
     withinKm?: number;
-  }): Mission {
+  }, now = Date.now()): Mission {
     const questions = questionsFrom(input.questions);
     const area = input.area ? coarseArea(input.area.lat, input.area.lon) : undefined;
     if (input.withinKm !== undefined && !area) throw new HrvstError("withinKm needs an area");
@@ -787,9 +794,9 @@ export class HrvstBackend {
       rewardCredits: reward,
       placeClass: input.placeClass,
       status: "open",
-      createdAt: iso(),
+      createdAt: iso(now),
       escrowed: true,
-      ...(input.deadlineDays ? { deadline: iso(Date.now() + input.deadlineDays * 24 * 60 * 60 * 1000) } : {}),
+      ...(input.deadlineDays ? { deadline: iso(now + input.deadlineDays * DAY_MS) } : {}),
       ...(questions.length ? { questions } : {}),
       ...(area ? { area, withinKm } : {}),
     };
@@ -821,6 +828,97 @@ export class HrvstBackend {
       missions.push(mission);
     }
     return missions;
+  }
+
+  /**
+   * A mission that comes back every `everyDays` days, `times` times in all. The first occurrence is
+   * posted now; each later one is posted by the sweep when it falls due, with its own held reward, so the
+   * buyer never has more than one reward per occurrence held and pays nothing for occurrences that were
+   * never posted. Each occurrence lapses before the next one comes (its deadline is at most `everyDays`).
+   * If the buyer cannot cover a reward when it falls due, the recurrence stops and they are told.
+   */
+  postRecurring(input: Parameters<HrvstBackend["postMission"]>[0], everyDays: number, times: number, now = Date.now()): { recurrence: Recurrence; mission: Mission } {
+    if (!Number.isInteger(everyDays) || everyDays < 1 || everyDays > RECUR_MAX_EVERY_DAYS) {
+      throw new HrvstError(`everyDays must be a whole number from 1 to ${RECUR_MAX_EVERY_DAYS}`);
+    }
+    if (!Number.isInteger(times) || times < 2 || times > RECUR_MAX_TIMES) {
+      throw new HrvstError(`times must be a whole number from 2 to ${RECUR_MAX_TIMES}`);
+    }
+    if (input.deadlineDays !== undefined && input.deadlineDays > everyDays) {
+      throw new HrvstError("a repeating mission's deadline cannot be longer than the gap between occurrences");
+    }
+    const deadlineDays = input.deadlineDays ?? everyDays;
+    const mission = this.postMission({ ...input, deadlineDays }, now);
+    const recurrence: Recurrence = {
+      id: nid("rec"),
+      buyer: mission.buyer,
+      everyDays,
+      times,
+      posted: 1,
+      nextAt: iso(now + everyDays * DAY_MS),
+      status: "active",
+      template: {
+        title: mission.title,
+        brief: mission.brief,
+        rewardCredits: mission.rewardCredits,
+        placeClass: mission.placeClass,
+        deadlineDays,
+        ...(mission.questions ? { questions: mission.questions } : {}),
+        ...(mission.area ? { area: mission.area, withinKm: mission.withinKm } : {}),
+      },
+      missionIds: [mission.id],
+      createdAt: iso(now),
+    };
+    mission.series = { id: recurrence.id, index: 1, size: times };
+    this.recurrences.set(recurrence.id, recurrence);
+    return { recurrence, mission };
+  }
+
+  /** The buyer stops a repeating mission. Occurrences already posted stay as they are. */
+  stopRecurring(recurrenceId: string, actor?: string): Recurrence {
+    const recurrence = this.recurrences.get(recurrenceId);
+    if (!recurrence) throw new HrvstError("no such repeating mission", 404);
+    mustBe(actor, recurrence.buyer, "buyer");
+    if (recurrence.status !== "active") throw new HrvstError(`this repeating mission is already ${recurrence.status}`, 409);
+    this.endRecurrence(recurrence, "buyer");
+    return recurrence;
+  }
+
+  private endRecurrence(recurrence: Recurrence, reason?: Recurrence["stoppedReason"]) {
+    delete recurrence.nextAt;
+    recurrence.status = reason ? "stopped" : "done";
+    if (reason) recurrence.stoppedReason = reason;
+  }
+
+  /** Post the next occurrence of every repeating mission that has fallen due. Returns how many were posted. */
+  private postDueRecurrences(now: number): number {
+    let posted = 0;
+    for (const recurrence of this.recurrences.values()) {
+      if (recurrence.status !== "active" || !recurrence.nextAt || Date.parse(recurrence.nextAt) > now) continue;
+      const { template } = recurrence;
+      let mission: Mission;
+      try {
+        mission = this.postMission({ buyer: recurrence.buyer, ...template }, now);
+      } catch (e) {
+        if (!(e instanceof HrvstError)) throw e;
+        this.endRecurrence(recurrence, "funds");
+        this.notify(recurrence.buyer, "recurring_stopped", template.title, { credits: template.rewardCredits });
+        continue;
+      }
+      recurrence.posted++;
+      mission.series = { id: recurrence.id, index: recurrence.posted, size: recurrence.times };
+      recurrence.missionIds.push(mission.id);
+      this.notify(recurrence.buyer, "recurring_posted", template.title, { missionId: mission.id });
+      posted++;
+      if (recurrence.posted >= recurrence.times) this.endRecurrence(recurrence);
+      else {
+        // A sweep that ran late posts one occurrence, not a backlog; the next is a full gap away.
+        let next = Date.parse(recurrence.nextAt) + recurrence.everyDays * DAY_MS;
+        if (next <= now) next = now + recurrence.everyDays * DAY_MS;
+        recurrence.nextAt = iso(next);
+      }
+    }
+    return posted;
   }
 
   /** The buyer withdraws an open mission and the held reward comes back. */
@@ -999,7 +1097,7 @@ export class HrvstBackend {
    * but it can no longer be sold or used for a mission), and an open or claimed mission past its deadline
    * is cancelled with the reward refunded. A submitted mission waits for the buyer. Returns what changed.
    */
-  sweep(now = Date.now()): { packetsRetired: number; missionsLapsed: number; reminders: number } {
+  sweep(now = Date.now()): { packetsRetired: number; missionsLapsed: number; reminders: number; missionsPosted: number } {
     let packetsRetired = 0;
     let missionsLapsed = 0;
     let reminders = 0;
@@ -1029,7 +1127,9 @@ export class HrvstBackend {
       mission.status = "cancelled";
       missionsLapsed++;
     }
-    return { packetsRetired, missionsLapsed, reminders };
+    // After lapsing, so an occurrence's reward is back with the buyer before the next one is held.
+    const missionsPosted = this.postDueRecurrences(now);
+    return { packetsRetired, missionsLapsed, reminders, missionsPosted };
   }
 
   /** Listed, unexpired packets as a buyer sees them before paying. */
@@ -1148,6 +1248,7 @@ export class HrvstBackend {
       ledger: [...this.ledger],
       signals: [...this.signals],
       balances: Object.fromEntries(this.balances),
+      recurrences: [...this.recurrences.values()],
     };
   }
 
@@ -1183,6 +1284,7 @@ export class HrvstBackend {
       ledger: this.ledger.filter((e) => e.account === cid),
       signals: this.signals.filter((s) => mine.has(s.packetId)),
       balances: { [cid]: this.balance(cid) },
+      recurrences: [...this.recurrences.values()].filter((r) => r.buyer === cid),
     };
   }
 
@@ -1375,6 +1477,9 @@ export class HrvstBackend {
       this.eraseCapture(capture);
       captures++;
     }
+    for (const recurrence of this.recurrences.values()) {
+      if (recurrence.buyer === cid && recurrence.status === "active") this.endRecurrence(recurrence, "erased");
+    }
     for (const mission of this.missions.values()) {
       if (mission.buyer === cid && mission.status === "open") {
         this.cancelMission(mission.id);
@@ -1435,6 +1540,7 @@ export class HrvstBackend {
     store.captures = new Map(state.captures.map((c) => [c.id, c]));
     store.packets = new Map(state.packets.map((p) => [p.id, p]));
     store.missions = new Map(state.missions.map((m) => [m.id, m]));
+    store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
     store.signals = state.signals;

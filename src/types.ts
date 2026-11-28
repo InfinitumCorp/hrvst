@@ -168,6 +168,41 @@ export interface Mission {
   area?: Area;
   /** With area: a submission must come from a packet whose area lies within this many km of it. */
   withinKm?: number;
+  /** Set when the mission repeats: this is occurrence `index` of `size` in recurrence `id`. */
+  series?: { id: string; index: number; size: number };
+}
+
+/**
+ * A mission that comes back every few days ("the queue at this supermarket every Monday, for 8 weeks").
+ * Each occurrence is an ordinary mission with its own held reward, posted when it falls due, so the buyer
+ * pays only for occurrences that were actually posted and can stop the rest at any time.
+ */
+export interface Recurrence {
+  id: string;
+  buyer: string;
+  everyDays: number;
+  /** How many occurrences in all, the first included. */
+  times: number;
+  /** How many have been posted so far. */
+  posted: number;
+  /** When the next occurrence is posted; absent once done or stopped. */
+  nextAt?: string;
+  status: "active" | "done" | "stopped";
+  /** Why it stopped: the buyer stopped it, could not cover the next reward, or erased their account. */
+  stoppedReason?: "buyer" | "funds" | "erased";
+  /** What every occurrence asks, as checked when the first one was posted. */
+  template: {
+    title: string;
+    brief: string;
+    rewardCredits: number;
+    placeClass: PlaceClass;
+    deadlineDays: number;
+    questions?: Question[];
+    area?: Area;
+    withinKm?: number;
+  };
+  missionIds: string[];
+  createdAt: string;
 }
 
 /** What a buyer sees before paying: no owner, no observation. */
@@ -287,7 +322,9 @@ export type ActivityKind =
   | "look_again"
   | "follow_up_asked"
   | "follow_up_listed"
-  | "summary_sold";
+  | "summary_sold"
+  | "recurring_posted"
+  | "recurring_stopped";
 
 export interface Activity {
   id: string;
@@ -312,4 +349,6 @@ export interface Board {
   ledger: CreditEntry[];
   signals: ArchitectSignal[];
   balances: Record<string, number>;
+  /** The person's own repeating missions (a service sees all). */
+  recurrences?: Recurrence[];
 }

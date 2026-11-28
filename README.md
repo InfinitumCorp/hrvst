@@ -161,6 +161,19 @@ A buyer who wants the same thing seen by several people sends `copies` (2 to 20)
 
 Without `copies`, or with `copies: 1`, the endpoint answers with the single mission as before.
 
+## Repeating missions
+
+A buyer can ask for the same observation again and again, for example the queue at one supermarket every week for 8 weeks. Send `everyDays` (1 to 30) and `times` (2 to 12) with `POST /v1/missions`. The answer is `{ recurrence, mission }`, and the first round is posted straight away.
+
+- The sweep posts each later round when it falls due. Each round is an ordinary mission with its own held reward, for one person at a time, and is marked `series: { id, index, size }`.
+- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one.
+- The buyer pays only for rounds that were actually posted, and at most one reward per round is held at a time.
+- If the buyer cannot cover a round when it falls due, the repeating mission stops and the buyer hears how much was needed (`recurring_stopped`). Each posted round shows up in their Activity (`recurring_posted`).
+- A sweep that ran late posts one round, not a backlog.
+- `POST /v1/recurrences/:id/stop` stops it; rounds already posted stay. Erasing the account stops it too.
+- The buyer sees their repeating missions on their board as `recurrences`. Nobody else sees them.
+- A mission can repeat or have several copies, not both.
+
 ## Look-again reminders and follow-up requests
 
 Things change, and repeat observations of the same place are worth more than one look.

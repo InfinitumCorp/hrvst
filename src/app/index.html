@@ -187,6 +187,19 @@
         </div>
         <p class="muted">With more than one, each person can take one copy, and the reward is held for every copy: reward × people.</p>
         <div class="row">
+          <label>Repeat
+            <select name="everyDays">
+              <option value="" selected>does not repeat</option>
+              <option value="1">every day</option>
+              <option value="7">every week</option>
+              <option value="14">every 2 weeks</option>
+              <option value="30">every 30 days</option>
+            </select>
+          </label>
+          <label>How many times (2 to 12) <input name="times" type="number" min="2" max="12" step="1" value="4"></label>
+        </div>
+        <p class="muted">A repeating mission is posted again after each gap, for one person at a time. Each round holds its own reward only once it is posted, and lapses before the next round comes. You can stop it at any time; rounds already posted stay.</p>
+        <div class="row">
           <label class="check"><input type="checkbox" name="missionArea"> <span>Tie it to my approximate area (about 1 km). Everyone who sees the mission sees this area, and submissions must come from within reach of it.</span></label>
           <label>Within
             <select name="withinKm">
@@ -207,6 +220,7 @@ Anything else? (optional)"></textarea>
         <p class="muted">The reward is held from your credits until you accept a submission or cancel. With a deadline, a mission nobody has submitted to by then is cancelled and the reward comes back.</p>
         <button type="submit">Post mission</button>
       </form>
+      <ul id="recurrences" class="list" aria-label="Your repeating missions" hidden></ul>
       <h2>Missions</h2>
       <label class="check"><input type="checkbox" id="missions-near"> <span>Only missions near me</span></label>
       <ul id="missions" class="list"></ul>
