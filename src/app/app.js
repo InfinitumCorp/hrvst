@@ -16,7 +16,9 @@
   ];
   const I18N = window.HRVST_I18N || { lang: "en", t: (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s) };
   const t = I18N.t;
-  const placeName = (cls) => t((PLACES.find(([v]) => v === cls) || [cls, cls])[1]);
+  // Kinds of place a person cannot pick in the capture form: app usage arrives from Infinitum apps.
+  const OTHER_PLACES = [["digital", "App usage"]];
+  const placeName = (cls) => t(([...PLACES, ...OTHER_PLACES].find(([v]) => v === cls) || [cls, cls])[1]);
   const CATEGORIES = [
     ["hazard", "Hazard"],
     ["accessibility", "Accessibility"],
@@ -277,6 +279,45 @@
     )), t("Nothing has happened yet."));
   }
 
+  /** Usage sharing from Infinitum apps: what is kept per app, its summary, packaging, and turning it off. */
+  async function renderUsage() {
+    const { apps } = await api("/v1/usage");
+    fill($("usage"), apps.map((a) => {
+      const days = h("select", { "aria-label": t("Days to include") }, [7, 14, 30].map((d) => h("option", { value: d, selected: d === 14 }, t("{n} days", { n: d }))));
+      const out = h("div", { class: "meta" });
+      return h("li", { class: "item" },
+        h("p", {}, a.app),
+        h("div", { class: "meta" }, chip(t("{n} actions kept", { n: a.events })), a.lastAt ? t("latest {when}", { when: when(a.lastAt) }) : null),
+        out,
+        h("div", { class: "actions" },
+          days,
+          h("button", {
+            type: "button",
+            onclick: () => api(`/v1/usage/summary?app=${encodeURIComponent(a.app)}&days=${days.value}`).then((s) => out.replaceChildren(
+              chip(t("active {n} days", { n: s.activeDays })), chip(t("{n} sessions", { n: s.sessions })), chip(t("median {n} min", { n: s.medianSessionMinutes })),
+              ...s.topActions.slice(0, 4).map((x) => chip(`${x.name} ${x.count}`)),
+            )).catch((e) => status(e.message, true)),
+          }, t("Show summary")),
+          h("button", {
+            type: "button",
+            onclick: () => act(t("Make a packet"), async () => {
+              await api("/v1/usage/package", { app: a.app, days: Number(days.value) });
+              return t("A packet was added to your silo. Keep it or list it like any other.");
+            }),
+          }, t("Make a packet")),
+          h("button", {
+            type: "button",
+            onclick: () => confirm(t("Turn off sharing from {app}? What HRVST kept from it is deleted.", { app: a.app })) &&
+              act(t("Turn off"), async () => {
+                const done = await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/revoke`, {});
+                return t("Sharing from {app} is off; {n} actions deleted.", { app: a.app, n: done.eventsDeleted });
+              }),
+          }, t("Turn off")),
+        ),
+      );
+    }), t("No app shares usage with you. Infinitum apps ask first, and only you can turn it on there."));
+  }
+
   function markActivitySeen() {
     const newest = board && board.activity && board.activity[0];
     if (!newest) return;
@@ -303,6 +344,7 @@
       renderPurchases();
       renderCredits();
       renderActivity();
+      await renderUsage();
       await renderMarket();
     } catch (e) {
       status(e.message, true);
