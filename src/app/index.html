@@ -67,6 +67,7 @@
             <input name="tags" maxlength="130" placeholder="kerb, wheelchair">
           </label>
         </div>
+        <div id="capture-facts"></div>
         <label class="check"><input type="checkbox" name="shareArea"> <span>Add the approximate area (about 1 km). Your browser asks first; the exact spot is never sent. Not available for restricted places.</span></label>
         <button type="submit">Capture</button>
       </form>
@@ -133,6 +134,9 @@
               <option value="4">4</option>
               <option value="5">5</option>
             </select>
+          </label>
+          <label id="market-fact" hidden>Has an answer for
+            <select name="fact"></select>
           </label>
         </div>
         <div class="row">

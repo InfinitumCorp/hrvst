@@ -103,6 +103,19 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 - **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
 - **Turned down.** Turning a submission down drops its answers.
 
+## Category checklists
+
+Each category except "other" has a short checklist of typed fields (`GET /v1/checklists`). A few examples:
+- queue: people waiting, open tills, wait in minutes;
+- accessibility: step-free entrance, steps, ramp, door width, accessible toilet;
+- price: item, price, currency, unit.
+
+A capture or follow-up sends the answers as `facts: { field: value }`.
+- **Checking.** The server checks each answer against the category's fields: known fields only, yes/no as true or false, numbers within bounds, and choices from the list. Text answers (60 characters at most) go through the privacy filter. Empty answers are left out.
+- **Packets and market.** Facts travel to the packet and add up to 0.03 to its quality. A listing shows only which fields are filled (`facts: ["people", ...]`); the values come with the licence. `GET /v1/market?fact=people` finds packets that answer that field.
+- **Follow-ups.** A follow-up brings its own answers. The earlier checklist is not copied forward, since things change.
+- **Erasing.** Erasing drops the facts, unless a buyer holds a licence to that packet.
+
 ## Missions for several people
 
 A buyer who wants the same thing seen by several people sends `copies` (2 to 20) with `POST /v1/missions`. The answer is `{ batch, missions }`: one ordinary mission per copy, each carrying `batch: { id, index, size }`.

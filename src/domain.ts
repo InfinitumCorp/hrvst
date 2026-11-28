@@ -40,7 +40,9 @@ import {
   type PlaceClass,
   type ProofCheck,
   type SubmissionPreview,
+  type FactValue,
 } from "./types.ts";
+import { CHECKLISTS } from "./checklists.ts";
 
 export { CONTRIBUTOR_SHARE_BPS, PLATFORM_FEE_BPS };
 export type { ArchitectSignal, Board, Capture, Delivery, Grant, Listing, Mission, Packet, PlaceClass };
@@ -79,6 +81,8 @@ export interface MarketFilter {
   withinKm?: number;
   /** Only packets that come with a photo. */
   withPhoto?: boolean;
+  /** Only packets with this checklist field filled in (see checklists.ts). */
+  fact?: string;
   /** Only packets in this line of observations (a packet id: the first one, or any one in it). */
   thread?: string;
   sort?: MarketSort;
@@ -283,6 +287,45 @@ export function details(input: Details): Details {
     }
     if (tags.length) out.tags = tags;
   }
+  if (input.facts !== undefined) {
+    const facts = checklistFacts(out.category ?? "other", input.facts);
+    if (Object.keys(facts).length) out.facts = facts;
+  }
+  return out;
+}
+
+/**
+ * Check checklist answers against the category's fields: known keys only, each value of the field's
+ * kind and within its bounds. Text is trimmed and goes through the privacy filter like a note.
+ */
+export function checklistFacts(category: Category, input: unknown): Record<string, FactValue> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) throw new HrvstError("facts must be an object of field: value");
+  const entries = Object.entries(input as Record<string, unknown>).filter(([, v]) => v !== null && v !== undefined && v !== "");
+  if (!entries.length) return {};
+  const fields = CHECKLISTS[category];
+  if (!fields) throw new HrvstError(`category ${category} has no checklist; pick a category to add facts`);
+  const out: Record<string, FactValue> = {};
+  for (const [key, value] of entries) {
+    const field = fields.find((f) => f.key === key);
+    if (!field) throw new HrvstError(`${key} is not on the ${category} checklist (${fields.map((f) => f.key).join(", ")})`);
+    if (field.kind === "yesno") {
+      if (typeof value !== "boolean") throw new HrvstError(`${key} must be true or false`);
+      out[key] = value;
+    } else if (field.kind === "number") {
+      const n = typeof value === "number" ? value : NaN;
+      if (!Number.isFinite(n) || n < (field.min ?? 0) || n > (field.max ?? 1e9)) throw new HrvstError(`${key} must be a number from ${field.min ?? 0} to ${field.max ?? 1e9}`);
+      if (field.whole && !Number.isInteger(n)) throw new HrvstError(`${key} must be a whole number`);
+      out[key] = Math.round(n * 100) / 100;
+    } else if (field.kind === "choice") {
+      if (typeof value !== "string" || !field.options!.includes(value)) throw new HrvstError(`${key} must be one of ${field.options!.join(", ")}`);
+      out[key] = value;
+    } else {
+      if (typeof value !== "string") throw new HrvstError(`${key} must be text`);
+      const text = value.trim();
+      if (text.length > (field.maxLength ?? 60)) throw new HrvstError(`${key} is longer than ${field.maxLength ?? 60} characters`);
+      if (text) out[key] = privacyFilter(text).text;
+    }
+  }
   return out;
 }
 
@@ -293,6 +336,8 @@ function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): n
   if (placeClass === "street" || placeClass === "retail" || placeClass === "field") score += 0.05;
   if (extra.category && extra.category !== "other") score += 0.03;
   if (extra.severity) score += 0.01;
+  // A filled checklist is easier to compare and count: up to 0.03 more.
+  score += Math.min(3, Object.keys(extra.facts ?? {}).length) * 0.01;
   score = Math.min(0.99, score);
   return Math.round(score * 100) / 100;
 }
@@ -420,6 +465,8 @@ export class HrvstBackend {
       category: input.category ?? earlier.category,
       tags: input.tags ?? earlier.tags,
       ...(input.severity !== undefined ? { severity: input.severity } : {}),
+      // The checklist is what is true now, so it is not copied from the earlier observation.
+      ...(input.facts !== undefined ? { facts: input.facts } : {}),
       ...(before.area ? { area: before.area } : {}),
     });
     capture.followsUp = { packetId: earlier.id, status: input.status, thread: earlier.followsUp?.thread ?? earlier.id };
@@ -874,12 +921,15 @@ export class HrvstBackend {
       .filter((p) => filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity)
       .filter((p) => !filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5)))
       .filter((p) => !filter.withPhoto || p.photo !== undefined)
+      .filter((p) => !filter.fact || (p.facts !== undefined && filter.fact in p.facts))
       .filter((p) => !filter.thread || this.threadOf(p) === threadWanted)
       .map((p) => {
-        const { id, placeLabel, category, tags, severity, area, photo, followsUp, observedAt, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
+        const { id, placeLabel, category, tags, severity, area, facts, photo, followsUp, observedAt, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
         const thread = this.threadOf(p);
         return {
           id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
+          // Which fields are filled, never their values: those are what the buyer pays for.
+          ...(facts ? { facts: Object.keys(facts) } : {}),
           ...(photo ? { hasPhoto: true } : {}),
           thread,
           threadSize: sizes.get(thread) ?? 1,
@@ -1011,6 +1061,7 @@ export class HrvstBackend {
       packet.observation = "";
       delete packet.area;
       delete packet.photo;
+      delete packet.facts;
     }
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
@@ -1025,6 +1076,7 @@ export class HrvstBackend {
     delete capture.area;
     delete capture.photo;
     delete capture.clientRef;
+    delete capture.facts;
     if (!keepPhoto) this.photos.delete(capture.id);
   }
 

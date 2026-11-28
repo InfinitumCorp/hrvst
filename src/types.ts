@@ -35,7 +35,12 @@ export interface Details {
   tags?: string[];
   /** 1 (minor) to 5 (urgent). */
   severity?: number;
+  /** Answers to the category's checklist (see checklists.ts), keyed by field. */
+  facts?: Record<string, FactValue>;
 }
+
+/** One checklist answer: yes/no, a number, one of the field's options, or a short filtered text. */
+export type FactValue = boolean | number | string;
 
 /**
  * An approximate area: a point on a 0.01-degree grid (about 1 km), never the precise spot. Only added
@@ -167,6 +172,8 @@ export interface Listing {
   tags: string[];
   severity?: number;
   area?: Area;
+  /** Which checklist fields are filled in. The values come with the licence. */
+  facts?: string[];
   /** The packet comes with a photo, delivered with the licence. */
   hasPhoto?: boolean;
   /** The first packet of this line of observations (its own id when it starts one). */
