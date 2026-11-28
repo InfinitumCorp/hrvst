@@ -16,7 +16,9 @@
   ];
   const I18N = window.HRVST_I18N || { lang: "en", t: (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s) };
   const t = I18N.t;
-  const placeName = (cls) => t((PLACES.find(([v]) => v === cls) || [cls, cls])[1]);
+  // Kinds of place a person cannot pick in the capture form: app usage arrives from Infinitum apps.
+  const OTHER_PLACES = [["digital", "App usage"]];
+  const placeName = (cls) => t(([...PLACES, ...OTHER_PLACES].find(([v]) => v === cls) || [cls, cls])[1]);
   const CATEGORIES = [
     ["hazard", "Hazard"],
     ["accessibility", "Accessibility"],
@@ -150,6 +152,27 @@
     }), t("No packets yet. Refine a capture to make one."));
   }
 
+  async function renderCohorts() {
+    const cohorts = await api("/v1/usage/cohorts");
+    fill($("cohorts"), cohorts.map((c) => h("li", { class: "item" },
+      h("p", {}, c.app),
+      h("div", { class: "meta" }, chip(t("{n}+ people", { n: c.people })), chip(t("last {n} days", { n: c.days })), chip(t("{n} credits", { n: c.priceCredits }))),
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        onclick: () => confirm(t("Buy the group report for {app} for {n} credits?", { app: c.app, n: c.priceCredits })) && act(t("Buy"), async () => {
+          const { report } = await api(`/v1/usage/cohorts/${encodeURIComponent(c.app)}/buy`, { days: c.days });
+          const box = $("cohort-report");
+          box.replaceChildren(
+            h("h3", {}, report.app),
+            h("div", { class: "meta" }, chip(t("{n}+ people", { n: report.people })), chip(t("active {n} days", { n: report.medianActiveDays })), chip(t("{n} sessions", { n: report.medianSessions })), chip(t("median {n} min", { n: report.medianSessionMinutes }))),
+            h("ul", { class: "list" }, report.actions.map((x) => h("li", {}, `${x.name}: ${Math.round(x.share * 100)}%`))),
+          );
+          box.hidden = false;
+        }),
+      }, t("Buy for {n} credits", { n: c.priceCredits }))),
+    )), t("No group reports yet. One appears once 10 or more people pool their usage of an app."));
+  }
+
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
@@ -281,6 +304,7 @@
     submission_accepted: "Your submission for \"{title}\" was accepted. You earned {n} credits.",
     submission_rejected: "Your submission for \"{title}\" was turned down.",
     claim_cancelled: "\"{title}\" was cancelled after your claim went 7 days without a submission.",
+    cohort_sold: "A group report on {title} that includes you sold. Your share: {n} credits.",
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
@@ -296,6 +320,52 @@
       h("p", {}, t(ACTIVITY[a.kind] || a.kind, { title: a.title, n: a.credits ?? 0 })),
       h("div", { class: "meta" }, when(a.at)),
     )), t("Nothing has happened yet."));
+  }
+
+  /** Usage sharing from Infinitum apps: what is kept per app, its summary, packaging, and turning it off. */
+  async function renderUsage() {
+    const { apps, consents } = await api("/v1/usage");
+    const pooled = new Set(consents.filter((c) => c.pooled).map((c) => c.app));
+    fill($("usage"), apps.map((a) => {
+      const pool = h("input", { type: "checkbox", checked: pooled.has(a.app) });
+      pool.addEventListener("change", () => act(t("Group reports"), async () => {
+        await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        return pool.checked ? t("You are in group reports for {app}.", { app: a.app }) : t("You left group reports for {app}.", { app: a.app });
+      }));
+      const days = h("select", { "aria-label": t("Days to include") }, [7, 14, 30].map((d) => h("option", { value: d, selected: d === 14 }, t("{n} days", { n: d }))));
+      const out = h("div", { class: "meta" });
+      return h("li", { class: "item" },
+        h("p", {}, a.app),
+        h("div", { class: "meta" }, chip(t("{n} actions kept", { n: a.events })), a.lastAt ? t("latest {when}", { when: when(a.lastAt) }) : null),
+        out,
+        h("label", { class: "inline" }, pool, h("span", {}, t("Also include me in group reports. Buyers only ever see figures for 10 or more people together, and the sale is shared among them."))),
+        h("div", { class: "actions" },
+          days,
+          h("button", {
+            type: "button",
+            onclick: () => api(`/v1/usage/summary?app=${encodeURIComponent(a.app)}&days=${days.value}`).then((s) => out.replaceChildren(
+              chip(t("active {n} days", { n: s.activeDays })), chip(t("{n} sessions", { n: s.sessions })), chip(t("median {n} min", { n: s.medianSessionMinutes })),
+              ...s.topActions.slice(0, 4).map((x) => chip(`${x.name} ${x.count}`)),
+            )).catch((e) => status(e.message, true)),
+          }, t("Show summary")),
+          h("button", {
+            type: "button",
+            onclick: () => act(t("Make a packet"), async () => {
+              await api("/v1/usage/package", { app: a.app, days: Number(days.value) });
+              return t("A packet was added to your silo. Keep it or list it like any other.");
+            }),
+          }, t("Make a packet")),
+          h("button", {
+            type: "button",
+            onclick: () => confirm(t("Turn off sharing from {app}? What HRVST kept from it is deleted.", { app: a.app })) &&
+              act(t("Turn off"), async () => {
+                const done = await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/revoke`, {});
+                return t("Sharing from {app} is off; {n} actions deleted.", { app: a.app, n: done.eventsDeleted });
+              }),
+          }, t("Turn off")),
+        ),
+      );
+    }), t("No app shares usage with you. Infinitum apps ask first, and only you can turn it on there."));
   }
 
   function markActivitySeen() {
@@ -324,6 +394,8 @@
       renderPurchases();
       renderCredits();
       renderActivity();
+      await renderUsage();
+      await renderCohorts();
       await renderMarket();
     } catch (e) {
       status(e.message, true);
