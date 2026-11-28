@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { coarseArea, getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
-import { CATEGORIES, type Category, type Details } from "./types.ts";
+import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
@@ -156,6 +156,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     minSeverity: num("minSeverity", 1, 5),
     ...nearFilter(params, num),
     ...(params.get("withPhoto") === "1" || params.get("withPhoto") === "true" ? { withPhoto: true } : {}),
+    ...threadFilter(params.get("thread")),
     sort: sort as MarketSort | undefined,
   };
 }
@@ -187,6 +188,13 @@ function nearFilter(params: URLSearchParams, num: (name: string, min: number, ma
  */
 export function usageOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
   return new Set((env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+}
+
+/** thread=<packet id>: every listed packet in that line of observations. */
+function threadFilter(value: string | null): Pick<MarketFilter, "thread"> {
+  if (!value) return {};
+  if (!/^pkt_[0-9a-f-]{1,60}$/.test(value)) throw new HrvstError("thread must be a packet id");
+  return { thread: value };
 }
 
 function place(value: unknown): PlaceClass {
@@ -446,6 +454,13 @@ export function createHrvstServer(
       if (resource === "captures" && id && action === "refine" && req.method === "POST") {
         const body = await readBody(req);
         return saved(200, store.refine(id, body.optedIn === true, actor));
+      }
+
+      // A later look at one of the person's own packets: what changed, and what they see now.
+      if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
+        const body = await readBody(req);
+        const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
+        return saved(201, capture);
       }
 
       if (resource === "packets" && id && action === "decide" && req.method === "POST") {

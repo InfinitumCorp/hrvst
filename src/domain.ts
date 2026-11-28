@@ -28,6 +28,8 @@ import {
   type Board,
   type ChainReport,
   type Capture,
+  FOLLOW_UP_STATUSES,
+  type FollowUpStatus,
   type PhotoRef,
   type CreditEntry,
   type Delivery,
@@ -77,6 +79,8 @@ export interface MarketFilter {
   withinKm?: number;
   /** Only packets that come with a photo. */
   withPhoto?: boolean;
+  /** Only packets in this line of observations (a packet id: the first one, or any one in it). */
+  thread?: string;
   sort?: MarketSort;
 }
 
@@ -361,6 +365,38 @@ export class HrvstBackend {
   }
 
   /**
+   * A later look at something the person reported before, from one of their own packets. The new
+   * capture takes the place, its kind, category, tags and area from the earlier one; the person says
+   * what changed and writes what they see now. It is refined like any capture. Only the owner of the
+   * earlier packet can follow it up, and not once it was deleted.
+   */
+  followUp(packetId: string, input: { note: string; status: FollowUpStatus } & Details, actor?: string): Capture {
+    const earlier = this.requirePacket(packetId);
+    mustBe(actor, earlier.owner, "owner");
+    if (!FOLLOW_UP_STATUSES.includes(input.status)) throw new HrvstError(`status must be one of ${FOLLOW_UP_STATUSES.join(", ")}`);
+    const before = this.captures.get(earlier.captureId);
+    if (!before || before.status === "deleted") throw new HrvstError("the earlier observation was deleted", 409);
+    const capture = this.capture({
+      owner: earlier.owner,
+      note: input.note,
+      placeLabel: earlier.placeLabel,
+      placeClass: before.placeClass,
+      mediaKind: "note",
+      category: input.category ?? earlier.category,
+      tags: input.tags ?? earlier.tags,
+      ...(input.severity !== undefined ? { severity: input.severity } : {}),
+      ...(before.area ? { area: before.area } : {}),
+    });
+    capture.followsUp = { packetId: earlier.id, status: input.status, thread: earlier.followsUp?.thread ?? earlier.id };
+    return capture;
+  }
+
+  /** The thread a packet belongs to: the first packet of its line. */
+  private threadOf(p: Packet): string {
+    return p.followsUp?.thread ?? p.id;
+  }
+
+  /**
    * Attach a photo to a capture that is not yet refined. The file must already be stripped of metadata
    * (see photo.ts). The owner confirms that no face, number plate or readable screen is in it: HRVST
    * cannot see that for them. Restricted places take no photo at all. A new photo replaces the old one.
@@ -479,7 +515,7 @@ export class HrvstBackend {
       captureId: capture.id,
       owner: capture.owner,
       observation: capture.note,
-      quality: Math.min(0.99, Math.round((qualityOf(capture.note, capture.placeClass, capture) + (capture.photo ? 0.02 : 0)) * 100) / 100),
+      quality: Math.min(0.99, Math.round((qualityOf(capture.note, capture.placeClass, capture) + (capture.photo ? 0.02 : 0) + (capture.followsUp ? 0.02 : 0)) * 100) / 100),
       permittedUses: ["inspection", "research"],
       placeLabel: capture.placeLabel,
       status: "draft",
@@ -491,6 +527,7 @@ export class HrvstBackend {
       ...details(capture),
       ...(capture.area ? { area: { ...capture.area } } : {}),
       ...(capture.photo ? { photo: { ...capture.photo } } : {}),
+      ...(capture.followsUp ? { followsUp: { ...capture.followsUp } } : {}),
     };
     this.chainTip = proof;
     this.packets.set(packet.id, packet);
@@ -755,6 +792,11 @@ export class HrvstBackend {
   market(filter: MarketFilter = {}): Listing[] {
     const now = Date.now();
     const q = filter.q?.trim().toLowerCase();
+    // A thread can be asked for by any packet in it.
+    const asked = filter.thread ? this.packets.get(filter.thread) : undefined;
+    const threadWanted = asked ? this.threadOf(asked) : filter.thread;
+    const sizes = new Map<string, number>();
+    for (const p of this.packets.values()) if (p.observation) sizes.set(this.threadOf(p), (sizes.get(this.threadOf(p)) ?? 0) + 1);
     const listings = [...this.packets.values()]
       .filter((p) => p.status === "listed" && new Date(p.expiresAt).getTime() >= now)
       .filter((p) => !q || p.placeLabel.toLowerCase().includes(q))
@@ -766,11 +808,19 @@ export class HrvstBackend {
       .filter((p) => filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity)
       .filter((p) => !filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5)))
       .filter((p) => !filter.withPhoto || p.photo !== undefined)
-      .map(({ id, placeLabel, category, tags, severity, area, photo, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
-        id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
-        ...(photo ? { hasPhoto: true } : {}),
-        quality, permittedUses, priceCredits, createdAt, expiresAt,
-      }));
+      .filter((p) => !filter.thread || this.threadOf(p) === threadWanted)
+      .map((p) => {
+        const { id, placeLabel, category, tags, severity, area, photo, followsUp, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
+        const thread = this.threadOf(p);
+        return {
+          id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
+          ...(photo ? { hasPhoto: true } : {}),
+          thread,
+          threadSize: sizes.get(thread) ?? 1,
+          ...(followsUp ? { followUp: followsUp.status } : {}),
+          quality, permittedUses, priceCredits, createdAt, expiresAt,
+        };
+      });
     const by: Record<MarketSort, (a: Listing, b: Listing) => number> = {
       newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
       cheapest: (a, b) => a.priceCredits - b.priceCredits || b.createdAt.localeCompare(a.createdAt),

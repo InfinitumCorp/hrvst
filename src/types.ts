@@ -66,6 +66,20 @@ export interface PhotoRef {
   addedAt: string;
 }
 
+/** What changed since an earlier observation of the same thing. */
+export const FOLLOW_UP_STATUSES = ["same", "better", "worse", "fixed"] as const;
+export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number];
+
+/**
+ * A later look at something the same person reported before. thread is the first packet in the line,
+ * so every follow-up of one fault shares it, and a buyer can ask for the whole history.
+ */
+export interface FollowUp {
+  packetId: string;
+  status: FollowUpStatus;
+  thread: string;
+}
+
 export interface Capture extends Details {
   id: string;
   owner: string;
@@ -80,6 +94,7 @@ export interface Capture extends Details {
   excludedReason?: string;
   area?: Area;
   photo?: PhotoRef;
+  followsUp?: FollowUp;
 }
 
 export interface Packet extends Details {
@@ -95,6 +110,7 @@ export interface Packet extends Details {
   previousProof: string | null;
   area?: Area;
   photo?: PhotoRef;
+  followsUp?: FollowUp;
   createdAt: string;
   expiresAt: string;
   priceCredits: number;
@@ -146,6 +162,12 @@ export interface Listing {
   area?: Area;
   /** The packet comes with a photo, delivered with the licence. */
   hasPhoto?: boolean;
+  /** The first packet of this line of observations (its own id when it starts one). */
+  thread: string;
+  /** How many packets the line holds so far, this one included. */
+  threadSize: number;
+  /** Set on a follow-up: what changed since the packet before. */
+  followUp?: FollowUpStatus;
   quality: number;
   permittedUses: string[];
   priceCredits: number;

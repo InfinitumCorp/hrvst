@@ -132,6 +132,21 @@ A capture can carry one photo, added before it is refined: `POST /v1/captures/:i
 - **Export and erase.** The export includes the files. Erasing deletes them, except a photo a buyer already paid for.
 - **Limit.** At most 50 photos per person.
 
+## Follow-ups
+
+A person can go back to something they reported and say what changed: `POST /v1/packets/:id/follow-up` with `{ note, status }`.
+- `status` is one of `same`, `better`, `worse` or `fixed`.
+- The new capture takes the place, its kind, category, tags and area from the earlier one. The person can set a new severity, category or tags.
+- It is refined like any capture.
+
+How follow-ups work:
+- **Who can follow up.** Only the owner of the earlier packet, and not once that packet was deleted.
+- **One history per fault.** Every follow-up of a fault shares the first packet as its `thread`. Listings show `thread`, `threadSize` and `followUp` (the status). `GET /v1/market?thread=<any packet in it>` lists the whole history, so a buyer can see when something appeared, got worse and was fixed.
+- **Quality.** A follow-up adds 0.02 quality.
+- **Privacy.** A buyer can tell that the packets in one history come from the same person, but not who that person is.
+
+In the web app, a kept or listed packet has a **Follow up** section. In the market, a listing that is part of a longer history has a **History** button.
+
 ## App usage sharing (opt-in)
 
 Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.
