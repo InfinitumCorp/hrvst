@@ -5,6 +5,7 @@ import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./
 import { firmSuite } from "./firm.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
+import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
 
 /** A photo comes as base64, a third larger than the file, plus a little JSON. */
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
@@ -157,6 +158,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     ...nearFilter(params, num),
     ...(params.get("withPhoto") === "1" || params.get("withPhoto") === "true" ? { withPhoto: true } : {}),
     ...threadFilter(params.get("thread")),
+    ...factFilter(params.get("fact")),
     sort: sort as MarketSort | undefined,
   };
 }
@@ -170,7 +172,15 @@ function captureDetails(body: Record<string, unknown>): Details {
     out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
+  if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
   return out;
+}
+
+/** fact=<field>: only packets with that checklist field filled in. */
+function factFilter(value: string | null): Pick<MarketFilter, "fact"> {
+  if (!value) return {};
+  if (!FACT_KEYS.has(value)) throw new HrvstError(`fact must be a checklist field: ${[...FACT_KEYS].join(", ")}`);
+  return { fact: value };
 }
 
 /** near=lat,lon and within=km (1 to 100, default 5). The point is snapped to the area grid like any area. */
@@ -338,6 +348,8 @@ export function createHrvstServer(
 
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
       if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      // The checklist fields per category, for clients that build their own forms.
+      if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));

@@ -40,7 +40,102 @@
     d.photo || d.hasPhoto ? chip(t("with photo")) : null,
     d.observedAt ? chip(t("seen {when}", { when: when(d.observedAt) })) : null,
     d.followUp || d.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[d.followUp || d.followsUp.status]) })) : null,
+    ...factChips(d.facts),
   ];
+  /**
+   * Checklist answers. On a listing only the filled field names arrive (the values are what the buyer
+   * pays for); on the person's own packet, or a bought one, each answer shows.
+   */
+  function factChips(facts) {
+    if (!facts) return [];
+    if (Array.isArray(facts)) return facts.length ? [chip(t("checklist: {fields}", { fields: facts.map(factLabel).join(", ") }))] : [];
+    return Object.entries(facts).map(([k, v]) => chip(`${factLabel(k)}: ${factValue(v)}`));
+  }
+  const factLabel = (key) => t(FACT_LABEL[key] || key);
+  const factValue = (v) => (v === true ? t("Yes") : v === false ? t("No") : typeof v === "string" && FACT_OPTION[v] ? t(FACT_OPTION[v]) : String(v));
+  /** Names for the checklist fields (the fields themselves come from GET /v1/checklists). */
+  const FACT_LABEL = {
+    kind: "What kind",
+    fencedOff: "Marked or fenced off",
+    stepFree: "Step-free entrance",
+    steps: "Steps at the entrance",
+    ramp: "Ramp",
+    doorWidthCm: "Door width (cm)",
+    accessibleToilet: "Accessible toilet",
+    stillUsable: "Still usable",
+    amount: "How much",
+    item: "Item",
+    price: "Price",
+    currency: "Currency",
+    unit: "Per (kg, piece…)",
+    inStock: "In stock",
+    onShelf: "How many on the shelf",
+    people: "People waiting",
+    openCounters: "Open tills or counters",
+    waitMinutes: "Wait in minutes",
+    level: "Level",
+  };
+  const FACT_OPTION = {
+    trip: "trip or fall",
+    slip: "slippery",
+    sharp: "sharp edge",
+    electrical: "electrical",
+    traffic: "traffic",
+    falling: "falling objects",
+    other: "other",
+    lighting: "lighting",
+    pavement: "pavement",
+    road: "road",
+    sign: "sign",
+    bench: "bench",
+    drain: "drain",
+    playground: "playground",
+    litter: "litter",
+    graffiti: "graffiti",
+    dumping: "dumped rubbish",
+    spill: "spill",
+    overflow: "overflowing bin",
+    little: "a little",
+    some: "some",
+    lots: "a lot",
+    RUB: "roubles",
+    USD: "dollars",
+    EUR: "euros",
+    noise: "noise",
+    smell: "smell",
+    smoke: "smoke",
+    water: "water",
+    light: "light",
+    low: "low",
+    medium: "medium",
+    high: "high",
+  };
+  /** The checklist fields per category, fetched once from the server. */
+  let checklists = null;
+  /** Inputs for one category's checklist; read() returns only what was filled in. */
+  function factForm(category) {
+    const fields = (checklists && checklists[category]) || [];
+    const inputs = fields.map((f) => {
+      let input;
+      if (f.kind === "yesno") input = h("select", {}, h("option", { value: "" }, "—"), h("option", { value: "yes" }, t("Yes")), h("option", { value: "no" }, t("No")));
+      else if (f.kind === "choice") input = h("select", {}, h("option", { value: "" }, "—"), f.options.map((o) => h("option", { value: o }, t(FACT_OPTION[o] || o))));
+      else if (f.kind === "number") input = h("input", { type: "number", min: f.min, max: f.max, step: f.whole ? 1 : "any", inputmode: f.whole ? "numeric" : "decimal" });
+      else input = h("input", { type: "text", maxlength: f.maxLength });
+      return { f, input, el: h("label", {}, factLabel(f.key), input) };
+    });
+    return {
+      el: inputs.length ? h("div", { class: "row facts" }, inputs.map((x) => x.el)) : null,
+      read() {
+        const facts = {};
+        for (const { f, input } of inputs) {
+          const v = input.value.trim();
+          if (!v) continue;
+          facts[f.key] = f.kind === "yesno" ? v === "yes" : f.kind === "number" ? Number(v) : v;
+        }
+        return facts;
+      },
+    };
+  }
   /** What changed since the earlier observation, as the person picks it. */
   const FOLLOW_UP = {
     same: "still the same",
@@ -265,6 +360,7 @@
 
   /** On one of the person's own packets: go back and say what changed. */
   function followUpForm(p) {
+    const facts = factForm(p.category);
     const note = h("textarea", { rows: 2, maxlength: 2000, "aria-label": t("What do you see now?"), placeholder: t("What do you see now?") });
     const state = h("select", { "aria-label": t("Since last time") }, Object.entries(FOLLOW_UP).map(([value, label]) => h("option", { value }, t(label))));
     return h("details", { class: "photo-add" },
@@ -272,10 +368,11 @@
       h("div", { class: "form" },
         h("label", {}, t("Since last time"), state),
         note,
+        facts.el,
         h("p", { class: "muted" }, t("The place, its kind, category, tags and area come from the earlier observation. The follow-up is a new capture: refine it as usual.")),
         h("button", {
           type: "button",
-          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value })),
+          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) })),
         }, t("Save follow-up")),
       ),
     );
@@ -347,7 +444,7 @@
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
-    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto"]) {
+    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact"]) {
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
     }
@@ -486,6 +583,8 @@
           h("p", { class: "muted" }, t("Photo SHA-256")),
           h("code", {}, packet.photo.digest),
         ) : null,
+        packet.facts ? h("h3", {}, t("Checklist")) : null,
+        packet.facts ? h("dl", { class: "qa" }, Object.entries(packet.facts).flatMap(([k, v]) => [h("dt", {}, factLabel(k)), h("dd", {}, factValue(v))])) : null,
         questions ? h("h3", {}, t("Answers")) : null,
         questions ? h("dl", { class: "qa" }, questions.flatMap((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
       ].filter(Boolean));
@@ -687,6 +786,11 @@
 
   async function load() {
     try {
+      if (!checklists) {
+        checklists = await api("/v1/checklists");
+        showCaptureFacts();
+        showMarketFacts();
+      }
       board = await api("/v1/board");
       renderQueue();
       if (navigator.onLine && readQueue().some((x) => !x.error)) flushQueue();
@@ -702,6 +806,21 @@
       status(e.message, true);
     }
   }
+
+  /** The capture form's checklist follows the category picked. */
+  let captureFacts = factForm("other");
+  function showCaptureFacts() {
+    captureFacts = factForm($("capture-form").elements.category.value);
+    $("capture-facts").replaceChildren(...(captureFacts.el ? [captureFacts.el] : []));
+  }
+  /** In the market, a category with a checklist offers "has an answer for" one of its fields. */
+  function showMarketFacts() {
+    const fields = (checklists && checklists[$("market-filter").elements.category.value]) || [];
+    const sel = $("market-filter").elements.fact;
+    sel.replaceChildren(h("option", { value: "" }, t("any")), ...fields.map((f) => h("option", { value: f.key }, factLabel(f.key))));
+    $("market-fact").hidden = !fields.length;
+  }
+  const factsIfAny = (facts) => (Object.keys(facts).length ? { facts } : {});
 
   function showTab(name) {
     for (const b of document.querySelectorAll("[data-tab]")) {
@@ -738,14 +857,19 @@
           category: f.get("category"),
           ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
           ...(tags.length ? { tags } : {}),
+          ...factsIfAny(captureFacts.read()),
           ...(area ? { area } : {}),
           clientRef: newRef(),
           observedAt: new Date().toISOString(),
         });
         ev.target.reset();
+        showCaptureFacts();
         if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
       });
     });
+
+    $("capture-form").elements.category.addEventListener("change", showCaptureFacts);
+    $("market-filter").elements.category.addEventListener("change", showMarketFacts);
 
     window.addEventListener("online", () => { if (me) flushQueue(); });
     $("queue-send").addEventListener("click", () => {
