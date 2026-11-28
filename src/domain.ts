@@ -119,6 +119,10 @@ function sha256Bytes(value: Buffer): string {
 
 /** The most copies one mission can be posted in. */
 export const MISSION_MAX_COPIES = 20;
+/** The longest a look-again reminder can be set ahead. */
+export const REMIND_MAX_DAYS = 90;
+/** A licensee can ask for a follow-up on the same licence once in this time. */
+export const FOLLOW_UP_ASK_GAP_MS = 7 * 24 * 60 * 60 * 1000;
 /** How far from a mission's area a submission may be when the buyer does not say. */
 export const MISSION_DEFAULT_KM = 5;
 
@@ -660,8 +664,51 @@ export class HrvstBackend {
     if (priceCredits !== undefined) {
       packet.priceCredits = creditsIn(priceCredits, "price");
     }
+    const firstListing = packet.status !== "listed";
     packet.status = "listed";
+    // Buyers who asked for a follow-up on the earlier packet hear that one is on the market.
+    if (firstListing && packet.followsUp) {
+      for (const g of this.grants) {
+        if (g.packetId !== packet.followsUp.packetId || !g.followUpAskedAt) continue;
+        delete g.followUpAskedAt;
+        this.notify(g.licensee, "follow_up_listed", packet.placeLabel, { packetId: packet.id });
+      }
+    }
     return packet;
+  }
+
+  /**
+   * The owner asks to be reminded to look again at a packet in `days` (1 to 90); null clears it. The
+   * reminder arrives in their activity feed when the sweep finds it due.
+   */
+  remindMe(packetId: string, days: number | null, actor?: string, now = Date.now()): Packet {
+    const packet = this.requirePacket(packetId);
+    mustBe(actor, packet.owner, "owner");
+    if (days === null) {
+      delete packet.remindAt;
+      return packet;
+    }
+    if (packet.status !== "private" && packet.status !== "listed") throw new HrvstError("keep or list the packet first", 409);
+    if (!Number.isInteger(days) || days < 1 || days > REMIND_MAX_DAYS) throw new HrvstError(`days must be a whole number from 1 to ${REMIND_MAX_DAYS}`);
+    packet.remindAt = iso(now + days * 24 * 60 * 60 * 1000);
+    return packet;
+  }
+
+  /**
+   * A licensee asks the contributor to look again. The contributor hears about it without learning who
+   * asked; the buyer hears back once a follow-up is listed. Once a week per licence at most.
+   */
+  askFollowUp(grantId: string, actor?: string, now = Date.now()): Grant {
+    const grant = this.grants.find((g) => g.id === grantId);
+    if (!grant) throw new HrvstError("grant not found", 404);
+    mustBe(actor, grant.licensee, "licensee");
+    const packet = this.requirePacket(grant.packetId);
+    const capture = this.captures.get(packet.captureId);
+    if (packet.status === "retired" || !capture || capture.status === "deleted") throw new HrvstError("the contributor can no longer follow this up", 409);
+    if (grant.followUpAskedAt && now - Date.parse(grant.followUpAskedAt) < FOLLOW_UP_ASK_GAP_MS) throw new HrvstError("you asked within the last 7 days", 429);
+    grant.followUpAskedAt = iso(now);
+    this.notify(packet.owner, "follow_up_asked", packet.placeLabel, { packetId: packet.id });
+    return grant;
   }
 
   postMission(input: {
@@ -918,10 +965,18 @@ export class HrvstBackend {
    * but it can no longer be sold or used for a mission), and an open or claimed mission past its deadline
    * is cancelled with the reward refunded. A submitted mission waits for the buyer. Returns what changed.
    */
-  sweep(now = Date.now()): { packetsRetired: number; missionsLapsed: number } {
+  sweep(now = Date.now()): { packetsRetired: number; missionsLapsed: number; reminders: number } {
     let packetsRetired = 0;
     let missionsLapsed = 0;
+    let reminders = 0;
     for (const packet of this.packets.values()) {
+      if (packet.remindAt && Date.parse(packet.remindAt) <= now) {
+        delete packet.remindAt;
+        if (packet.status === "listed" || packet.status === "private") {
+          this.notify(packet.owner, "look_again", packet.placeLabel, { packetId: packet.id });
+          reminders++;
+        }
+      }
       if (packet.status !== "retired" && new Date(packet.expiresAt).getTime() < now) {
         if (packet.status === "listed" || packet.status === "private") this.notify(packet.owner, "packet_expired", packet.placeLabel, { packetId: packet.id });
         packet.status = "retired";
@@ -940,7 +995,7 @@ export class HrvstBackend {
       mission.status = "cancelled";
       missionsLapsed++;
     }
-    return { packetsRetired, missionsLapsed };
+    return { packetsRetired, missionsLapsed, reminders };
   }
 
   /** Listed, unexpired packets as a buyer sees them before paying. */
@@ -994,7 +1049,7 @@ export class HrvstBackend {
     const grant = this.grants.find((g) => g.id === grantId);
     if (!grant) throw new HrvstError("grant not found", 404);
     mustBe(actor, grant.licensee, "licensee");
-    const { owner: _o, captureId: _c, status: _s, priceCredits: _p, ...packet } = this.requirePacket(grant.packetId);
+    const { owner: _o, captureId: _c, status: _s, priceCredits: _p, remindAt: _r, ...packet } = this.requirePacket(grant.packetId);
     const { report, sealed } = this.walkChain();
     const check: ProofCheck = !report.ok ? "broken" : sealed.has(packet.id) ? "verified" : "linked";
     const mission = grant.terms.startsWith("mission:") ? this.missions.get(grant.terms.slice("mission:".length)) : undefined;
@@ -1105,6 +1160,7 @@ export class HrvstBackend {
       delete packet.photo;
       delete packet.facts;
     }
+    delete packet.remindAt;
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
   }

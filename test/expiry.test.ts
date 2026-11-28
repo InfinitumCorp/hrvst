@@ -35,14 +35,14 @@ test("the sweep lapses open and claimed missions past their deadline and refunds
   s.submitMission(submitted.id, packet.id);
   assert.equal(s.balance("cid:buyer"), 300);
 
-  assert.deepEqual(s.sweep(Date.now() + 2 * DAY), { packetsRetired: 0, missionsLapsed: 2 });
+  assert.deepEqual(s.sweep(Date.now() + 2 * DAY), { packetsRetired: 0, missionsLapsed: 2, reminders: 0 });
   assert.equal(open.status, "cancelled");
   assert.equal(claimed.status, "cancelled");
   assert.equal(submitted.status, "submitted", "a submission waits for the buyer");
   assert.equal(later.status, "open");
   assert.equal(s.balance("cid:buyer"), 450);
   assert.equal(s.balance(ESCROW), 50);
-  assert.deepEqual(s.sweep(Date.now() + 2 * DAY), { packetsRetired: 0, missionsLapsed: 0 }, "a second sweep changes nothing");
+  assert.deepEqual(s.sweep(Date.now() + 2 * DAY), { packetsRetired: 0, missionsLapsed: 0, reminders: 0 }, "a second sweep changes nothing");
 });
 
 test("nobody can claim or submit once the deadline has passed, even before the sweep runs", () => {
@@ -57,7 +57,7 @@ test("the sweep retires expired packets but keeps the owner's text", () => {
   const cap = s.capture({ owner: "cid:field", note: "Faded crossing paint.", placeLabel: "Crossing", placeClass: "street" });
   const packet = s.refine(cap.id).packet!;
   s.decide(packet.id, "list", 10);
-  assert.deepEqual(s.sweep(Date.now() + 181 * DAY), { packetsRetired: 1, missionsLapsed: 0 });
+  assert.deepEqual(s.sweep(Date.now() + 181 * DAY), { packetsRetired: 1, missionsLapsed: 0, reminders: 0 });
   assert.equal(packet.status, "retired");
   assert.equal(packet.observation, "Faded crossing paint.");
   assert.equal(s.market().length, 0);

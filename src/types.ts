@@ -121,6 +121,8 @@ export interface Packet extends Details {
   photo?: PhotoRef;
   followsUp?: FollowUp;
   observedAt?: string;
+  /** The owner's own reminder to look again; never shown to buyers. */
+  remindAt?: string;
   createdAt: string;
   expiresAt: string;
   priceCredits: number;
@@ -247,6 +249,8 @@ export interface Grant {
   contributorCredits: number;
   platformCredits: number;
   issuedAt: string;
+  /** The licensee asked the contributor for a follow-up; cleared once one is listed. */
+  followUpAskedAt?: string;
 }
 
 export interface CreditEntry {
@@ -279,7 +283,10 @@ export type ActivityKind =
   | "submission_accepted"
   | "submission_rejected"
   | "claim_cancelled"
-  | "cohort_sold";
+  | "cohort_sold"
+  | "look_again"
+  | "follow_up_asked"
+  | "follow_up_listed";
 
 export interface Activity {
   id: string;

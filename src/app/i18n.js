@@ -236,6 +236,24 @@
       "Закончите строку на (да/нет) или (число) либо перечислите варианты после двоеточия через /. Добавьте (необязательно), чтобы вопрос можно было пропустить. Ответы видны после того, как вы примете работу и заплатите.",
     "Yes": "Да",
     "No": "Нет",
+    "Reminder": "Напоминание",
+    "look again {when}": "посмотреть снова {when}",
+    "Cancel reminder": "Отменить напоминание",
+    "Look again in": "Посмотреть снова через",
+    "Remind me": "Напомнить",
+    "in 1 day": "через день",
+    "in 3 days": "через 3 дня",
+    "in a week": "через неделю",
+    "in a month": "через месяц",
+    "follow-up asked {when}": "повтор запрошен {when}",
+    "Ask for a follow-up": "Попросить повторное наблюдение",
+    "Asked. The contributor does not learn who you are; you hear back in Activity once a follow-up is listed.":
+      "Запрос отправлен. Автор не узнает, кто вы; когда повтор появится на рынке, вы увидите это в «Событиях».",
+    "Time to look again at {title}. Add a follow-up from its packet in your silo.":
+      "Пора снова посмотреть на {title}. Добавьте повторное наблюдение из этого пакета в хранилище.",
+    "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.":
+      "Покупатель вашего пакета ({title}) просит повторное наблюдение. Посмотрите снова и добавьте его из этого пакета.",
+    "A follow-up to {title} that you asked for is on the market.": "Повторное наблюдение по {title}, которое вы просили, появилось на рынке.",
     "within {km} km of ≈ {lat}, {lon}": "в пределах {km} км от ≈ {lat}, {lon}",
     "about {d} km from you": "примерно {d} км от вас",
     "Tie it to my approximate area (about 1 km). Everyone who sees the mission sees this area, and submissions must come from within reach of it.":

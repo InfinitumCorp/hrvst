@@ -378,6 +378,16 @@
     );
   }
 
+  /** "Look again in …" on the person's own packet: a reminder that arrives in Activity. */
+  function remindControl(p) {
+    const send = (days) => act(t("Reminder"), () => api(`/v1/packets/${p.id}/remind`, { days }));
+    if (p.remindAt) {
+      return [chip(t("look again {when}", { when: when(p.remindAt) })), h("button", { type: "button", onclick: () => send(null) }, t("Cancel reminder"))];
+    }
+    const days = h("select", { "aria-label": t("Look again in") }, [["1", "in 1 day"], ["3", "in 3 days"], ["7", "in a week"], ["30", "in a month"]].map(([v, label]) => h("option", { value: v }, t(label))));
+    return [days, h("button", { type: "button", onclick: () => send(Number(days.value)) }, t("Remind me"))];
+  }
+
   function renderSilo() {
     fill($("captures"), board.captures.slice().reverse().map((c) => {
       const restricted = RESTRICTED.has(c.placeClass);
@@ -407,6 +417,7 @@
           p.status !== "private" ? h("button", { type: "button", onclick: () => act(t("Keep"), () => api(`/v1/packets/${p.id}/decide`, { action: "keep" })) }, t("Keep private")) : null,
           price,
           h("button", { type: "button", onclick: () => act(t("List"), () => api(`/v1/packets/${p.id}/decide`, { action: "list", priceCredits: Number(price.value) })) }, p.status === "listed" ? t("Update price") : t("List for sale")),
+          p.status === "private" || p.status === "listed" ? remindControl(p) : null,
           p.status === "private" || p.status === "listed"
             ? h("button", { type: "button", onclick: () => act(t("Report to Architect"), () => api(`/v1/packets/${p.id}/signal`, {})) }, t("Report as a fault"))
             : null,
@@ -575,7 +586,15 @@
     const mine = board.grants.filter((g) => g.licensee === me).reverse();
     fill($("purchases"), mine.map((g) => h("li", { class: "item" },
       h("div", { class: "meta" }, chip(t("{n} credits", { n: g.priceCredits })), chip(g.terms), when(g.issuedAt)),
-      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => openDelivery(g.id) }, t("Open"))),
+      h("div", { class: "actions" },
+        h("button", { type: "button", onclick: () => openDelivery(g.id) }, t("Open")),
+        g.followUpAskedAt
+          ? chip(t("follow-up asked {when}", { when: when(g.followUpAskedAt) }))
+          : h("button", { type: "button", onclick: () => act(t("Ask for a follow-up"), async () => {
+            await api(`/v1/grants/${g.id}/ask-follow-up`, {});
+            return t("Asked. The contributor does not learn who you are; you hear back in Activity once a follow-up is listed.");
+          }) }, t("Ask for a follow-up")),
+      ),
     )), t("Nothing bought yet."));
   }
 
@@ -637,6 +656,9 @@
     submission_rejected: "Your submission for \"{title}\" was turned down.",
     claim_cancelled: "\"{title}\" was cancelled after your claim went 7 days without a submission.",
     cohort_sold: "A group report on {title} that includes you sold. Your share: {n} credits.",
+    look_again: "Time to look again at {title}. Add a follow-up from its packet in your silo.",
+    follow_up_asked: "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.",
+    follow_up_listed: "A follow-up to {title} that you asked for is on the market.",
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };

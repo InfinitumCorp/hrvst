@@ -140,6 +140,13 @@ A buyer who wants the same thing seen by several people sends `copies` (2 to 20)
 
 Without `copies`, or with `copies: 1`, the endpoint answers with the single mission as before.
 
+## Look-again reminders and follow-up requests
+
+Things change, and repeat observations of the same place are worth more than one look.
+- **Reminders.** The owner of a kept or listed packet can ask to be reminded to look again with `POST /v1/packets/:id/remind` and `{ days }` (1 to 90; `null` clears it). When it is due, the minute sweep puts a "look again" line in their Activity, once. Buyers never see the reminder, and erasing the packet drops it.
+- **Follow-up requests.** A licensee can ask the contributor for a follow-up with `POST /v1/grants/:id/ask-follow-up`, at most once a week per licence. The contributor sees "a buyer would like a follow-up" without learning who asked. When the contributor lists a follow-up to that packet, the buyer gets an Activity line pointing at it, and can ask again. Nothing can be asked once the contributor erased the packet.
+- **Web app.** Packets get "Remind me" (in 1 day, 3 days, a week or a month). Purchases get "Ask for a follow-up".
+
 ## Missions in an area
 
 A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped to the 1 km grid, and `withinKm` (1 to 50, default 5) on `POST /v1/missions`. The area is public to everyone who sees the mission, so the web app says so before it asks the browser for a position.
