@@ -271,8 +271,9 @@ export class UsageLedger {
 /** The packet text for a usage summary: plain sentences a buyer can read, no names, no times of day. */
 export function describeUsage(s: UsageSummary): string {
   const actions = s.topActions.map((a) => `${a.name} ${a.count}`).join(", ");
+  const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
   return (
-    `App usage for ${s.app} over ${s.days} days: active on ${s.activeDays} of them, ${s.sessions} sessions, ` +
+    `App usage for ${s.app} over ${s.days} days: active on ${s.activeDays} of them, ${plural(s.sessions, "session")}, ` +
     `median session ${s.medianSessionMinutes} min, ${s.events} actions in all. Most frequent: ${actions || "none"}.`
   );
 }

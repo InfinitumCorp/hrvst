@@ -121,7 +121,7 @@ test("a summary becomes a packet in the person's own silo, then sells like any o
   assert.equal(summary.events, 25);
   assert.equal(packet.owner, "cid:ada");
   assert.equal(packet.placeLabel, "cumulus-notes app");
-  assert.match(packet.observation, /^App usage for cumulus-notes over 14 days: active on 1 of them, 1 sessions/);
+  assert.match(packet.observation, /^App usage for cumulus-notes over 14 days: active on 1 of them, 1 session,/);
   assert.doesNotMatch(packet.observation, /@|cid:/);
   assert.equal(s.verifyChain().ok, true);
 
