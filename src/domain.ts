@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { describeUsage, UsageLedger, USAGE_MIN_EVENTS, type UsageEvent, type UsageState, type UsageSummary } from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -170,6 +171,8 @@ export class HrvstBackend {
   ledger: CreditEntry[] = [];
   signals: ArchitectSignal[] = [];
   activity: Activity[] = [];
+  /** Opt-in usage sharing from Infinitum apps; see usage.ts. */
+  usage = new UsageLedger();
   balances = new Map<string, number>();
   private chainTip: string | null = null;
 
@@ -653,8 +656,35 @@ export class HrvstBackend {
   }
 
   /** Everything HRVST holds about one person, for them to download. */
-  exportFor(cid: string): Board & { owner: string; exportedAt: string } {
-    return { owner: cid, exportedAt: iso(), ...this.snapshotFor(cid) };
+  exportFor(cid: string): Board & { owner: string; exportedAt: string; usage: { consents: ReturnType<UsageLedger["consents"]>; events: UsageEvent[] } } {
+    return {
+      owner: cid,
+      exportedAt: iso(),
+      ...this.snapshotFor(cid),
+      usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
+    };
+  }
+
+  /**
+   * Turn a person's usage summary for one app into a packet in their own silo, as a capture of the
+   * "digital" kind, refined at once. From there it is like any other packet: kept, listed, delivered
+   * with its proof. Needs at least USAGE_MIN_EVENTS events in the window.
+   */
+  packageUsage(cid: string, app: string, days = 14, now = Date.now()): { summary: UsageSummary; packet: Packet } {
+    if (!this.usage.hasConsent(cid, app)) throw new HrvstError(`turn on usage sharing for ${app} first`, 403);
+    const summary = this.usage.summarise(cid, app, days, now);
+    if (summary.events < USAGE_MIN_EVENTS) {
+      throw new HrvstError(`not enough usage yet: ${summary.events} of ${USAGE_MIN_EVENTS} actions in the last ${days} days`, 409);
+    }
+    const capture = this.capture({
+      owner: cid,
+      note: describeUsage(summary),
+      placeLabel: `${app} app`,
+      placeClass: "digital",
+      mediaKind: "note",
+    });
+    const packet = this.refine(capture.id, false, cid).packet!;
+    return { summary, packet };
   }
 
   /**
@@ -688,6 +718,7 @@ export class HrvstBackend {
       }
     }
     this.activity = this.activity.filter((a) => a.account !== cid);
+    this.usage.erase(cid);
     return { captures, packets, missionsCancelled, missionsReleased };
   }
 
@@ -726,7 +757,7 @@ export class HrvstBackend {
 
   /** Everything needed to rebuild the store, including the proof-chain tip. */
   toJSON(): StoredState {
-    return { version: 1, ...this.snapshot(), chainTip: this.chainTip };
+    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON() };
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
@@ -740,6 +771,7 @@ export class HrvstBackend {
     store.ledger = state.ledger;
     store.signals = state.signals;
     store.activity = state.activity ?? [];
+    store.usage = UsageLedger.fromJSON(state.usage);
     store.chainTip = state.chainTip;
     return store;
   }
@@ -775,7 +807,7 @@ export class HrvstBackend {
 }
 
 /** Files written before the activity feed have no `activity`; they load with an empty one. */
-export type StoredState = Omit<Board, "activity"> & { activity?: Activity[]; version: 1; chainTip: string | null };
+export type StoredState = Omit<Board, "activity"> & { activity?: Activity[]; usage?: UsageState; version: 1; chainTip: string | null };
 
 let backend: HrvstBackend | null = null;
 

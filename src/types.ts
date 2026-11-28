@@ -10,7 +10,9 @@ export type PlaceClass =
   | "school"
   | "hospital"
   | "military"
-  | "home_interior";
+  | "home_interior"
+  /** App usage a person chose to share; see usage.ts. Not a physical place. */
+  | "digital";
 
 /** What an observation is about. Buyers search by it; "other" when the contributor does not say. */
 export const CATEGORIES = [
