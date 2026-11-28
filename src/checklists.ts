@@ -5,7 +5,7 @@ import type { Category } from "./types.ts";
  * observation, as typed values instead of free text. Every field is optional; the contributor fills
  * what they saw. "other" has no checklist.
  */
-export type FactKind = "yesno" | "number" | "choice" | "text";
+export type FactKind = "yesno" | "number" | "choice" | "text" | "gtin";
 
 export interface FactField {
   key: string;
@@ -16,6 +16,8 @@ export interface FactField {
   min?: number;
   max?: number;
   whole?: boolean;
+  /* gtin: a product barcode (EAN-8, UPC-A, EAN-13 or GTIN-14) with a valid check digit. Not personal
+   * data, so it is kept as digits and not run through the privacy filter. */
   /** text: at most this many characters (after trimming). Text goes through the privacy filter. */
   maxLength?: number;
 }
@@ -42,12 +44,14 @@ export const CHECKLISTS: Readonly<Partial<Record<Category, readonly FactField[]>
   ],
   price: [
     { key: "item", kind: "text", maxLength: 60 },
+    { key: "barcode", kind: "gtin" },
     { key: "price", kind: "number", min: 0, max: 10_000_000 },
     { key: "currency", kind: "choice", options: ["RUB", "USD", "EUR", "other"] },
     { key: "unit", kind: "text", maxLength: 20 },
   ],
   availability: [
     { key: "item", kind: "text", maxLength: 60 },
+    { key: "barcode", kind: "gtin" },
     { key: "inStock", kind: "yesno" },
     { key: "onShelf", kind: "number", min: 0, max: 10_000, whole: true },
   ],
