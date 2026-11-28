@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
@@ -159,6 +159,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     ...(params.get("withPhoto") === "1" || params.get("withPhoto") === "true" ? { withPhoto: true } : {}),
     ...threadFilter(params.get("thread")),
     ...factFilter(params.get("fact")),
+    ...barcodeFilter(params.get("barcode")),
     sort: sort as MarketSort | undefined,
   };
 }
@@ -177,6 +178,14 @@ function captureDetails(body: Record<string, unknown>): Details {
 }
 
 /** fact=<field>: only packets with that checklist field filled in. */
+/** barcode=<GTIN>: only packets about that product (spaces and hyphens are ignored). */
+function barcodeFilter(value: string | null): Pick<MarketFilter, "barcode"> {
+  if (!value) return {};
+  const digits = value.replace(/[\s-]/g, "");
+  if (!isGtin(digits)) throw new HrvstError("barcode must be 8, 12, 13 or 14 digits with a valid check digit");
+  return { barcode: digits };
+}
+
 function factFilter(value: string | null): Pick<MarketFilter, "fact"> {
   if (!value) return {};
   if (!FACT_KEYS.has(value)) throw new HrvstError(`fact must be a checklist field: ${[...FACT_KEYS].join(", ")}`);

@@ -130,6 +130,12 @@ A capture or follow-up sends the answers as `facts: { field: value }`.
 - **Follow-ups.** A follow-up brings its own answers. The earlier checklist is not copied forward, since things change.
 - **Erasing.** Erasing drops the facts, unless a buyer holds a licence to that packet.
 
+### Product barcodes
+
+The price and availability checklists have a `barcode` field: a GTIN (EAN-8, UPC-A, EAN-13 or GTIN-14). The server checks the check digit and keeps only the digits; spaces and hyphens are dropped. A barcode names a product, not a person, so it is not run through the privacy filter. Buyers search with `GET /v1/market?barcode=4600605027349`.
+
+In the web app, the field has a "Scan" button where the browser has a built-in barcode detector (Chrome on Android and macOS). The person takes or picks a picture, the code is read on the device, and only the digits go into the field; the picture is never sent. Elsewhere the digits are typed.
+
 ## Missions for several people
 
 A buyer who wants the same thing seen by several people sends `copies` (2 to 20) with `POST /v1/missions`. The answer is `{ batch, missions }`: one ordinary mission per copy, each carrying `batch: { id, index, size }`.

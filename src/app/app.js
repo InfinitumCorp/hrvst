@@ -65,6 +65,7 @@
     stillUsable: "Still usable",
     amount: "How much",
     item: "Item",
+    barcode: "Barcode",
     price: "Price",
     currency: "Currency",
     unit: "Per (kg, piece…)",
@@ -110,6 +111,30 @@
     medium: "medium",
     high: "high",
   };
+  /**
+   * "Scan": read a product barcode from a picture with the browser's own BarcodeDetector. The picture
+   * is read on this device and never sent; only the digits go into the field. Hidden where the browser
+   * has no detector (type the digits instead).
+   */
+  function scanButton(input) {
+    if (!("BarcodeDetector" in window)) return null;
+    const file = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+    file.addEventListener("change", async () => {
+      const picked = file.files[0];
+      file.value = "";
+      if (!picked) return;
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "itf"] });
+        const codes = await detector.detect(await createImageBitmap(picked));
+        if (!codes.length) throw new Error(t("No barcode found in that picture. Try closer, or type the digits."));
+        input.value = codes[0].rawValue;
+        status(t("Barcode read on this device: {code}", { code: codes[0].rawValue }));
+      } catch (e) {
+        status(e.message, true);
+      }
+    });
+    return h("span", { class: "scan" }, file, h("button", { type: "button", onclick: () => file.click() }, t("Scan")));
+  }
   /** The checklist fields per category, fetched once from the server. */
   let checklists = null;
   /** Inputs for one category's checklist; read() returns only what was filled in. */
@@ -120,8 +145,9 @@
       if (f.kind === "yesno") input = h("select", {}, h("option", { value: "" }, "—"), h("option", { value: "yes" }, t("Yes")), h("option", { value: "no" }, t("No")));
       else if (f.kind === "choice") input = h("select", {}, h("option", { value: "" }, "—"), f.options.map((o) => h("option", { value: o }, t(FACT_OPTION[o] || o))));
       else if (f.kind === "number") input = h("input", { type: "number", min: f.min, max: f.max, step: f.whole ? 1 : "any", inputmode: f.whole ? "numeric" : "decimal" });
+      else if (f.kind === "gtin") input = h("input", { type: "text", inputmode: "numeric", maxlength: 20, autocomplete: "off" });
       else input = h("input", { type: "text", maxlength: f.maxLength });
-      return { f, input, el: h("label", {}, factLabel(f.key), input) };
+      return { f, input, el: h("label", {}, factLabel(f.key), input, f.kind === "gtin" ? scanButton(input) : null) };
     });
     return {
       el: inputs.length ? h("div", { class: "row facts" }, inputs.map((x) => x.el)) : null,
@@ -455,7 +481,7 @@
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
-    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact"]) {
+    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact", "barcode"]) {
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
     }

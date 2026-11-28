@@ -83,6 +83,8 @@ export interface MarketFilter {
   withPhoto?: boolean;
   /** Only packets with this checklist field filled in (see checklists.ts). */
   fact?: string;
+  /** Only packets about the product with this barcode. */
+  barcode?: string;
   /** Only packets in this line of observations (a packet id: the first one, or any one in it). */
   thread?: string;
   sort?: MarketSort;
@@ -168,6 +170,14 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
     if (hit && !redactions.includes(label)) redactions.push(label);
   }
   return { text: text.replace(/\s+/g, " ").trim(), redactions };
+}
+
+/** A product barcode: EAN-8, UPC-A (12), EAN-13 or GTIN-14, with the GS1 check digit (weights 3,1 from the right). */
+export function isGtin(digits: string): boolean {
+  if (!/^\d+$/.test(digits) || ![8, 12, 13, 14].includes(digits.length)) return false;
+  let sum = 0;
+  for (let i = digits.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(digits[i]) * w;
+  return (10 - (sum % 10)) % 10 === Number(digits[digits.length - 1]);
 }
 
 /** The Luhn checksum that payment card numbers carry; random digit runs fail it nine times in ten. */
@@ -351,6 +361,10 @@ export function checklistFacts(category: Category, input: unknown): Record<strin
     } else if (field.kind === "choice") {
       if (typeof value !== "string" || !field.options!.includes(value)) throw new HrvstError(`${key} must be one of ${field.options!.join(", ")}`);
       out[key] = value;
+    } else if (field.kind === "gtin") {
+      const digits = typeof value === "string" || typeof value === "number" ? String(value).replace(/[\s-]/g, "") : "";
+      if (!isGtin(digits)) throw new HrvstError(`${key} must be a product barcode of 8, 12, 13 or 14 digits with a valid check digit`);
+      out[key] = digits;
     } else {
       if (typeof value !== "string") throw new HrvstError(`${key} must be text`);
       const text = value.trim();
@@ -1019,6 +1033,7 @@ export class HrvstBackend {
       .filter((p) => !filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5)))
       .filter((p) => !filter.withPhoto || p.photo !== undefined)
       .filter((p) => !filter.fact || (p.facts !== undefined && filter.fact in p.facts))
+      .filter((p) => !filter.barcode || p.facts?.barcode === filter.barcode)
       .filter((p) => !filter.thread || this.threadOf(p) === threadWanted)
       .map((p) => {
         const { id, placeLabel, category, tags, severity, area, facts, photo, followsUp, observedAt, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
