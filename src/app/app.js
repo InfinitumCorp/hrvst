@@ -315,7 +315,8 @@
         linked: t("Proof links into the chain. The contributor erased the original, so the text itself can no longer be rechecked."),
         broken: t("Proof check failed: the chain does not hold. Contact HRVST before relying on this data."),
       }[check] || "";
-      box.replaceChildren(
+      // replaceChildren would print a null as the text "null", so the optional parts are filtered out.
+      box.replaceChildren(...[
         h("h3", {}, packet.placeLabel),
         h("p", {}, packet.observation),
         h("div", { class: "meta" }, chip(t("quality {q}", { q: packet.quality })), chip(grant.terms), t("captured {when}", { when: when(packet.createdAt) })),
@@ -324,7 +325,7 @@
         badge ? h("p", { class: check === "broken" ? "proof-check broken" : "proof-check" }, badge) : null,
         questions ? h("h3", {}, t("Answers")) : null,
         questions ? h("dl", { class: "qa" }, questions.flatMap((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
-      );
+      ].filter(Boolean));
       box.hidden = false;
     } catch (e) {
       status(e.message, true);
