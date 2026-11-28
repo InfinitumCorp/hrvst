@@ -78,3 +78,17 @@ test("leaving the pool or turning sharing off takes a person out of later report
   s.usage.revoke("cid:p01", APP);
   assert.deepEqual(s.usage.cohortsAvailable(), []);
 });
+
+test("one buyer gets one report per app per window, so two reports cannot be compared", () => {
+  const s = crowd(12);
+  const now = Date.now();
+  s.buyCohort(APP, "cid:buyer", 14, now);
+  s.usage.setPooled("cid:p00", APP, false);
+  assert.throws(() => s.buyCohort(APP, "cid:buyer", 14, now + 60_000), /already bought/);
+  assert.throws(() => s.buyCohort(APP, "cid:buyer", 7, now + 60_000), /already bought/, "a shorter window does not get round it");
+  s.credit("cid:other-buyer", 500, "top up");
+  s.buyCohort(APP, "cid:other-buyer", 14, now + 60_000);
+  const again = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.throws(() => again.buyCohort(APP, "cid:buyer", 14, now + 120_000), /already bought/, "remembered across a restart");
+  assert.equal(again.pruneCohortSales(now + 31 * 24 * 60 * 60 * 1000), 2, "records go after 30 days");
+});

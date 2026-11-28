@@ -103,7 +103,7 @@ Infinitum apps can share how a person uses them, but only after that person swit
   - people, rounded down to a multiple of 5;
   - median active days, sessions and session length;
   - for each action, the share of people who used it (only actions at least 10 people used).
-- The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it.
+- The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
 
 **Who can never take part.** Defense products (AETHER, E(O)N, Infinitum Defense) and the VEIL / Tor apps are refused by name and by pattern.
 

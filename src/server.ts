@@ -196,7 +196,7 @@ export function createHrvstServer(
   // Once an hour: forget usage events past their retention period.
   const pruner = setInterval(() => {
     try {
-      if (store.usage.prune()) store.save();
+      if (store.usage.prune() + store.pruneCohortSales()) store.save();
     } catch (error) {
       console.error("HRVST usage prune failed:", error);
     }
