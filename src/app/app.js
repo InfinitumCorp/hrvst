@@ -136,6 +136,27 @@
     }), t("No packets yet. Refine a capture to make one."));
   }
 
+  async function renderCohorts() {
+    const cohorts = await api("/v1/usage/cohorts");
+    fill($("cohorts"), cohorts.map((c) => h("li", { class: "item" },
+      h("p", {}, c.app),
+      h("div", { class: "meta" }, chip(t("{n}+ people", { n: c.people })), chip(t("last {n} days", { n: c.days })), chip(t("{n} credits", { n: c.priceCredits }))),
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        onclick: () => confirm(t("Buy the group report for {app} for {n} credits?", { app: c.app, n: c.priceCredits })) && act(t("Buy"), async () => {
+          const { report } = await api(`/v1/usage/cohorts/${encodeURIComponent(c.app)}/buy`, { days: c.days });
+          const box = $("cohort-report");
+          box.replaceChildren(
+            h("h3", {}, report.app),
+            h("div", { class: "meta" }, chip(t("{n}+ people", { n: report.people })), chip(t("active {n} days", { n: report.medianActiveDays })), chip(t("{n} sessions", { n: report.medianSessions })), chip(t("median {n} min", { n: report.medianSessionMinutes }))),
+            h("ul", { class: "list" }, report.actions.map((x) => h("li", {}, `${x.name}: ${Math.round(x.share * 100)}%`))),
+          );
+          box.hidden = false;
+        }),
+      }, t("Buy for {n} credits", { n: c.priceCredits }))),
+    )), t("No group reports yet. One appears once 10 or more people pool their usage of an app."));
+  }
+
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
@@ -262,6 +283,7 @@
     submission_accepted: "Your submission for \"{title}\" was accepted. You earned {n} credits.",
     submission_rejected: "Your submission for \"{title}\" was turned down.",
     claim_cancelled: "\"{title}\" was cancelled after your claim went 7 days without a submission.",
+    cohort_sold: "A group report on {title} that includes you sold. Your share: {n} credits.",
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
@@ -281,14 +303,21 @@
 
   /** Usage sharing from Infinitum apps: what is kept per app, its summary, packaging, and turning it off. */
   async function renderUsage() {
-    const { apps } = await api("/v1/usage");
+    const { apps, consents } = await api("/v1/usage");
+    const pooled = new Set(consents.filter((c) => c.pooled).map((c) => c.app));
     fill($("usage"), apps.map((a) => {
+      const pool = h("input", { type: "checkbox", checked: pooled.has(a.app) });
+      pool.addEventListener("change", () => act(t("Group reports"), async () => {
+        await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        return pool.checked ? t("You are in group reports for {app}.", { app: a.app }) : t("You left group reports for {app}.", { app: a.app });
+      }));
       const days = h("select", { "aria-label": t("Days to include") }, [7, 14, 30].map((d) => h("option", { value: d, selected: d === 14 }, t("{n} days", { n: d }))));
       const out = h("div", { class: "meta" });
       return h("li", { class: "item" },
         h("p", {}, a.app),
         h("div", { class: "meta" }, chip(t("{n} actions kept", { n: a.events })), a.lastAt ? t("latest {when}", { when: when(a.lastAt) }) : null),
         out,
+        h("label", { class: "inline" }, pool, h("span", {}, t("Also include me in group reports. Buyers only ever see figures for 10 or more people together, and the sale is shared among them."))),
         h("div", { class: "actions" },
           days,
           h("button", {
@@ -345,6 +374,7 @@
       renderCredits();
       renderActivity();
       await renderUsage();
+      await renderCohorts();
       await renderMarket();
     } catch (e) {
       status(e.message, true);

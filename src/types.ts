@@ -182,7 +182,8 @@ export type ActivityKind =
   | "mission_lapsed"
   | "submission_accepted"
   | "submission_rejected"
-  | "claim_cancelled";
+  | "claim_cancelled"
+  | "cohort_sold";
 
 export interface Activity {
   id: string;

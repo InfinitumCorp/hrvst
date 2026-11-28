@@ -1,5 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { describeUsage, UsageLedger, USAGE_MIN_EVENTS, type UsageEvent, type UsageState, type UsageSummary } from "./usage.ts";
+import {
+  COHORT_PRICE_PER_PERSON,
+  describeUsage,
+  UsageLedger,
+  USAGE_MIN_EVENTS,
+  type CohortReport,
+  type UsageEvent,
+  type UsageState,
+  type UsageSummary,
+} from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -173,6 +182,8 @@ export class HrvstBackend {
   activity: Activity[] = [];
   /** Opt-in usage sharing from Infinitum apps; see usage.ts. */
   usage = new UsageLedger();
+  /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
+  cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
   balances = new Map<string, number>();
   private chainTip: string | null = null;
 
@@ -665,6 +676,41 @@ export class HrvstBackend {
     };
   }
 
+  /** Drop group report sale records older than 30 days; past that, no limit depends on them. */
+  pruneCohortSales(now = Date.now()): number {
+    const before = this.cohortSales.length;
+    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > now - 30 * 24 * 60 * 60 * 1000);
+    return before - this.cohortSales.length;
+  }
+
+  /**
+   * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person in
+   * it; the platform keeps its 15% and the rest is split equally among those people (any remainder from
+   * the split goes to the platform). Each of them sees the sale in their activity, without the buyer.
+   */
+  buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
+    if (!buyer.trim()) throw new HrvstError("buyer is required");
+    bounded(buyer, LIMITS.id, "buyer");
+    const since = now - Math.max(days, 14) * 24 * 60 * 60 * 1000;
+    if (this.cohortSales.some((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since)) {
+      throw new HrvstError("you already bought a group report on this app recently; one per app per window", 409);
+    }
+    const { report, people } = this.usage.cohortReport(app, days, now);
+    const sellers = people.filter((cid) => cid !== buyer);
+    if (sellers.length < people.length) throw new HrvstError("you are part of this group; buy a report you are not in", 409);
+    const price = people.length * COHORT_PRICE_PER_PERSON;
+    const pool = price - Math.round((price * PLATFORM_FEE_BPS) / 10_000);
+    const each = Math.floor(pool / people.length);
+    this.credit(buyer, -price, `group report ${app}`);
+    for (const cid of people) {
+      this.credit(cid, each, `group report ${app}`);
+      this.notify(cid, "cohort_sold", `${app} app`, { credits: each });
+    }
+    this.credit("platform", price - each * people.length, `group report fee ${app}`);
+    this.cohortSales.push({ buyer, app, at: new Date(now).toISOString() });
+    return { report, priceCredits: price };
+  }
+
   /**
    * Turn a person's usage summary for one app into a packet in their own silo, as a capture of the
    * "digital" kind, refined at once. From there it is like any other packet: kept, listed, delivered
@@ -757,7 +803,7 @@ export class HrvstBackend {
 
   /** Everything needed to rebuild the store, including the proof-chain tip. */
   toJSON(): StoredState {
-    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON() };
+    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales };
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
@@ -772,6 +818,7 @@ export class HrvstBackend {
     store.signals = state.signals;
     store.activity = state.activity ?? [];
     store.usage = UsageLedger.fromJSON(state.usage);
+    store.cohortSales = state.cohortSales ?? [];
     store.chainTip = state.chainTip;
     return store;
   }
@@ -807,7 +854,13 @@ export class HrvstBackend {
 }
 
 /** Files written before the activity feed have no `activity`; they load with an empty one. */
-export type StoredState = Omit<Board, "activity"> & { activity?: Activity[]; usage?: UsageState; version: 1; chainTip: string | null };
+export type StoredState = Omit<Board, "activity"> & {
+  activity?: Activity[];
+  usage?: UsageState;
+  cohortSales?: Array<{ buyer: string; app: string; at: string }>;
+  version: 1;
+  chainTip: string | null;
+};
 
 let backend: HrvstBackend | null = null;
 

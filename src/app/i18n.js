@@ -167,6 +167,19 @@
     "Activity": "События",
     "App usage": "Использование приложений",
     "App usage you share": "Данные об использовании приложений",
+    "Group reports": "Групповые отчёты",
+    "You are in group reports for {app}.": "Вы участвуете в групповых отчётах по {app}.",
+    "You left group reports for {app}.": "Вы больше не участвуете в групповых отчётах по {app}.",
+    "Also include me in group reports. Buyers only ever see figures for 10 or more people together, and the sale is shared among them.":
+      "Также включать меня в групповые отчёты. Покупатели видят только общие цифры по 10 и более людям, а выручка делится между ними.",
+    "{n}+ people": "{n}+ человек",
+    "last {n} days": "последние {n} дн.",
+    "Buy the group report for {app} for {n} credits?": "Купить групповой отчёт по {app} за {n} кредитов?",
+    "No group reports yet. One appears once 10 or more people pool their usage of an app.": "Групповых отчётов пока нет. Отчёт появится, когда 10 или более человек объединят данные об использовании приложения.",
+    "Group reports on app usage": "Групповые отчёты об использовании приложений",
+    "Figures for a group of 10 or more people who chose to pool their usage of an app: medians and how many used each feature, never anyone's own numbers.":
+      "Цифры по группе из 10 и более человек, которые решили объединить данные об использовании приложения: медианы и доля пользовавшихся каждой функцией, но никогда — цифры отдельного человека.",
+    "A group report on {title} that includes you sold. Your share: {n} credits.": "Продан групповой отчёт по {title}, в который входите вы. Ваша доля: {n} кредитов.",
     "Infinitum apps can share which of their features you use, and when, but only after you switch it on in that app. HRVST keeps it for 30 days. It is yours: make a packet from it to keep or sell, or turn sharing off here, which deletes it.":
       "Приложения Infinitum могут передавать, какими их функциями и когда вы пользуетесь, но только после того, как вы включите это в самом приложении. HRVST хранит эти данные 30 дней. Они ваши: сделайте из них пакет, чтобы оставить себе или продать, или выключите передачу здесь — тогда данные удалятся.",
     "Days to include": "За сколько дней",
