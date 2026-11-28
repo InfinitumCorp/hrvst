@@ -232,7 +232,7 @@ export function createHrvstServer(
   const sweeper = setInterval(() => {
     try {
       const done = store.sweep();
-      if (done.packetsRetired || done.missionsLapsed) store.save();
+      if (done.packetsRetired || done.missionsLapsed || done.reminders) store.save();
     } catch (error) {
       console.error("HRVST sweep failed:", error);
     }
@@ -353,6 +353,12 @@ export function createHrvstServer(
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
+      if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));
+      if (resource === "packets" && id && action === "remind" && req.method === "POST") {
+        const body = await readBody(req);
+        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
+        return saved(200, store.remindMe(id, days, actor));
+      }
 
       // A photo on a capture not yet refined. HRVST rewrites the file without its metadata (EXIF, GPS,
       // XMP, comments, trailing bytes) before keeping it; the reply says what was taken out.
