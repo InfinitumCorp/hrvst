@@ -37,6 +37,7 @@
     d.severity ? chip(t("urgency {n}/5", { n: d.severity })) : null,
     ...(d.tags || []).map((tag) => chip(`#${tag}`)),
     areaChip(d.area),
+    d.photo || d.hasPhoto ? chip(t("with photo")) : null,
   ];
   /**
    * Ask the browser where the person is and round it to about 1 km before it leaves the page.
@@ -125,11 +126,11 @@
     el.className = isError ? "status error" : "status";
   }
 
-  async function api(path, body) {
+  async function api(path, body, method) {
     const token = window.CumulusID && window.CumulusID.token();
     if (!token) throw new Error(t("Please sign in again."));
     const res = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: method || (body === undefined ? "GET" : "POST"),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -140,6 +141,99 @@
     }
     if (!res.ok) throw new Error(data.error || t("Request failed ({status})", { status: res.status }));
     return data;
+  }
+
+  /**
+   * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
+   * file is fetched with the sign-in token and read here; it is never put in a URL anyone could share.
+   */
+  const photoCache = new Map();
+  async function photoData(path, digest) {
+    const key = `${path}#${digest}`;
+    if (photoCache.has(key)) return photoCache.get(key);
+    const token = window.CumulusID && window.CumulusID.token();
+    const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
+    const blob = await res.blob();
+    const url = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+    photoCache.set(key, url);
+    return url;
+  }
+
+  /** An <img> that fills in once the photo has loaded. */
+  function photoImg(path, ref, alt) {
+    const img = h("img", { class: "photo", alt, width: ref.width, height: ref.height });
+    photoData(path, ref.digest).then((url) => { img.src = url; }, () => { img.alt = t("The photo could not be loaded."); });
+    return img;
+  }
+
+  /**
+   * Redraw the chosen picture on a canvas, at most 1600 pixels a side, as a JPEG. That alone drops the
+   * camera's metadata (EXIF, GPS) before anything leaves the device; the server strips again anyway.
+   */
+  async function preparePhoto(file) {
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      throw new Error(t("This picture cannot be read here. Use a JPEG or PNG."));
+    }
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    for (const quality of [0.85, 0.7, 0.55]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob && blob.size <= 1_400_000) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(bin);
+      }
+    }
+    throw new Error(t("The photo is too large even after shrinking it."));
+  }
+
+  /** The photo part of a capture: add one before refining, or see and remove the one there is. */
+  function capturePhoto(c, restricted) {
+    if (c.photo) {
+      return h("div", { class: "photo-box" },
+        photoImg(`/v1/captures/${c.id}/photo`, c.photo, c.placeLabel),
+        h("p", { class: "muted" }, c.photo.removed.length
+          ? t("Removed from the file before it was kept: {list}.", { list: c.photo.removed.map((r) => t(r)).join(", ") })
+          : t("The file carried no metadata.")),
+        c.status === "captured"
+          ? h("button", { type: "button", onclick: () => act(t("Remove photo"), () => api(`/v1/captures/${c.id}/photo`, undefined, "DELETE")) }, t("Remove photo"))
+          : null,
+      );
+    }
+    if (c.status !== "captured" || restricted) return null;
+    const file = h("input", { type: "file", accept: "image/jpeg,image/png,image/*", "aria-label": t("Photo") });
+    const clear = h("input", { type: "checkbox" });
+    return h("details", { class: "photo-add" },
+      h("summary", {}, t("Add a photo")),
+      h("div", { class: "form" },
+        file,
+        h("label", { class: "check" }, clear, h("span", {}, t("No face, number plate or readable screen is in it."))),
+        h("p", { class: "muted" }, t("Location, camera and time details are removed on this device and again on the server.")),
+        h("button", {
+          type: "button",
+          onclick: () => act(t("Add photo"), async () => {
+            if (!file.files[0]) throw new Error(t("Choose a picture first."));
+            if (!clear.checked) throw new Error(t("Confirm there is no face, number plate or readable screen in it."));
+            const image = await preparePhoto(file.files[0]);
+            await api(`/v1/captures/${c.id}/photo`, { image: `data:image/jpeg;base64,${image}`, confirmClear: true });
+          }),
+        }, t("Add photo")),
+      ),
+    );
   }
 
   /** Run an action, report its outcome, then reload everything. */
@@ -167,6 +261,7 @@
         h("p", {}, c.note),
         h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
         c.excludedReason ? h("p", { class: "muted" }, c.excludedReason) : null,
+        capturePhoto(c, restricted),
         canRefine ? h("div", { class: "actions" },
           restricted ? h("label", {}, h("span", {}, t("Opt in: share this restricted place")), optIn) : null,
           h("button", { type: "button", onclick: () => act(t("Refine"), () => api(`/v1/captures/${c.id}/refine`, { optedIn: restricted && optIn.checked })) }, t("Refine into a packet")),
@@ -222,7 +317,7 @@
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
-    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity"]) {
+    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto"]) {
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
     }
@@ -323,6 +418,11 @@
         h("p", { class: "muted" }, t("Proof of perspective")),
         h("code", {}, packet.proof),
         badge ? h("p", { class: check === "broken" ? "proof-check broken" : "proof-check" }, badge) : null,
+        packet.photo ? h("div", { class: "photo-box" },
+          photoImg(`/v1/grants/${grant.id}/photo`, packet.photo, packet.placeLabel),
+          h("p", { class: "muted" }, t("Photo SHA-256")),
+          h("code", {}, packet.photo.digest),
+        ) : null,
         questions ? h("h3", {}, t("Answers")) : null,
         questions ? h("dl", { class: "qa" }, questions.flatMap((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
       ].filter(Boolean));
