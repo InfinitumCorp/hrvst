@@ -155,6 +155,8 @@ export interface Mission {
   questions?: Question[];
   /** The current submission's answers, by question id. The buyer sees them once they accept. */
   answers?: Record<string, Answer>;
+  /** Set when the buyer asked for several observations: this is copy `index` of `size`. */
+  batch?: { id: string; index: number; size: number };
 }
 
 /** What a buyer sees before paying: no owner, no observation. */

@@ -103,6 +103,16 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 - **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
 - **Turned down.** Turning a submission down drops its answers.
 
+## Missions for several people
+
+A buyer who wants the same thing seen by several people sends `copies` (2 to 20) with `POST /v1/missions`. The answer is `{ batch, missions }`: one ordinary mission per copy, each carrying `batch: { id, index, size }`.
+- **Reward.** The reward is held for every copy up front (reward × copies). If the buyer cannot cover all of them, nothing is posted.
+- **One per person.** Someone holding a copy (claimed, submitted or accepted) cannot claim another copy of the same batch. Giving a copy back, or having it turned down, frees them to take one again.
+- **Each copy stands alone.** Claiming, submitting, accepting, rejecting, cancelling and deadlines work per copy, exactly as for a single mission.
+- **Web app.** The form has "How many people". Contributors see one open copy per batch with how many are still open; the buyer sees every copy.
+
+Without `copies`, or with `copies: 1`, the endpoint answers with the single mission as before.
+
 ## Bulk import
 
 `POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
