@@ -16,10 +16,10 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 |---|---|---|
 | GET | `/healthz` | liveness |
 | GET | `/v1/board` | captures, packets, missions, grants, ledger, signals |
-| POST | `/v1/captures` | `{ owner, note, placeLabel, placeClass }`, optionally `category`, `tags` (up to 5) and `severity` (1 to 5); see Structured captures |
+| POST | `/v1/captures` | `{ owner, note, placeLabel, placeClass }`, optionally `category`, `tags` (up to 5) and `severity` (1 to 5); see Structured captures. Opt-in `area: { lat, lon }`, snapped to about 1 km; see Approximate area |
 | POST | `/v1/captures/:id/refine` | filter, or exclude a restricted place unless `{ "optedIn": true }` |
 | POST | `/v1/packets/:id/decide` | `{ action: keep|list|delete, priceCredits? }` |
-| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5); `sort` = `newest`, `cheapest`, `quality` or `urgent` |
+| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5), `near=lat,lon` with `within` km; `sort` = `newest`, `cheapest`, `quality` or `urgent` |
 | POST | `/v1/packets/:id/license` | `{ licensee }` |
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
@@ -79,6 +79,15 @@ A contributor can say what a capture is about and how urgent it is:
 - `tags`: up to 5 lower-case labels of letters, digits and hyphens, at most 24 characters each.
 
 A tag holding five or more digits in a row is refused, so a phone or ID number cannot slip past the note's privacy filter. All three are optional and travel to the packet and its market listing, where buyers filter and sort by them. A categorised packet scores slightly higher on quality, capped at 0.99. They are not part of the proof hash, so existing proofs still verify.
+
+## Approximate area (opt-in)
+
+A capture can carry an approximate area, but only when the contributor asks for it. In the web app that means ticking "Add the approximate area".
+- The browser asks for permission, and the page rounds the position to two decimals before sending it.
+- The server snaps whatever it receives to a 0.01-degree grid (about 1 km) with `coarseArea`, so a precise point is never stored.
+- A restricted place (home, school, hospital, military site, home interior) can never carry an area, even with an opt-in.
+
+The area travels to the packet and its listing. Buyers search with `near=lat,lon` and `within` (1 to 100 km, default 5). The search point is snapped the same way, and packets without an area are left out of a near search. Erasing removes the area from captures and from packets nobody licensed. A buyer who already paid keeps the copy they bought. The area is not part of the proof hash.
 
 ## Activity
 

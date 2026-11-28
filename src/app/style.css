@@ -69,3 +69,5 @@ button:disabled { opacity: .5; cursor: default; }
 .badge { display: inline-block; min-width: 1.4em; padding: 0 5px; margin-left: 2px; border-radius: 9px; background: var(--accent); color: var(--bg); font-size: 12px; line-height: 1.4em; text-align: center; }
 .item.fresh { border-left: 3px solid var(--accent); padding-left: 8px; }
 .badge[hidden] { display: none; }
+label.check { display: flex; align-items: flex-start; gap: 8px; color: var(--fg); }
+label.check input { width: auto; min-height: 0; margin-top: 4px; }
