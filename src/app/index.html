@@ -67,6 +67,7 @@
             <input name="tags" maxlength="130" placeholder="kerb, wheelchair">
           </label>
         </div>
+        <label class="check"><input type="checkbox" name="shareArea"> <span>Add the approximate area (about 1 km). Your browser asks first; the exact spot is never sent. Not available for restricted places.</span></label>
         <button type="submit">Capture</button>
       </form>
       <h2>Captures</h2>
@@ -110,6 +111,17 @@
               <option value="3">3</option>
               <option value="4">4</option>
               <option value="5">5</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="nearMe"> <span>Only near me</span></label>
+          <label>Within
+            <select name="within">
+              <option value="2">2 km</option>
+              <option value="5" selected>5 km</option>
+              <option value="20">20 km</option>
+              <option value="100">100 km</option>
             </select>
           </label>
         </div>

@@ -37,6 +37,15 @@ export interface Details {
   severity?: number;
 }
 
+/**
+ * An approximate area: a point on a 0.01-degree grid (about 1 km), never the precise spot. Only added
+ * when the contributor opts in, and never for a restricted place.
+ */
+export interface Area {
+  lat: number;
+  lon: number;
+}
+
 export type CaptureStatus = "captured" | "refined" | "excluded" | "deleted";
 export type PacketStatus = "draft" | "private" | "listed" | "retired";
 export type MissionStatus = "open" | "claimed" | "submitted" | "accepted" | "rejected" | "cancelled";
@@ -53,6 +62,7 @@ export interface Capture extends Details {
   status: CaptureStatus;
   redactions: string[];
   excludedReason?: string;
+  area?: Area;
 }
 
 export interface Packet extends Details {
@@ -66,6 +76,7 @@ export interface Packet extends Details {
   status: PacketStatus;
   proof: string;
   previousProof: string | null;
+  area?: Area;
   createdAt: string;
   expiresAt: string;
   priceCredits: number;
@@ -98,6 +109,7 @@ export interface Listing {
   category: Category;
   tags: string[];
   severity?: number;
+  area?: Area;
   quality: number;
   permittedUses: string[];
   priceCredits: number;

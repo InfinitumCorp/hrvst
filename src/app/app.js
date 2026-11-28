@@ -36,7 +36,23 @@
     d.category && d.category !== "other" ? chip(categoryName(d.category)) : null,
     d.severity ? chip(t("urgency {n}/5", { n: d.severity })) : null,
     ...(d.tags || []).map((tag) => chip(`#${tag}`)),
+    areaChip(d.area),
   ];
+  /**
+   * Ask the browser where the person is and round it to about 1 km before it leaves the page.
+   * Only called after the person ticked a box that says so.
+   */
+  function roughPosition() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) return reject(new Error(t("This browser cannot share a location.")));
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: Math.round(pos.coords.latitude * 100) / 100, lon: Math.round(pos.coords.longitude * 100) / 100 }),
+        () => reject(new Error(t("Location was not shared. Untick the box to capture without an area."))),
+        { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 },
+      );
+    });
+  }
+  const areaChip = (a) => (a ? chip(t("area ≈ {lat}, {lon}", { lat: a.lat.toFixed(2), lon: a.lon.toFixed(2) })) : null);
   const RESTRICTED = new Set(["private_residence", "school", "hospital", "military", "home_interior"]);
   const $ = (id) => document.getElementById(id);
 
@@ -163,6 +179,11 @@
     for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity"]) {
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
+    }
+    if (f.get("nearMe")) {
+      const here = await roughPosition();
+      params.set("near", `${here.lat},${here.lon}`);
+      params.set("within", String(f.get("within") || "5"));
     }
     const query = params.toString();
     const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
@@ -406,6 +427,8 @@
       const f = new FormData(ev.target);
       act(t("Capture"), async () => {
         const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
+        const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
+        const area = wantsArea ? await roughPosition() : null;
         await api("/v1/captures", {
           note: f.get("note"),
           placeLabel: f.get("placeLabel"),
@@ -414,6 +437,7 @@
           category: f.get("category"),
           ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
           ...(tags.length ? { tags } : {}),
+          ...(area ? { area } : {}),
         });
         ev.target.reset();
       });
