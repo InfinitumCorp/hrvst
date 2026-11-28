@@ -1,0 +1,278 @@
+import { HrvstError, privacyFilter } from "./domain.ts";
+
+/**
+ * Opt-in usage sharing for Infinitum apps.
+ *
+ * A person turns sharing on for one app at a time. Until they do, that app's events are refused and
+ * nothing is kept. What is kept is deliberately thin: an event name, the minute it happened, and a few
+ * small properties with anything that looks like identity or location removed. No IP address, no
+ * device or browser string, no precise time. Raw events are kept for 30 days. The person can see
+ * their summary, turn sharing off (which deletes that app's events), or package a summary into a
+ * packet in their own silo, which they may keep or sell like any other.
+ */
+
+export const USAGE_RETENTION_DAYS = 30;
+export const USAGE_EVENTS_PER_PERSON = 5_000;
+export const USAGE_BATCH = 100;
+/** A summary needs at least this many events before it can become a packet. */
+export const USAGE_MIN_EVENTS = 20;
+
+const DAY = 24 * 60 * 60 * 1000;
+const SESSION_GAP_MS = 30 * 60 * 1000;
+const APP_ID = /^[a-z][a-z0-9-]{1,40}$/;
+const EVENT_NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
+const PROP_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+const MAX_PROPS = 8;
+const MAX_PROP_TEXT = 80;
+
+/**
+ * Apps whose people were promised no collection of this kind: defense products and the VEIL / Tor
+ * apps. Refused by name and by pattern, so a renamed build is refused too.
+ */
+export const EXCLUDED_APPS = new Set(["aether", "eon", "e-o-n", "infinitum-defense", "veil", "veil-phase1", "veil-extension"]);
+const EXCLUDED_PATTERN = /(^|-)(veil|tor|defen[cs]e|military|aether|eon)(-|$)/;
+
+/** Property keys made of any of these words are dropped: they would identify or locate a person. */
+const BLOCKED_WORDS = new Set([
+  "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
+  "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
+  "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+]);
+
+export interface UsageConsent {
+  app: string;
+  grantedAt: string;
+}
+
+export type UsageProps = Record<string, string | number | boolean>;
+
+export interface UsageEvent {
+  app: string;
+  name: string;
+  /** Rounded down to the minute. */
+  at: string;
+  props?: UsageProps;
+}
+
+export interface UsageSummary {
+  app: string;
+  from: string;
+  to: string;
+  days: number;
+  events: number;
+  activeDays: number;
+  sessions: number;
+  medianSessionMinutes: number;
+  topActions: Array<{ name: string; count: number }>;
+}
+
+export interface UsageOverview {
+  consents: UsageConsent[];
+  apps: Array<{ app: string; events: number; firstAt: string | null; lastAt: string | null }>;
+}
+
+export interface UsageState {
+  consents: Record<string, UsageConsent[]>;
+  events: Record<string, UsageEvent[]>;
+}
+
+/** Throws unless `app` is a well-formed app id that may collect usage at all. */
+export function checkApp(app: unknown): string {
+  if (typeof app !== "string" || !APP_ID.test(app)) throw new HrvstError("app must be a lower-case app id such as cumulus-notes");
+  if (EXCLUDED_APPS.has(app) || EXCLUDED_PATTERN.test(app)) throw new HrvstError(`${app} does not take part in usage sharing`, 403);
+  return app;
+}
+
+function minute(ms: number): string {
+  return new Date(Math.floor(ms / 60_000) * 60_000).toISOString();
+}
+
+/** Keep only small, harmless properties. Returns undefined when nothing is left. */
+export function cleanProps(raw: unknown): UsageProps | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out: UsageProps = {};
+  let kept = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (kept >= MAX_PROPS) break;
+    if (!PROP_KEY.test(key)) continue;
+    if (key.split("_").some((word) => BLOCKED_WORDS.has(word))) continue;
+    if (typeof value === "boolean") out[key] = value;
+    else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
+    else if (typeof value === "string") {
+      if (value.length > MAX_PROP_TEXT || /\d{5,}/.test(value)) continue;
+      const { text, redactions } = privacyFilter(value);
+      if (redactions.length || !text) continue;
+      out[key] = text;
+    } else continue;
+    kept++;
+  }
+  return kept ? out : undefined;
+}
+
+export class UsageLedger {
+  private consentsBy = new Map<string, Map<string, UsageConsent>>();
+  private eventsBy = new Map<string, UsageEvent[]>();
+
+  consents(cid: string): UsageConsent[] {
+    return [...(this.consentsBy.get(cid)?.values() ?? [])];
+  }
+
+  hasConsent(cid: string, app: string): boolean {
+    return this.consentsBy.get(cid)?.has(app) ?? false;
+  }
+
+  grant(cid: string, app: string, now = Date.now()): UsageConsent {
+    checkApp(app);
+    const mine = this.consentsBy.get(cid) ?? new Map<string, UsageConsent>();
+    const existing = mine.get(app);
+    if (existing) return existing;
+    const consent = { app, grantedAt: new Date(now).toISOString() };
+    mine.set(app, consent);
+    this.consentsBy.set(cid, mine);
+    return consent;
+  }
+
+  /** Turning sharing off deletes everything kept for that app. */
+  revoke(cid: string, app: string): { eventsDeleted: number } {
+    this.consentsBy.get(cid)?.delete(app);
+    const events = this.eventsBy.get(cid) ?? [];
+    const kept = events.filter((e) => e.app !== app);
+    if (kept.length) this.eventsBy.set(cid, kept);
+    else this.eventsBy.delete(cid);
+    return { eventsDeleted: events.length - kept.length };
+  }
+
+  /**
+   * Take a batch from an app the person has turned sharing on for. Events with a bad name are dropped.
+   * A time more than 7 days old or more than 5 minutes ahead is replaced by now.
+   */
+  record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
+    checkApp(app);
+    if (!this.hasConsent(cid, app)) throw new HrvstError(`turn on usage sharing for ${app} first`, 403);
+    if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
+    if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    const events = this.eventsBy.get(cid) ?? [];
+    let accepted = 0;
+    for (const raw of batch) {
+      const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+      if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
+      const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
+      const props = cleanProps(item.props);
+      events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
+      accepted++;
+    }
+    if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
+    if (events.length) this.eventsBy.set(cid, events);
+    return { accepted, dropped: batch.length - accepted };
+  }
+
+  /** Forget events older than the retention period. Returns how many went. */
+  prune(now = Date.now()): number {
+    const cutoff = now - USAGE_RETENTION_DAYS * DAY;
+    let removed = 0;
+    for (const [cid, events] of this.eventsBy) {
+      const kept = events.filter((e) => Date.parse(e.at) >= cutoff);
+      removed += events.length - kept.length;
+      if (kept.length) this.eventsBy.set(cid, kept);
+      else this.eventsBy.delete(cid);
+    }
+    return removed;
+  }
+
+  events(cid: string, app?: string): UsageEvent[] {
+    return (this.eventsBy.get(cid) ?? []).filter((e) => !app || e.app === app);
+  }
+
+  overview(cid: string): UsageOverview {
+    const byApp = new Map<string, UsageEvent[]>();
+    for (const e of this.events(cid)) byApp.set(e.app, [...(byApp.get(e.app) ?? []), e]);
+    for (const c of this.consents(cid)) if (!byApp.has(c.app)) byApp.set(c.app, []);
+    return {
+      consents: this.consents(cid),
+      apps: [...byApp].map(([app, events]) => ({
+        app,
+        events: events.length,
+        firstAt: events[0]?.at ?? null,
+        lastAt: events.at(-1)?.at ?? null,
+      })),
+    };
+  }
+
+  /**
+   * The summary: over the last `days` days, how many days the app was used, how many sessions (a gap of
+   * 30 minutes starts a new one), the median session length, and the most frequent actions.
+   */
+  summarise(cid: string, app: string, days = 14, now = Date.now()): UsageSummary {
+    checkApp(app);
+    if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) {
+      throw new HrvstError(`days must be a whole number from 1 to ${USAGE_RETENTION_DAYS}`);
+    }
+    const from = now - days * DAY;
+    const times = this.events(cid, app)
+      .filter((e) => Date.parse(e.at) >= from)
+      .map((e) => ({ name: e.name, t: Date.parse(e.at) }))
+      .sort((a, b) => a.t - b.t);
+    const counts = new Map<string, number>();
+    for (const { name } of times) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const lengths: number[] = [];
+    let start = -1;
+    let last = -1;
+    for (const { t } of times) {
+      if (start < 0 || t - last > SESSION_GAP_MS) {
+        if (start >= 0) lengths.push(last - start);
+        start = t;
+      }
+      last = t;
+    }
+    if (start >= 0) lengths.push(last - start);
+    const minutes = lengths.map((ms) => Math.max(1, Math.round(ms / 60_000))).sort((a, b) => a - b);
+    const mid = minutes.length >> 1;
+    const median = !minutes.length ? 0 : minutes.length % 2 ? minutes[mid]! : Math.round((minutes[mid - 1]! + minutes[mid]!) / 2);
+    return {
+      app,
+      from: new Date(from).toISOString(),
+      to: new Date(now).toISOString(),
+      days,
+      events: times.length,
+      activeDays: new Set(times.map(({ t }) => new Date(t).toISOString().slice(0, 10))).size,
+      sessions: lengths.length,
+      medianSessionMinutes: median,
+      topActions: [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 8).map(([name, count]) => ({ name, count })),
+    };
+  }
+
+  /** Erase a person's consents and events. */
+  erase(cid: string): { consents: number; events: number } {
+    const consents = this.consents(cid).length;
+    const events = this.events(cid).length;
+    this.consentsBy.delete(cid);
+    this.eventsBy.delete(cid);
+    return { consents, events };
+  }
+
+  toJSON(): UsageState {
+    return {
+      consents: Object.fromEntries([...this.consentsBy].map(([cid, m]) => [cid, [...m.values()]])),
+      events: Object.fromEntries(this.eventsBy),
+    };
+  }
+
+  static fromJSON(state: UsageState | undefined): UsageLedger {
+    const ledger = new UsageLedger();
+    for (const [cid, list] of Object.entries(state?.consents ?? {})) {
+      ledger.consentsBy.set(cid, new Map(list.map((c) => [c.app, c])));
+    }
+    for (const [cid, list] of Object.entries(state?.events ?? {})) ledger.eventsBy.set(cid, list);
+    return ledger;
+  }
+}
+
+/** The packet text for a usage summary: plain sentences a buyer can read, no names, no times of day. */
+export function describeUsage(s: UsageSummary): string {
+  const actions = s.topActions.map((a) => `${a.name} ${a.count}`).join(", ");
+  return (
+    `App usage for ${s.app} over ${s.days} days: active on ${s.activeDays} of them, ${s.sessions} sessions, ` +
+    `median session ${s.medianSessionMinutes} min, ${s.events} actions in all. Most frequent: ${actions || "none"}.`
+  );
+}
