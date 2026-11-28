@@ -300,7 +300,7 @@
         h("code", {}, packet.proof),
         badge ? h("p", { class: check === "broken" ? "proof-check broken" : "proof-check" }, badge) : null,
         questions ? h("h3", {}, t("Answers")) : null,
-        questions ? h("dl", { class: "qa" }, questions.map((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
+        questions ? h("dl", { class: "qa" }, questions.flatMap((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
       );
       box.hidden = false;
     } catch (e) {
