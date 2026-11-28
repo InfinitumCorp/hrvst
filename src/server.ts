@@ -9,6 +9,7 @@ import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
 import { createCidVerifier, type CidProfile } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
+import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 
 const PLACES = new Set<PlaceClass>([
@@ -21,6 +22,7 @@ const PLACES = new Set<PlaceClass>([
   "hospital",
   "military",
   "home_interior",
+  "digital",
 ]);
 
 /** API replies hold personal data: never cached, never sniffed, never framed. */
@@ -162,6 +164,14 @@ function nearFilter(params: URLSearchParams, num: (name: string, min: number, ma
   return { near: coarseArea(lat, lon), withinKm: num("within", 1, 100) ?? 5 };
 }
 
+/**
+ * Infinitum apps on other origins may send usage events from the browser. Only origins listed in
+ * HRVST_USAGE_ORIGINS (comma separated, exact) get CORS headers, and only on /v1/usage/ paths.
+ */
+export function usageOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set((env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+}
+
 function place(value: unknown): PlaceClass {
   if (typeof value !== "string" || !PLACES.has(value as PlaceClass)) throw new HrvstError("invalid placeClass");
   return value as PlaceClass;
@@ -193,6 +203,16 @@ export function createHrvstServer(
     }
   }, 60_000);
   sweeper.unref();
+  const corsOrigins = usageOrigins();
+  // Once an hour: forget usage events past their retention period.
+  const pruner = setInterval(() => {
+    try {
+      if (store.usage.prune() + store.pruneCohortSales()) store.save();
+    } catch (error) {
+      console.error("HRVST usage prune failed:", error);
+    }
+  }, 60 * 60_000);
+  pruner.unref();
   const allow = createRateLimiter(
     Number(process.env.HRVST_RATE_READS ?? 300),
     Number(process.env.HRVST_RATE_WRITES ?? 60),
@@ -201,6 +221,19 @@ export function createHrvstServer(
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
     try {
+      const origin = String(req.headers.origin ?? "");
+      if (url.pathname.startsWith("/v1/usage/") && corsOrigins.has(origin)) {
+        res.setHeader("access-control-allow-origin", origin);
+        res.setHeader("vary", "origin");
+        if (req.method === "OPTIONS") {
+          res.writeHead(204, {
+            "access-control-allow-methods": "GET, POST",
+            "access-control-allow-headers": "authorization, content-type",
+            "access-control-max-age": "600",
+          });
+          return void res.end();
+        }
+      }
       if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
       if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
@@ -319,6 +352,51 @@ export function createHrvstServer(
           }
         });
         return saved(201, store.importCaptures(owner, prepared, body.refine === true));
+      }
+
+      // Opt-in usage sharing from Infinitum apps (usage.ts). Only the person can turn it on or send events;
+      // a service token cannot act for them here.
+      // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
+      if (resource === "usage" && id === "cohorts") {
+        const days = Number(url.searchParams.get("days") ?? 14);
+        if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
+        if (action && parts[4] === "buy" && req.method === "POST") {
+          const body = await readBody(req);
+          const buyDays = body.days === undefined ? 14 : Number(body.days);
+          return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
+        }
+        throw new HrvstError("not found", 404);
+      }
+      if (resource === "usage") {
+        if (!actor) throw new HrvstError("usage sharing is turned on by the person, signed in with Cumulus ID", 403);
+        const sub = id;
+        if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(actor));
+        if (sub === "consents" && req.method === "POST" && !action) {
+          const body = await readBody(req);
+          return saved(201, store.usage.grant(actor, checkApp(body.app)));
+        }
+        if (sub === "consents" && action && parts[4] === "pool" && req.method === "POST") {
+          const body = await readBody(req);
+          return saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
+        }
+        if (sub === "consents" && action && parts[4] === "revoke" && req.method === "POST") {
+          return saved(200, store.usage.revoke(actor, checkApp(action)));
+        }
+        if (sub === "events" && req.method === "POST") {
+          const body = await readBody(req);
+          return saved(202, store.usage.record(actor, checkApp(body.app), body.events));
+        }
+        if (sub === "summary" && req.method === "GET") {
+          const days = Number(url.searchParams.get("days") ?? 14);
+          return json(res, 200, store.usage.summarise(actor, checkApp(url.searchParams.get("app")), days));
+        }
+        if (sub === "package" && req.method === "POST") {
+          const body = await readBody(req);
+          const days = body.days === undefined ? 14 : Number(body.days);
+          if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
+          return saved(201, store.packageUsage(actor, checkApp(body.app), days));
+        }
+        throw new HrvstError("not found", 404);
       }
 
       if (resource === "captures" && req.method === "POST" && !id) {

@@ -81,3 +81,5 @@ details.import { margin: 16px 0; border: 1px solid var(--line); padding: 8px 12p
 details.import summary { cursor: pointer; font-weight: 600; }
 details.import[open] summary { margin-bottom: 8px; }
 #import-errors .item { color: var(--error); padding: 4px 0; }
+label.inline { display: flex; gap: 8px; align-items: flex-start; color: var(--fg); }
+label.inline input { width: auto; min-height: 0; margin-top: 4px; }
