@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { HrvstBackend } from "../src/domain.ts";
+import { COHORT_MIN_PEOPLE } from "../src/usage.ts";
+
+const APP = "cumulus-notes";
+
+/** n people who share and pool; person i edits i+1 times and every third person also searches. */
+function crowd(n: number, pooled = true) {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < n; i++) {
+    const cid = `cid:p${String(i).padStart(2, "0")}`;
+    s.usage.grant(cid, APP);
+    if (pooled) s.usage.setPooled(cid, APP, true);
+    s.usage.record(cid, APP, [
+      ...Array.from({ length: i + 1 }, () => ({ name: "note.edit", props: { screen: `secret-${i}` } })),
+      ...(i % 3 === 0 ? [{ name: "search" }] : []),
+      ...(i === 0 ? [{ name: "rare.feature" }] : []),
+    ]);
+  }
+  return s;
+}
+
+test("pooling is a second, separate yes", () => {
+  const s = new HrvstBackend();
+  assert.throws(() => s.usage.setPooled("cid:a", APP, true), /turn on usage sharing/);
+  s.usage.grant("cid:a", APP);
+  assert.equal(s.usage.consents("cid:a")[0]!.pooled, undefined, "sharing alone does not pool");
+  assert.equal(s.usage.setPooled("cid:a", APP, true).pooled, true);
+  assert.equal(s.usage.setPooled("cid:a", APP, false).pooled, undefined);
+});
+
+test("no report, and no mention, below 10 people", () => {
+  const s = crowd(COHORT_MIN_PEOPLE - 1);
+  assert.deepEqual(s.usage.cohortsAvailable(), []);
+  assert.throws(() => s.buyCohort(APP, "cid:buyer"), /not enough people/);
+  const notPooled = crowd(15, false);
+  assert.deepEqual(notPooled.usage.cohortsAvailable(), [], "sharing without pooling never counts");
+});
+
+test("a report holds only group figures, and rare actions are left out", () => {
+  const s = crowd(12);
+  assert.deepEqual(s.usage.cohortsAvailable(), [{ app: APP, days: 14, people: 10, priceCredits: 120 }]);
+  const { report, priceCredits } = s.buyCohort(APP, "cid:buyer");
+  assert.equal(priceCredits, 120);
+  assert.equal(report.people, 10, "rounded down to a multiple of 5");
+  assert.deepEqual(report.actions, [{ name: "note.edit", share: 1 }], "search (4 people) and rare.feature (1) are left out");
+  assert.equal(report.medianActiveDays, 1);
+  const text = JSON.stringify(report);
+  assert.doesNotMatch(text, /cid:|secret-/);
+});
+
+test("the buyer pays per person, the platform keeps 15%, and each person gets an equal share and a feed line", () => {
+  const s = crowd(12);
+  s.buyCohort(APP, "cid:buyer");
+  assert.equal(s.balance("cid:buyer"), 10_000 - 120);
+  // 120 credits: platform 18, pool 102, 12 people get 8 each (96), remainder 6 to the platform.
+  for (let i = 0; i < 12; i++) assert.equal(s.balance(`cid:p${String(i).padStart(2, "0")}`), 8);
+  assert.equal(s.balance("platform"), 24);
+  const line = s.snapshotFor("cid:p03").activity[0]!;
+  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, 8]);
+  assert.equal(JSON.stringify(line).includes("cid:buyer"), false);
+});
+
+test("a buyer inside the group is refused, and one who cannot pay changes nothing", () => {
+  const s = crowd(12);
+  s.credit("cid:p05", 1000, "top up");
+  assert.throws(() => s.buyCohort(APP, "cid:p05"), /you are part of this group/);
+  assert.throws(() => s.buyCohort(APP, "cid:poor"), /not have enough/);
+  assert.equal(s.balance("cid:p00"), 0);
+});
+
+test("leaving the pool or turning sharing off takes a person out of later reports", () => {
+  const s = crowd(11);
+  s.usage.setPooled("cid:p00", APP, false);
+  assert.equal(s.usage.cohortsAvailable()[0]!.priceCredits, 100);
+  s.usage.revoke("cid:p01", APP);
+  assert.deepEqual(s.usage.cohortsAvailable(), []);
+});

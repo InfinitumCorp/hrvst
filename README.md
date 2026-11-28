@@ -97,12 +97,23 @@ Infinitum apps can share how a person uses them, but only after that person swit
 - Turn sharing off. This deletes everything kept for that app.
 - Export and erase cover usage too.
 
+**Group reports.** A person who shares from an app can also say yes to pooling (`POST /v1/usage/consents/:app/pool { pooled }`). This is a second, separate consent.
+- `GET /v1/usage/cohorts` lists apps with at least 10 pooled people active in the window. Smaller groups are not mentioned.
+- `POST /v1/usage/cohorts/:app/buy { days?, buyer? }` sells a report holding only group figures:
+  - people, rounded down to a multiple of 5;
+  - median active days, sessions and session length;
+  - for each action, the share of people who used it (only actions at least 10 people used).
+- The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it.
+
 **Who can never take part.** Defense products (AETHER, E(O)N, Infinitum Defense) and the VEIL / Tor apps are refused by name and by pattern.
 
 | Method | Path | |
 |---|---|---|
 | GET | `/v1/usage` | the person's consents and, per app, how many events are kept |
 | POST | `/v1/usage/consents` | `{ app }`: switch sharing on for an app |
+| POST | `/v1/usage/consents/:app/pool` | `{ pooled }`: join or leave group reports for that app |
+| GET | `/v1/usage/cohorts?days=` | group reports on sale (10+ people only) |
+| POST | `/v1/usage/cohorts/:app/buy` | `{ days?, buyer? }`: buy one; a service may name the buyer |
 | POST | `/v1/usage/consents/:app/revoke` | switch it off; deletes that app's events |
 | POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch; `403` without consent |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
