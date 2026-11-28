@@ -103,6 +103,20 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 - **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
 - **Turned down.** Turning a submission down drops its answers.
 
+## Privacy filter
+
+Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
+
+| What | Becomes |
+|---|---|
+| Email addresses | `[email]` |
+| Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
+| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789 | `[phone]` |
+| US-style ID numbers | `[id]` |
+| Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
+
+Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed.
+
 ## Category checklists
 
 Each category except "other" has a short checklist of typed fields (`GET /v1/checklists`). A few examples:

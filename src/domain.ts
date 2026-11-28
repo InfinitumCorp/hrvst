@@ -137,20 +137,46 @@ function iso(ms = Date.now()): string {
 export function privacyFilter(raw: string): { text: string; redactions: string[] } {
   const redactions: string[] = [];
   let text = raw;
-  const rules: Array<[RegExp, string, string]> = [
+  // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
+  const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     [/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[email]", "email"],
+    // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
+    // would otherwise take a piece of the number.
+    [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
+    [/(?:\+7|(?<!\d)8)[\s-]*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, "[phone]", "phone"],
     [/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}\b/g, "[phone]", "phone"],
     [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
+    // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
+    // that look alike in both alphabets are used on plates; either alphabet is accepted.
+    [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
     [/\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
   ];
-  for (const [pattern, token, label] of rules) {
-    if (pattern.test(text)) {
-      redactions.push(label);
-      pattern.lastIndex = 0;
-      text = text.replace(pattern, token);
-    }
+  for (const [pattern, token, label, check] of rules) {
+    let hit = false;
+    text = text.replace(pattern, (match) => {
+      if (check && !check(match)) return match;
+      hit = true;
+      return token;
+    });
+    if (hit && !redactions.includes(label)) redactions.push(label);
   }
   return { text: text.replace(/\s+/g, " ").trim(), redactions };
+}
+
+/** The Luhn checksum that payment card numbers carry; random digit runs fail it nine times in ten. */
+function luhn(match: string): boolean {
+  const digits = match.replace(/\D/g, "");
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = Number(digits[digits.length - 1 - i]);
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
 }
 
 /** Upper bounds that keep one request from bloating the store. */
