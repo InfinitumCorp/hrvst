@@ -95,6 +95,10 @@ export interface Capture extends Details {
   area?: Area;
   photo?: PhotoRef;
   followsUp?: FollowUp;
+  /** When the person saw it, if they sent it later (to the minute). capturedAt is when HRVST got it. */
+  observedAt?: string;
+  /** The device's own id for this capture, so a resend after a lost reply does not make a second one. */
+  clientRef?: string;
 }
 
 export interface Packet extends Details {
@@ -111,6 +115,7 @@ export interface Packet extends Details {
   area?: Area;
   photo?: PhotoRef;
   followsUp?: FollowUp;
+  observedAt?: string;
   createdAt: string;
   expiresAt: string;
   priceCredits: number;
@@ -168,6 +173,8 @@ export interface Listing {
   threadSize: number;
   /** Set on a follow-up: what changed since the packet before. */
   followUp?: FollowUpStatus;
+  /** When it was seen, if that differs from when it was sent. */
+  observedAt?: string;
   quality: number;
   permittedUses: string[];
   priceCredits: number;

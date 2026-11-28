@@ -38,6 +38,7 @@
     ...(d.tags || []).map((tag) => chip(`#${tag}`)),
     areaChip(d.area),
     d.photo || d.hasPhoto ? chip(t("with photo")) : null,
+    d.observedAt ? chip(t("seen {when}", { when: when(d.observedAt) })) : null,
     d.followUp || d.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[d.followUp || d.followsUp.status]) })) : null,
   ];
   /** What changed since the earlier observation, as the person picks it. */
@@ -287,7 +288,7 @@
       const canRefine = c.status === "captured" || c.status === "excluded";
       return h("li", { class: "item" },
         h("p", {}, c.note),
-        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
+        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.observedAt ? chip(t("seen {when}", { when: when(c.observedAt) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
         c.excludedReason ? h("p", { class: "muted" }, c.excludedReason) : null,
         capturePhoto(c, restricted),
         canRefine ? h("div", { class: "actions" },
@@ -580,9 +581,95 @@
     )), t("No credit movements yet."));
   }
 
+  /*
+   * Captures made without a connection wait here, on this device only, for the person who made them.
+   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
+   */
+  const QUEUE_MAX = 50;
+  const queueKey = () => `hrvst:queue:${me}`;
+  const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
+  function readQueue() {
+    try {
+      const q = JSON.parse(localStorage.getItem(queueKey()) || "[]");
+      return Array.isArray(q) ? q : [];
+    } catch {
+      return [];
+    }
+  }
+  function writeQueue(q) {
+    try {
+      if (q.length) localStorage.setItem(queueKey(), JSON.stringify(q));
+      else localStorage.removeItem(queueKey());
+    } catch {
+      // Storage may be full or blocked; the list on screen still shows what is waiting.
+    }
+    renderQueue(q);
+  }
+  /** fetch rejects with a TypeError when the network is down, not when the server says no. */
+  const offline = (e) => !navigator.onLine || e instanceof TypeError;
+
+  /** Send a capture, or keep it for later when there is no connection. Returns true when it was kept. */
+  async function sendCapture(body) {
+    try {
+      if (!navigator.onLine) throw new TypeError("offline");
+      await api("/v1/captures", body);
+      return false;
+    } catch (e) {
+      if (!offline(e)) throw e;
+      const q = readQueue();
+      if (q.length >= QUEUE_MAX) throw new Error(t("{n} captures are already waiting to be sent. Connect to send them first.", { n: q.length }));
+      writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+      return true;
+    }
+  }
+
+  /** Send what is waiting, oldest first. Stops at the first network failure; a refusal stays listed with its reason. */
+  let flushing = false;
+  async function flushQueue() {
+    if (flushing) return;
+    flushing = true;
+    let sent = 0;
+    try {
+      for (const item of readQueue()) {
+        if (item.error) continue;
+        try {
+          await api("/v1/captures", item.body);
+          sent++;
+          writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
+        } catch (e) {
+          if (offline(e)) break;
+          writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+    if (sent) {
+      status(t("Sent {n} waiting captures.", { n: sent }));
+      await load();
+    }
+  }
+
+  function renderQueue(q = readQueue()) {
+    const box = $("queue");
+    box.hidden = !q.length;
+    if (!q.length) return;
+    fill($("queue-list"), q.map((item) => h("li", { class: "item" },
+      h("p", {}, item.body.note),
+      h("div", { class: "meta" }, chip(item.body.placeLabel || t("no place")), t("seen {when}", { when: when(item.body.observedAt || item.keptAt) })),
+      item.error ? h("p", { class: "status error" }, item.error) : null,
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        onclick: () => confirm(t("Discard this capture? It was never sent.")) && writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef)),
+      }, t("Discard"))),
+    )), "");
+  }
+
   async function load() {
     try {
       board = await api("/v1/board");
+      renderQueue();
+      if (navigator.onLine && readQueue().some((x) => !x.error)) flushQueue();
       renderSilo();
       renderMissions();
       renderPurchases();
@@ -623,7 +710,7 @@
         const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
         const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
         const area = wantsArea ? await roughPosition() : null;
-        await api("/v1/captures", {
+        const queued = await sendCapture({
           note: f.get("note"),
           placeLabel: f.get("placeLabel"),
           placeClass: f.get("placeClass"),
@@ -632,9 +719,19 @@
           ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
           ...(tags.length ? { tags } : {}),
           ...(area ? { area } : {}),
+          clientRef: newRef(),
+          observedAt: new Date().toISOString(),
         });
         ev.target.reset();
+        if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
       });
+    });
+
+    window.addEventListener("online", () => { if (me) flushQueue(); });
+    $("queue-send").addEventListener("click", () => {
+      // A manual try also retries the ones the server turned down before (the reason may be fixed now).
+      writeQueue(readQueue().map(({ error: _e, ...x }) => x));
+      flushQueue();
     });
 
     $("import-form").addEventListener("submit", (ev) => {
@@ -702,6 +799,7 @@
       if (typed !== "erase") return;
       act(t("Erase"), async () => {
         const done = await api("/v1/me/erase", { confirm: "erase" });
+        writeQueue([]);
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });
       });
     });

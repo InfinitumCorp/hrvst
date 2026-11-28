@@ -85,6 +85,12 @@
           <ul id="import-errors" class="list compact" hidden></ul>
         </form>
       </details>
+      <section id="queue" hidden>
+        <h2>Waiting to send</h2>
+        <p class="muted">Made without a connection. These are kept on this device only and go out by themselves when you are back online.</p>
+        <button type="button" id="queue-send">Send now</button>
+        <ul id="queue-list" class="list"></ul>
+      </section>
       <h2>Captures</h2>
       <ul id="captures" class="list"></ul>
       <h2>Packets</h2>

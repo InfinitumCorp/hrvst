@@ -147,6 +147,18 @@ How follow-ups work:
 
 In the web app, a kept or listed packet has a **Follow up** section. In the market, a listing that is part of a longer history has a **History** button.
 
+## Offline capture
+
+Field work often has no signal, so the web app keeps working without one.
+- **Kept on the device.** A capture made offline stays on the device under **Waiting to send**. It is stored for that person only, and at most 50 can wait.
+- **Sent automatically.** Waiting captures go out by themselves when the connection is back, oldest first, or right away with **Send now**.
+- **Refusals stay visible.** A capture the server turns down stays listed with the reason, until the person sends it again or discards it.
+- **Erase clears it too.** Erasing your data also clears the waiting list.
+
+Two optional fields on `POST /v1/captures` make this safe:
+- **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it.
+- **`observedAt`** is when the person saw it. It can be at most 7 days back and not in the future. It is kept to the minute, and only when it is more than 2 minutes earlier than receipt. It travels to the packet and the listing ("seen …") and is not part of the proof.
+
 ## App usage sharing (opt-in)
 
 Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.
