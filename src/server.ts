@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { CATEGORIES, type Category, type Details } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
@@ -119,7 +120,11 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     return value;
   };
   const sort = params.get("sort") || undefined;
-  if (sort && sort !== "newest" && sort !== "cheapest" && sort !== "quality") throw new HrvstError("sort must be newest, cheapest or quality");
+  if (sort && !["newest", "cheapest", "quality", "urgent"].includes(sort)) throw new HrvstError("sort must be newest, cheapest, quality or urgent");
+  const category = params.get("category") || undefined;
+  if (category && !CATEGORIES.includes(category as Category)) throw new HrvstError(`category must be one of ${CATEGORIES.join(", ")}`);
+  const tag = params.get("tag")?.trim().toLowerCase() || undefined;
+  if (tag && tag.length > 24) throw new HrvstError("tag is too long");
   const q = params.get("q") || undefined;
   if (q && q.length > 120) throw new HrvstError("q is too long");
   return {
@@ -127,8 +132,23 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     minQuality: num("minQuality", 0, 1),
     maxPrice: num("maxPrice", 1, 1_000_000),
     use: params.get("use") || undefined,
+    category: category as Category | undefined,
+    tag,
+    minSeverity: num("minSeverity", 1, 5),
     sort: sort as MarketSort | undefined,
   };
+}
+
+/** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
+function captureDetails(body: Record<string, unknown>): Details {
+  const out: Details = {};
+  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
+  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = Number(body.severity);
+  if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
+    out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
+    if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
+  }
+  return out;
 }
 
 function place(value: unknown): PlaceClass {
@@ -266,6 +286,7 @@ export function createHrvstServer(
           placeLabel: String(body.placeLabel ?? ""),
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
+          ...captureDetails(body),
         });
         return saved(201, capture);
       }
