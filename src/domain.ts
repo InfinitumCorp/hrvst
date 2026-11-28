@@ -1092,6 +1092,11 @@ export class HrvstBackend {
     return { grant, packet, check };
   }
 
+  /** Every licence this person holds, as they would collect it, oldest first. */
+  purchasesFor(cid: string): Delivery[] {
+    return this.grants.filter((g) => g.licensee === cid).map((g) => this.delivery(g.id, cid));
+  }
+
   /** Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved. */
   signalArchitect(packetId: string, actor?: string): ArchitectSignal {
     const packet = this.requirePacket(packetId);

@@ -1143,6 +1143,19 @@
       renderMarket().catch((e) => status(e.message, true));
     });
 
+    $("purchases-csv").addEventListener("click", () => act(t("Download"), async () => {
+      const token = window.CumulusID && window.CumulusID.token();
+      if (!token) throw new Error(t("Please sign in again."));
+      const res = await fetch("/v1/grants/export.csv", { headers: { authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
+      const url = URL.createObjectURL(await res.blob());
+      const link = h("a", { href: url, download: "hrvst-purchases.csv" });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }));
+
     $("export").addEventListener("click", () => act(t("Download"), async () => {
       const data = await api("/v1/me/export");
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
