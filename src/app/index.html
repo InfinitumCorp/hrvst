@@ -173,6 +173,17 @@
           <label>How many people (1 to 20) <input name="copies" type="number" min="1" max="20" step="1" value="1"></label>
         </div>
         <p class="muted">With more than one, each person can take one copy, and the reward is held for every copy: reward × people.</p>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="missionArea"> <span>Tie it to my approximate area (about 1 km). Everyone who sees the mission sees this area, and submissions must come from within reach of it.</span></label>
+          <label>Within
+            <select name="withinKm">
+              <option value="2">2 km</option>
+              <option value="5" selected>5 km</option>
+              <option value="20">20 km</option>
+              <option value="50">50 km</option>
+            </select>
+          </label>
+        </div>
         <label>Questions for the contributor (optional, up to 10, one per line)
           <textarea name="questions" rows="4" maxlength="3000" placeholder="Is there a step-free entrance? (yes/no)
 How many steps at the main door? (number)
@@ -184,6 +195,7 @@ Anything else? (optional)"></textarea>
         <button type="submit">Post mission</button>
       </form>
       <h2>Missions</h2>
+      <label class="check"><input type="checkbox" id="missions-near"> <span>Only missions near me</span></label>
       <ul id="missions" class="list"></ul>
     </section>
 

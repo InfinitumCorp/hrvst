@@ -119,6 +119,8 @@ function sha256Bytes(value: Buffer): string {
 
 /** The most copies one mission can be posted in. */
 export const MISSION_MAX_COPIES = 20;
+/** How far from a mission's area a submission may be when the buyer does not say. */
+export const MISSION_DEFAULT_KM = 5;
 
 /** How far back a capture sent late may say it was seen. */
 export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -672,8 +674,16 @@ export class HrvstBackend {
     deadlineDays?: number;
     /** Optional: up to 10 questions the contributor answers when submitting. */
     questions?: unknown;
+    /** Optional: the approximate area it should be seen in, snapped to the 1 km grid. */
+    area?: { lat: unknown; lon: unknown };
+    /** With area: how far from it a submission may be, 1 to 50 km (default 5). */
+    withinKm?: number;
   }): Mission {
     const questions = questionsFrom(input.questions);
+    const area = input.area ? coarseArea(input.area.lat, input.area.lon) : undefined;
+    if (input.withinKm !== undefined && !area) throw new HrvstError("withinKm needs an area");
+    const withinKm = input.withinKm ?? MISSION_DEFAULT_KM;
+    if (!Number.isInteger(withinKm) || withinKm < 1 || withinKm > 50) throw new HrvstError("withinKm must be a whole number from 1 to 50");
     const buyer = input.buyer.trim();
     if (input.deadlineDays !== undefined && (!Number.isInteger(input.deadlineDays) || input.deadlineDays < 1 || input.deadlineDays > 90)) {
       throw new HrvstError("deadline must be a whole number of days from 1 to 90");
@@ -700,6 +710,7 @@ export class HrvstBackend {
       escrowed: true,
       ...(input.deadlineDays ? { deadline: iso(Date.now() + input.deadlineDays * 24 * 60 * 60 * 1000) } : {}),
       ...(questions.length ? { questions } : {}),
+      ...(area ? { area, withinKm } : {}),
     };
     this.credit(buyer, -reward, `escrow ${mission.id}`);
     this.credit(ESCROW, reward, `escrow ${mission.id}`);
@@ -806,6 +817,11 @@ export class HrvstBackend {
     if (mission.rejectedPackets?.includes(packet.id)) throw new HrvstError("the buyer already turned this packet down", 409);
     if (packet.status === "draft" || packet.status === "retired") {
       throw new HrvstError("packet must be kept or listed before it can fulfil a mission");
+    }
+    if (mission.area) {
+      const km = mission.withinKm ?? MISSION_DEFAULT_KM;
+      if (!packet.area) throw new HrvstError(`this mission wants an observation within ${km} km of its area: capture with the approximate area turned on`);
+      if (distanceKm(mission.area, packet.area) > km) throw new HrvstError(`this packet was seen more than ${km} km from the mission's area`);
     }
     const checked = answersFor(mission.questions ?? [], answers);
     mission.status = "submitted";
