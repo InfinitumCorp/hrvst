@@ -71,3 +71,7 @@ button:disabled { opacity: .5; cursor: default; }
 .badge[hidden] { display: none; }
 label.check { display: flex; align-items: flex-start; gap: 8px; color: var(--fg); }
 label.check input { width: auto; min-height: 0; margin-top: 4px; }
+.answers { margin: 6px 0; padding: 8px; border: 1px solid var(--line); }
+.qa { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.qa dt { color: var(--muted); }
+.qa dd { margin: 0; }

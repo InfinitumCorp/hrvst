@@ -164,6 +164,17 @@
     "Queue / crowding": "Очередь / толпа",
     "Environment": "Окружающая среда",
     "Other": "Другое",
+    "Questions for the contributor (optional, up to 10, one per line)": "Вопросы исполнителю (необязательно, до 10, по одному в строке)",
+    "Is there a step-free entrance? (yes/no)\nHow many steps at the main door? (number)\nSurface at the entrance: asphalt / gravel / tiles\nAnything else? (optional)":
+      "Есть вход без ступенек? (да/нет)\nСколько ступенек у главного входа? (число)\nПокрытие у входа: асфальт / гравий / плитка\nЧто-то ещё? (необязательно)",
+    "End a line with (yes/no) or (number), or list choices after a colon separated by /. Add (optional) to let them skip it. You see the answers once you accept and pay.":
+      "Закончите строку на (да/нет) или (число) либо перечислите варианты после двоеточия через /. Добавьте (необязательно), чтобы вопрос можно было пропустить. Ответы видны после того, как вы примете работу и заплатите.",
+    "Yes": "Да",
+    "No": "Нет",
+    "optional": "необязательно",
+    "answered {n} of {total}": "отвечено {n} из {total}",
+    "{n} questions": "вопросов: {n}",
+    "Answers": "Ответы",
     "Add the approximate area (about 1 km). Your browser asks first; the exact spot is never sent. Not available for restricted places.":
       "Добавить примерный район (около 1 км). Браузер сначала спросит разрешения; точное место не передаётся. Недоступно для мест с ограничениями.",
     "Only near me": "Только рядом со мной",

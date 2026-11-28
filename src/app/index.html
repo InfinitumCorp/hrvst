@@ -140,6 +140,13 @@
           <label>Kind of place <select name="placeClass" id="mission-place"></select></label>
           <label>Deadline in days (optional) <input name="deadlineDays" type="number" min="1" max="90" step="1" placeholder="none"></label>
         </div>
+        <label>Questions for the contributor (optional, up to 10, one per line)
+          <textarea name="questions" rows="4" maxlength="3000" placeholder="Is there a step-free entrance? (yes/no)
+How many steps at the main door? (number)
+Surface at the entrance: asphalt / gravel / tiles
+Anything else? (optional)"></textarea>
+        </label>
+        <p class="muted">End a line with (yes/no) or (number), or list choices after a colon separated by /. Add (optional) to let them skip it. You see the answers once you accept and pay.</p>
         <p class="muted">The reward is held from your credits until you accept a submission or cancel. With a deadline, a mission nobody has submitted to by then is cancelled and the reward comes back.</p>
         <button type="submit">Post mission</button>
       </form>

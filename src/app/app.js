@@ -51,6 +51,52 @@
     });
   }
   const areaChip = (a) => (a ? chip(t("area ≈ {lat}, {lon}", { lat: a.lat.toFixed(2), lon: a.lon.toFixed(2) })) : null);
+  /**
+   * One question per line. "(yes/no)" or "(number)" at the end sets the kind, "Question: a / b / c" makes
+   * a choice, and "(optional)" lets the contributor skip it. Russian markers work too.
+   */
+  function parseQuestions(text) {
+    const out = [];
+    for (let line of String(text || "").split("\n")) {
+      line = line.trim();
+      if (!line) continue;
+      let required = true;
+      const optional = /\s*\((optional|необязательно)\)\s*/i;
+      if (optional.test(line)) { required = false; line = line.replace(optional, " ").trim(); }
+      let m;
+      if ((m = line.match(/^(.*?)\s*\((yes\/no|да\/нет)\)$/i))) out.push({ text: m[1], kind: "yesno", required });
+      else if ((m = line.match(/^(.*?)\s*\((number|число)\)$/i))) out.push({ text: m[1], kind: "number", required });
+      else if ((m = line.match(/^(.*?):\s*(.+\/.+)$/))) out.push({ text: m[1], kind: "choice", options: m[2].split("/").map((o) => o.trim()).filter(Boolean), required });
+      else out.push({ text: line, kind: "text", required });
+    }
+    return out;
+  }
+
+  /** An input for each question; read() returns the answers keyed by question id. */
+  function answerForm(questions) {
+    const fields = questions.map((q) => {
+      let input;
+      if (q.kind === "yesno") input = h("select", {}, h("option", { value: "" }, "—"), h("option", { value: "yes" }, t("Yes")), h("option", { value: "no" }, t("No")));
+      else if (q.kind === "number") input = h("input", { type: "number", step: "any" });
+      else if (q.kind === "choice") input = h("select", {}, h("option", { value: "" }, "—"), q.options.map((o) => h("option", { value: o }, o)));
+      else input = h("input", { type: "text", maxlength: 300 });
+      return { q, input, el: h("label", {}, `${q.text}${q.required ? "" : ` (${t("optional")})`}`, input) };
+    });
+    return {
+      el: h("div", { class: "form answers" }, fields.map((f) => f.el)),
+      read() {
+        const answers = {};
+        for (const { q, input } of fields) {
+          const v = input.value.trim();
+          if (!v) continue;
+          answers[q.id] = q.kind === "yesno" ? v === "yes" : q.kind === "number" ? Number(v) : v;
+        }
+        return answers;
+      },
+    };
+  }
+
+  const answerText = (q, a) => (a === undefined ? "—" : q.kind === "yesno" ? (a ? t("Yes") : t("No")) : String(a));
   const RESTRICTED = new Set(["private_residence", "school", "hospital", "military", "home_interior"]);
   const $ = (id) => document.getElementById(id);
 
@@ -192,9 +238,11 @@
       }
       if (m.status === "claimed" && mineAsClaimer) {
         const pick = h("select", { "aria-label": t("Packet to submit") }, usable.map((p) => h("option", { value: p.id }, `${p.placeLabel}: ${p.observation.slice(0, 40)}`)));
+        const form = m.questions ? answerForm(m.questions) : null;
+        if (form) preview = form.el;
         actions.push(
           usable.length ? pick : h("span", { class: "muted" }, t("Keep or list a packet first.")),
-          h("button", { type: "button", disabled: !usable.length, onclick: () => act(t("Submit"), () => api(`/v1/missions/${m.id}/submit`, { packetId: pick.value })) }, t("Submit")),
+          h("button", { type: "button", disabled: !usable.length, onclick: () => act(t("Submit"), () => api(`/v1/missions/${m.id}/submit`, { packetId: pick.value, ...(form ? { answers: form.read() } : {}) })) }, t("Submit")),
           h("button", { type: "button", onclick: () => act(t("Release"), () => api(`/v1/missions/${m.id}/release`, {})) }, t("Give back")),
         );
       }
@@ -203,6 +251,7 @@
         const box = preview;
         api(`/v1/missions/${m.id}/submission`).then((s) => box.replaceChildren(...[
           h("span", {}, t("Submitted:")), chip(s.placeLabel), chip(t("quality {q}", { q: s.quality })), chip(s.permittedUses.join(", ")), when(s.createdAt),
+          s.questions ? chip(t("answered {n} of {total}", { n: s.answered, total: s.questions })) : null,
           s.rejectedBefore ? chip(t("you turned down {n} before", { n: s.rejectedBefore })) : null,
         ].filter(Boolean))).catch((e) => box.replaceChildren(h("span", { class: "muted" }, e.message)));
         actions.push(
@@ -219,7 +268,7 @@
       return h("li", { class: "item" },
         h("p", {}, m.title),
         m.brief ? h("p", { class: "muted" }, m.brief) : null,
-        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
+        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
         preview,
         actions.length ? h("div", { class: "actions" }, actions) : null,
       );
@@ -237,7 +286,7 @@
   async function openDelivery(grantId) {
     const box = $("delivery");
     try {
-      const { grant, packet, check } = await api(`/v1/grants/${grantId}`);
+      const { grant, packet, check, questions, answers } = await api(`/v1/grants/${grantId}`);
       const badge = {
         verified: t("Proof checked: it matches the observation and links into the chain."),
         linked: t("Proof links into the chain. The contributor erased the original, so the text itself can no longer be rechecked."),
@@ -250,6 +299,8 @@
         h("p", { class: "muted" }, t("Proof of perspective")),
         h("code", {}, packet.proof),
         badge ? h("p", { class: check === "broken" ? "proof-check broken" : "proof-check" }, badge) : null,
+        questions ? h("h3", {}, t("Answers")) : null,
+        questions ? h("dl", { class: "qa" }, questions.map((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
       );
       box.hidden = false;
     } catch (e) {
@@ -376,12 +427,14 @@
       const f = new FormData(ev.target);
       act(t("Post mission"), async () => {
         const days = f.get("deadlineDays");
+        const questions = parseQuestions(f.get("questions"));
         await api("/v1/missions", {
           title: f.get("title"),
           brief: f.get("brief"),
           rewardCredits: Number(f.get("rewardCredits")),
           placeClass: f.get("placeClass"),
           ...(days ? { deadlineDays: Number(days) } : {}),
+          ...(questions.length ? { questions } : {}),
         });
         ev.target.reset();
       });

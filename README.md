@@ -89,6 +89,20 @@ A capture can carry an approximate area, but only when the contributor asks for 
 
 The area travels to the packet and its listing. Buyers search with `near=lat,lon` and `within` (1 to 100 km, default 5). The search point is snapped the same way, and packets without an area are left out of a near search. Erasing removes the area from captures and from packets nobody licensed. A buyer who already paid keeps the copy they bought. The area is not part of the proof hash.
 
+## Mission questionnaires
+
+A buyer can attach up to 10 questions to a mission (`questions` on `POST /v1/missions`). Each question is `{ text, kind, options?, required? }`:
+- `kind` is `yesno`, `number`, `choice` (2 to 8 `options`) or `text`.
+- Questions are required unless `required: false`.
+
+In the web app the buyer writes one question per line. A line ending in "(yes/no)" or "(number)" sets the kind, "Question: a / b / c" makes a choice, and "(optional)" lets the contributor skip it. Russian markers such as "(да/нет)" work too.
+
+The contributor answers when submitting (`answers` on `POST /v1/missions/:id/submit`, keyed `q1`, `q2`, and so on).
+- **Checking.** Every required question needs an answer of the right kind, and unknown keys are refused.
+- **Privacy.** Text answers (up to 300 characters) go through the same privacy filter as a capture's note.
+- **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
+- **Turned down.** Turning a submission down drops its answers.
+
 ## Activity
 
 Each person has an activity feed in their board (`activity`, newest first, latest 50). It covers:
