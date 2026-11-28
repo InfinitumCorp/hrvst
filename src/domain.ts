@@ -11,6 +11,7 @@ import {
 } from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import type { StrippedPhoto } from "./photo.ts";
 import {
   CONTRIBUTOR_SHARE_BPS,
   PLATFORM_FEE_BPS,
@@ -27,6 +28,7 @@ import {
   type Board,
   type ChainReport,
   type Capture,
+  type PhotoRef,
   type CreditEntry,
   type Delivery,
   type Grant,
@@ -73,6 +75,8 @@ export interface MarketFilter {
   /** With `withinKm`: only packets whose area lies that close to this point (snapped to the grid). */
   near?: Area;
   withinKm?: number;
+  /** Only packets that come with a photo. */
+  withPhoto?: boolean;
   sort?: MarketSort;
 }
 
@@ -100,6 +104,13 @@ export class HrvstError extends Error {
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
+
+function sha256Bytes(value: Buffer): string {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+/** How many photos one person can keep on captures at a time. */
+export const PHOTO_LIMIT = 50;
 
 function nid(prefix: string): string {
   return `${prefix}_${randomUUID().slice(0, 10)}`;
@@ -288,6 +299,8 @@ export class HrvstBackend {
   usage = new UsageLedger();
   /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
   cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
+  /** Photo files by capture id, metadata already stripped. Kept apart from the board, which only shows PhotoRef. */
+  photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
   private chainTip: string | null = null;
 
@@ -345,6 +358,62 @@ export class HrvstBackend {
     }
     this.captures.set(capture.id, capture);
     return capture;
+  }
+
+  /**
+   * Attach a photo to a capture that is not yet refined. The file must already be stripped of metadata
+   * (see photo.ts). The owner confirms that no face, number plate or readable screen is in it: HRVST
+   * cannot see that for them. Restricted places take no photo at all. A new photo replaces the old one.
+   */
+  addPhoto(captureId: string, photo: StrippedPhoto, confirmedClear: boolean, actor?: string): Capture {
+    const capture = this.requireCapture(captureId);
+    mustBe(actor, capture.owner, "owner");
+    if (capture.status !== "captured") throw new HrvstError("a photo can only be added before the capture is refined", 409);
+    if (RESTRICTED.has(capture.placeClass)) throw new HrvstError("a restricted place cannot carry a photo", 400);
+    if (!confirmedClear) throw new HrvstError("confirm that no face, number plate or readable screen is in the photo");
+    const owned = [...this.captures.values()].filter((c) => c.owner === capture.owner && c.photo && c.id !== capture.id).length;
+    if (owned >= PHOTO_LIMIT) throw new HrvstError(`at most ${PHOTO_LIMIT} photos per person; delete some captures first`, 409);
+    this.photos.set(capture.id, { type: photo.type, bytes: photo.bytes });
+    capture.photo = {
+      type: photo.type,
+      bytes: photo.bytes.length,
+      width: photo.width,
+      height: photo.height,
+      digest: sha256Bytes(photo.bytes),
+      removed: photo.removed,
+      addedAt: iso(),
+    };
+    return capture;
+  }
+
+  /** Take the photo off a capture that is not yet refined. */
+  removePhoto(captureId: string, actor?: string): Capture {
+    const capture = this.requireCapture(captureId);
+    mustBe(actor, capture.owner, "owner");
+    if (capture.status !== "captured") throw new HrvstError("the photo is part of the packet now; delete the packet instead", 409);
+    delete capture.photo;
+    this.photos.delete(capture.id);
+    return capture;
+  }
+
+  /** The owner's own photo, as stored. */
+  photoOfCapture(captureId: string, actor?: string): { type: PhotoRef["type"]; bytes: Buffer } {
+    const capture = this.requireCapture(captureId);
+    mustBe(actor, capture.owner, "owner");
+    const photo = capture.photo && this.photos.get(capture.id);
+    if (!photo) throw new HrvstError("no photo", 404);
+    return photo;
+  }
+
+  /** The photo that came with a licence, for the licensee only. */
+  photoOfGrant(grantId: string, actor?: string): { type: PhotoRef["type"]; bytes: Buffer } {
+    const grant = this.grants.find((g) => g.id === grantId);
+    if (!grant) throw new HrvstError("grant not found", 404);
+    mustBe(actor, grant.licensee, "licensee");
+    const packet = this.requirePacket(grant.packetId);
+    const photo = packet.photo && this.photos.get(packet.captureId);
+    if (!photo) throw new HrvstError("no photo", 404);
+    return photo;
   }
 
   /**
@@ -410,7 +479,7 @@ export class HrvstBackend {
       captureId: capture.id,
       owner: capture.owner,
       observation: capture.note,
-      quality: qualityOf(capture.note, capture.placeClass, capture),
+      quality: Math.min(0.99, Math.round((qualityOf(capture.note, capture.placeClass, capture) + (capture.photo ? 0.02 : 0)) * 100) / 100),
       permittedUses: ["inspection", "research"],
       placeLabel: capture.placeLabel,
       status: "draft",
@@ -421,6 +490,7 @@ export class HrvstBackend {
       priceCredits: 40,
       ...details(capture),
       ...(capture.area ? { area: { ...capture.area } } : {}),
+      ...(capture.photo ? { photo: { ...capture.photo } } : {}),
     };
     this.chainTip = proof;
     this.packets.set(packet.id, packet);
@@ -695,8 +765,10 @@ export class HrvstBackend {
       .filter((p) => !filter.tag || (p.tags ?? []).includes(filter.tag))
       .filter((p) => filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity)
       .filter((p) => !filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5)))
-      .map(({ id, placeLabel, category, tags, severity, area, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
+      .filter((p) => !filter.withPhoto || p.photo !== undefined)
+      .map(({ id, placeLabel, category, tags, severity, area, photo, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
         id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
+        ...(photo ? { hasPhoto: true } : {}),
         quality, permittedUses, priceCredits, createdAt, expiresAt,
       }));
     const by: Record<MarketSort, (a: Listing, b: Listing) => number> = {
@@ -817,29 +889,42 @@ export class HrvstBackend {
    */
   private erasePacket(packet: Packet) {
     packet.status = "retired";
-    if (!this.grants.some((g) => g.packetId === packet.id)) {
+    const licensed = this.grants.some((g) => g.packetId === packet.id);
+    if (!licensed) {
       packet.observation = "";
       delete packet.area;
+      delete packet.photo;
     }
     const capture = this.captures.get(packet.captureId);
-    if (capture) this.eraseCapture(capture);
+    if (capture) this.eraseCapture(capture, licensed);
   }
 
-  private eraseCapture(capture: Capture) {
+  /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
+  private eraseCapture(capture: Capture, keepPhoto = false) {
     capture.status = "deleted";
     capture.note = "";
     capture.placeLabel = "deleted";
     delete capture.excludedReason;
     delete capture.area;
+    delete capture.photo;
+    if (!keepPhoto) this.photos.delete(capture.id);
   }
 
   /** Everything HRVST holds about one person, for them to download. */
-  exportFor(cid: string): Board & { owner: string; exportedAt: string; usage: { consents: ReturnType<UsageLedger["consents"]>; events: UsageEvent[] } } {
+  exportFor(cid: string): Board & {
+    owner: string;
+    exportedAt: string;
+    usage: { consents: ReturnType<UsageLedger["consents"]>; events: UsageEvent[] };
+    photos: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
+  } {
     return {
       owner: cid,
       exportedAt: iso(),
       ...this.snapshotFor(cid),
       usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
+      photos: [...this.captures.values()]
+        .filter((c) => c.owner === cid && c.photo && this.photos.has(c.id))
+        .map((c) => ({ captureId: c.id, type: c.photo!.type, data: this.photos.get(c.id)!.bytes.toString("base64") })),
     };
   }
 
@@ -970,7 +1055,8 @@ export class HrvstBackend {
 
   /** Everything needed to rebuild the store, including the proof-chain tip. */
   toJSON(): StoredState {
-    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales };
+    const photos = [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type, data: p.bytes.toString("base64") }));
+    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales, photos };
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
@@ -986,6 +1072,7 @@ export class HrvstBackend {
     store.activity = state.activity ?? [];
     store.usage = UsageLedger.fromJSON(state.usage);
     store.cohortSales = state.cohortSales ?? [];
+    store.photos = new Map((state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(p.data, "base64") }]));
     store.chainTip = state.chainTip;
     return store;
   }
@@ -1025,6 +1112,8 @@ export type StoredState = Omit<Board, "activity"> & {
   activity?: Activity[];
   usage?: UsageState;
   cohortSales?: Array<{ buyer: string; app: string; at: string }>;
+  /** Photo files by capture, base64. Files written before photos have none. */
+  photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   version: 1;
   chainTip: string | null;
 };

@@ -4,6 +4,10 @@ import { coarseArea, getBackend, HrvstError, type MarketFilter, type MarketSort,
 import { CATEGORIES, type Category, type Details } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
+import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
+
+/** A photo comes as base64, a third larger than the file, plus a little JSON. */
+const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
@@ -39,6 +43,18 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
+/** A stored photo, as an image. Same no-store rules as the API; never run as anything but an image. */
+function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
+  res.writeHead(200, {
+    ...API_HEADERS,
+    "content-type": photo.type,
+    "content-length": String(photo.bytes.length),
+    "content-disposition": "inline",
+    "content-security-policy": "default-src 'none'; sandbox",
+  });
+  res.end(photo.bytes);
+}
+
 /**
  * Per-person request budget per minute (services are not limited). Writes have a smaller budget than reads.
  * HRVST_RATE_READS / HRVST_RATE_WRITES override the defaults; 0 turns a limit off.
@@ -64,12 +80,12 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
   };
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > 200_000) throw new HrvstError("body too large", 413);
+    if (size > limit) throw new HrvstError("body too large", 413);
     chunks.push(chunk as Buffer);
   }
   if (!chunks.length) return {};
@@ -139,6 +155,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     tag,
     minSeverity: num("minSeverity", 1, 5),
     ...nearFilter(params, num),
+    ...(params.get("withPhoto") === "1" || params.get("withPhoto") === "true" ? { withPhoto: true } : {}),
     sort: sort as MarketSort | undefined,
   };
 }
@@ -315,6 +332,19 @@ export function createHrvstServer(
       if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
+      if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
+
+      // A photo on a capture not yet refined. HRVST rewrites the file without its metadata (EXIF, GPS,
+      // XMP, comments, trailing bytes) before keeping it; the reply says what was taken out.
+      if (resource === "captures" && id && action === "photo") {
+        if (req.method === "GET") return image(res, store.photoOfCapture(id, actor));
+        if (req.method === "DELETE") return saved(200, store.removePhoto(id, actor));
+        if (req.method === "POST") {
+          const body = await readBody(req, PHOTO_BODY_LIMIT);
+          const photo = stripPhoto(decodePhoto(body.image));
+          return saved(201, store.addPhoto(id, photo, body.confirmClear === true, actor));
+        }
+      }
 
       // FIRM Suite: FIRM, FIRM Wallet, Firmament Network and $HRVST; with ?owner=, that CID's credits.
       if (resource === "firm" && req.method === "GET" && !id) {
