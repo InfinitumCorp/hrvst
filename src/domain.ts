@@ -113,6 +113,9 @@ function sha256Bytes(value: Buffer): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/** How far back a capture sent late may say it was seen. */
+export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
 /** How many photos one person can keep on captures at a time. */
 export const PHOTO_LIMIT = 50;
 
@@ -365,6 +368,35 @@ export class HrvstBackend {
   }
 
   /**
+   * A capture sent from a device that may have been offline. With clientRef (the device's own id for
+   * it), sending the same capture again returns the first one instead of making a second: a reply lost
+   * on a bad connection is safe to retry. observedAt is when the person saw it, at most 7 days back and
+   * not in the future; it is kept to the minute, and only when it is more than 2 minutes before HRVST
+   * got the capture (otherwise capturedAt already says it).
+   */
+  submitCapture(input: CaptureInput & { clientRef?: string; observedAt?: string }, now = Date.now()): { capture: Capture; created: boolean } {
+    const ref = input.clientRef;
+    if (ref !== undefined) {
+      if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+      const owner = input.owner.trim();
+      for (const c of this.captures.values()) if (c.owner === owner && c.clientRef === ref) return { capture: c, created: false };
+    }
+    let observedAt: string | undefined;
+    if (input.observedAt !== undefined) {
+      const at = typeof input.observedAt === "string" ? Date.parse(input.observedAt) : NaN;
+      if (!Number.isFinite(at)) throw new HrvstError("observedAt must be a date and time");
+      if (at > now + 5 * 60_000) throw new HrvstError("observedAt is in the future");
+      if (at < now - OBSERVED_MAX_AGE_MS) throw new HrvstError("observedAt is more than 7 days ago");
+      if (at < now - 2 * 60_000) observedAt = new Date(Math.floor(at / 60_000) * 60_000).toISOString();
+    }
+    const { clientRef: _r, observedAt: _o, ...rest } = input;
+    const capture = this.capture(rest);
+    if (ref) capture.clientRef = ref;
+    if (observedAt) capture.observedAt = observedAt;
+    return { capture, created: true };
+  }
+
+  /**
    * A later look at something the person reported before, from one of their own packets. The new
    * capture takes the place, its kind, category, tags and area from the earlier one; the person says
    * what changed and writes what they see now. It is refined like any capture. Only the owner of the
@@ -528,6 +560,7 @@ export class HrvstBackend {
       ...(capture.area ? { area: { ...capture.area } } : {}),
       ...(capture.photo ? { photo: { ...capture.photo } } : {}),
       ...(capture.followsUp ? { followsUp: { ...capture.followsUp } } : {}),
+      ...(capture.observedAt ? { observedAt: capture.observedAt } : {}),
     };
     this.chainTip = proof;
     this.packets.set(packet.id, packet);
@@ -810,7 +843,7 @@ export class HrvstBackend {
       .filter((p) => !filter.withPhoto || p.photo !== undefined)
       .filter((p) => !filter.thread || this.threadOf(p) === threadWanted)
       .map((p) => {
-        const { id, placeLabel, category, tags, severity, area, photo, followsUp, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
+        const { id, placeLabel, category, tags, severity, area, photo, followsUp, observedAt, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
         const thread = this.threadOf(p);
         return {
           id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
@@ -818,6 +851,7 @@ export class HrvstBackend {
           thread,
           threadSize: sizes.get(thread) ?? 1,
           ...(followsUp ? { followUp: followsUp.status } : {}),
+          ...(observedAt ? { observedAt } : {}),
           quality, permittedUses, priceCredits, createdAt, expiresAt,
         };
       });
@@ -957,6 +991,7 @@ export class HrvstBackend {
     delete capture.excludedReason;
     delete capture.area;
     delete capture.photo;
+    delete capture.clientRef;
     if (!keepPhoto) this.photos.delete(capture.id);
   }
 

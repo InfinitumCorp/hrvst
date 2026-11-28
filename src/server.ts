@@ -439,7 +439,7 @@ export function createHrvstServer(
 
       if (resource === "captures" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        const capture = store.capture({
+        const { capture, created } = store.submitCapture({
           owner: ownerFor(who, body.owner),
           note: String(body.note ?? ""),
           placeLabel: String(body.placeLabel ?? ""),
@@ -447,8 +447,11 @@ export function createHrvstServer(
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
           ...(body.area !== undefined && body.area !== null ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          ...(body.clientRef !== undefined ? { clientRef: body.clientRef as string } : {}),
+          ...(body.observedAt !== undefined ? { observedAt: body.observedAt as string } : {}),
         });
-        return saved(201, capture);
+        // A resend of a capture HRVST already has answers 200 with the first one.
+        return saved(created ? 201 : 200, capture);
       }
 
       if (resource === "captures" && id && action === "refine" && req.method === "POST") {
