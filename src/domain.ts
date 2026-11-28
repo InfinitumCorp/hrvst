@@ -1,5 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
-import { describeUsage, UsageLedger, USAGE_MIN_EVENTS, type UsageEvent, type UsageState, type UsageSummary } from "./usage.ts";
+import {
+  COHORT_PRICE_PER_PERSON,
+  describeUsage,
+  UsageLedger,
+  USAGE_MIN_EVENTS,
+  type CohortReport,
+  type UsageEvent,
+  type UsageState,
+  type UsageSummary,
+} from "./usage.ts";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
@@ -663,6 +672,29 @@ export class HrvstBackend {
       ...this.snapshotFor(cid),
       usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
     };
+  }
+
+  /**
+   * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person in
+   * it; the platform keeps its 15% and the rest is split equally among those people (any remainder from
+   * the split goes to the platform). Each of them sees the sale in their activity, without the buyer.
+   */
+  buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
+    if (!buyer.trim()) throw new HrvstError("buyer is required");
+    bounded(buyer, LIMITS.id, "buyer");
+    const { report, people } = this.usage.cohortReport(app, days, now);
+    const sellers = people.filter((cid) => cid !== buyer);
+    if (sellers.length < people.length) throw new HrvstError("you are part of this group; buy a report you are not in", 409);
+    const price = people.length * COHORT_PRICE_PER_PERSON;
+    const pool = price - Math.round((price * PLATFORM_FEE_BPS) / 10_000);
+    const each = Math.floor(pool / people.length);
+    this.credit(buyer, -price, `group report ${app}`);
+    for (const cid of people) {
+      this.credit(cid, each, `group report ${app}`);
+      this.notify(cid, "cohort_sold", `${app} app`, { credits: each });
+    }
+    this.credit("platform", price - each * people.length, `group report fee ${app}`);
+    return { report, priceCredits: price };
   }
 
   /**

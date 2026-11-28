@@ -42,6 +42,28 @@ const BLOCKED_WORDS = new Set([
 export interface UsageConsent {
   app: string;
   grantedAt: string;
+  /** A second, separate yes: include this person in group reports buyers can purchase. */
+  pooled?: boolean;
+}
+
+/** A group report never covers fewer people than this, so nobody stands out in it. */
+export const COHORT_MIN_PEOPLE = 10;
+/** Credits a buyer pays per person in a group report; 85% of it is shared among them. */
+export const COHORT_PRICE_PER_PERSON = 10;
+
+/** What a buyer receives: figures about the group as a whole, never about one person. */
+export interface CohortReport {
+  app: string;
+  days: number;
+  from: string;
+  to: string;
+  /** Rounded down to a multiple of 5. */
+  people: number;
+  medianActiveDays: number;
+  medianSessions: number;
+  medianSessionMinutes: number;
+  /** Share of the group (0 to 1, two decimals) that used each action; only actions COHORT_MIN_PEOPLE or more used. */
+  actions: Array<{ name: string; share: number }>;
 }
 
 export type UsageProps = Record<string, string | number | boolean>;
@@ -130,6 +152,78 @@ export class UsageLedger {
     mine.set(app, consent);
     this.consentsBy.set(cid, mine);
     return consent;
+  }
+
+  /** Join or leave group reports for an app the person already shares from. */
+  setPooled(cid: string, app: string, pooled: boolean): UsageConsent {
+    checkApp(app);
+    const consent = this.consentsBy.get(cid)?.get(app);
+    if (!consent) throw new HrvstError(`turn on usage sharing for ${app} first`, 403);
+    if (pooled) consent.pooled = true;
+    else delete consent.pooled;
+    return consent;
+  }
+
+  /** People pooled for `app` who used it in the window. */
+  pooledPeople(app: string, days: number, now = Date.now()): string[] {
+    const from = now - days * DAY;
+    const out: string[] = [];
+    for (const [cid, mine] of this.consentsBy) {
+      if (!mine.get(app)?.pooled) continue;
+      if (this.events(cid, app).some((e) => Date.parse(e.at) >= from)) out.push(cid);
+    }
+    return out.sort();
+  }
+
+  /** Apps with enough pooled people for a report right now; smaller groups are not mentioned at all. */
+  cohortsAvailable(days = 14, now = Date.now()): Array<{ app: string; days: number; people: number; priceCredits: number }> {
+    const apps = new Set<string>();
+    for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
+    return [...apps].sort().flatMap((app) => {
+      const n = this.pooledPeople(app, days, now).length;
+      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: n * COHORT_PRICE_PER_PERSON }] : [];
+    });
+  }
+
+  /**
+   * The group report: medians across pooled people, and for each action the share of people who used
+   * it. Refused below COHORT_MIN_PEOPLE; actions fewer than that many people used are left out.
+   */
+  cohortReport(app: string, days = 14, now = Date.now()): { report: CohortReport; people: string[] } {
+    checkApp(app);
+    if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) {
+      throw new HrvstError(`days must be a whole number from 1 to ${USAGE_RETENTION_DAYS}`);
+    }
+    const people = this.pooledPeople(app, days, now);
+    if (people.length < COHORT_MIN_PEOPLE) throw new HrvstError("not enough people have joined group reports for this app yet", 409);
+    const summaries = people.map((cid) => this.summarise(cid, app, days, now));
+    const median = (xs: number[]) => {
+      const s = [...xs].sort((a, b) => a - b);
+      const m = s.length >> 1;
+      return s.length % 2 ? s[m]! : Math.round(((s[m - 1]! + s[m]!) / 2) * 10) / 10;
+    };
+    const users = new Map<string, number>();
+    for (const cid of people) for (const name of new Set(this.events(cid, app).filter((e) => Date.parse(e.at) >= now - days * DAY).map((e) => e.name))) {
+      users.set(name, (users.get(name) ?? 0) + 1);
+    }
+    return {
+      people,
+      report: {
+        app,
+        days,
+        from: new Date(now - days * DAY).toISOString(),
+        to: new Date(now).toISOString(),
+        people: Math.floor(people.length / 5) * 5,
+        medianActiveDays: median(summaries.map((s) => s.activeDays)),
+        medianSessions: median(summaries.map((s) => s.sessions)),
+        medianSessionMinutes: median(summaries.map((s) => s.medianSessionMinutes)),
+        actions: [...users]
+          .filter(([, n]) => n >= COHORT_MIN_PEOPLE)
+          .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+          .slice(0, 12)
+          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 100) / 100 })),
+      },
+    };
   }
 
   /** Turning sharing off deletes everything kept for that app. */

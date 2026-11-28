@@ -313,6 +313,17 @@ export function createHrvstServer(
 
       // Opt-in usage sharing from Infinitum apps (usage.ts). Only the person can turn it on or send events;
       // a service token cannot act for them here.
+      // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
+      if (resource === "usage" && id === "cohorts") {
+        const days = Number(url.searchParams.get("days") ?? 14);
+        if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
+        if (action && parts[4] === "buy" && req.method === "POST") {
+          const body = await readBody(req);
+          const buyDays = body.days === undefined ? 14 : Number(body.days);
+          return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
+        }
+        throw new HrvstError("not found", 404);
+      }
       if (resource === "usage") {
         if (!actor) throw new HrvstError("usage sharing is turned on by the person, signed in with Cumulus ID", 403);
         const sub = id;
@@ -320,6 +331,10 @@ export function createHrvstServer(
         if (sub === "consents" && req.method === "POST" && !action) {
           const body = await readBody(req);
           return saved(201, store.usage.grant(actor, checkApp(body.app)));
+        }
+        if (sub === "consents" && action && parts[4] === "pool" && req.method === "POST") {
+          const body = await readBody(req);
+          return saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
         }
         if (sub === "consents" && action && parts[4] === "revoke" && req.method === "POST") {
           return saved(200, store.usage.revoke(actor, checkApp(action)));
