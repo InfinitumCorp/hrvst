@@ -71,6 +71,17 @@ A person can only export or erase their own data. Both are in the web app under 
 
 Each signed-in person may make 300 reads and 60 writes a minute (`HRVST_RATE_READS`, `HRVST_RATE_WRITES`; `0` turns a limit off). Over the limit the reply is `429` with `Retry-After: 60`. Services using `HRVST_API_TOKEN` are not limited. API replies carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. An unexpected failure answers `500 {"error":"internal error"}`; the detail goes to the server log only. On `SIGTERM` or `SIGINT` the server stops taking requests and writes the data file one last time. `GET /healthz` says whether data is kept in a `file` or only in `memory`.
 
+## Activity
+
+Each person has an activity feed in their board (`activity`, newest first, latest 50). It covers:
+- a packet sold, with what they earned;
+- a packet expired;
+- a mission of theirs claimed, given back, submitted to or lapsed (with the refund);
+- a submission of theirs accepted (with what they earned) or turned down;
+- a claim of theirs cancelled after 7 days without a submission.
+
+Lines carry the packet's place or the mission's title, never another person's ID. The web app shows them in an Activity tab, with a badge counting what is new since the person last looked. Erasing an account clears its feed.
+
 ## Proof chain
 
 Each packet's proof is a SHA-256 over the previous packet's proof, the capture's owner, time, raw digest and filtered text, so packets form one chain. `GET /v1/proof` walks it. Every packet must point at the proof before it, the last proof must be the stored tip, and wherever the capture still holds its text, the proof is recomputed and the packet's observation must match. A buyer opening a purchase sees the result:
