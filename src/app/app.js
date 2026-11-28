@@ -497,6 +497,7 @@
     }
     const shown = new Set();
     const visible = board.missions.slice().reverse().filter((m) => {
+      if (missionHere && m.buyer !== me && m.claimer !== me && !(m.area && kmBetween(missionHere, m.area) <= (m.withinKm || 5))) return false;
       if (!m.batch || m.buyer === me || m.status !== "open") return true;
       if (holding.has(m.batch.id) || shown.has(m.batch.id)) return false;
       shown.add(m.batch.id);
@@ -546,12 +547,29 @@
       return h("li", { class: "item" },
         h("p", {}, m.title),
         m.brief ? h("p", { class: "muted" }, m.brief) : null,
-        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), batchChip, m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
+        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), batchChip, ...missionAreaChips(m), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
         preview,
         actions.length ? h("div", { class: "actions" }, actions) : null,
       );
     }), t("No missions right now."));
   }
+
+  /** Where a mission wants to be seen and, once the person shared where they are, how far that is. */
+  function missionAreaChips(m) {
+    if (!m.area) return [];
+    return [
+      chip(t("within {km} km of ≈ {lat}, {lon}", { km: m.withinKm || 5, lat: m.area.lat.toFixed(2), lon: m.area.lon.toFixed(2) })),
+      missionHere ? chip(t("about {d} km from you", { d: Math.round(kmBetween(missionHere, m.area)) })) : null,
+    ];
+  }
+  /** Great-circle distance in km, the same way the server measures it. */
+  function kmBetween(a, b) {
+    const rad = (d) => (d * Math.PI) / 180;
+    const x = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+    return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(x)));
+  }
+  /** The person's rough position, only while "Only missions near me" is ticked. */
+  let missionHere = null;
 
   function renderPurchases() {
     const mine = board.grants.filter((g) => g.licensee === me).reverse();
@@ -912,6 +930,7 @@
         const days = f.get("deadlineDays");
         const questions = parseQuestions(f.get("questions"));
         const copies = Number(f.get("copies") || 1);
+        const area = f.get("missionArea") ? await roughPosition() : null;
         await api("/v1/missions", {
           title: f.get("title"),
           brief: f.get("brief"),
@@ -920,8 +939,24 @@
           ...(days ? { deadlineDays: Number(days) } : {}),
           ...(questions.length ? { questions } : {}),
           ...(copies > 1 ? { copies } : {}),
+          ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
         });
         ev.target.reset();
+      });
+    });
+
+    $("missions-near").addEventListener("change", (ev) => {
+      if (!ev.target.checked) {
+        missionHere = null;
+        renderMissions();
+        return;
+      }
+      roughPosition().then((here) => {
+        missionHere = here;
+        renderMissions();
+      }).catch((e) => {
+        ev.target.checked = false;
+        status(e.message, true);
       });
     });
 

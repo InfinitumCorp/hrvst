@@ -508,6 +508,8 @@ export function createHrvstServer(
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
           questions: body.questions,
+          ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
         };
         // Several copies come back as { batch, missions }; one stays the mission itself, as before.
         if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));

@@ -162,6 +162,10 @@ export interface Mission {
   answers?: Record<string, Answer>;
   /** Set when the buyer asked for several observations: this is copy `index` of `size`. */
   batch?: { id: string; index: number; size: number };
+  /** Where the buyer wants it seen: an approximate area (about 1 km), public to everyone who sees the mission. */
+  area?: Area;
+  /** With area: a submission must come from a packet whose area lies within this many km of it. */
+  withinKm?: number;
 }
 
 /** What a buyer sees before paying: no owner, no observation. */
