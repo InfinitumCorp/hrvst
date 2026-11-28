@@ -830,6 +830,59 @@
    * Captures made without a connection wait here, on this device only, for the person who made them.
    * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
    */
+  /** Capture templates: place, kind, category, tags and urgency, kept on this device only. */
+  const TEMPLATE_MAX = 10;
+  const templateKey = () => `hrvst:templates:${me}`;
+  function readTemplates() {
+    try {
+      const list = JSON.parse(localStorage.getItem(templateKey()) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+  function writeTemplates(list) {
+    try {
+      if (list.length) localStorage.setItem(templateKey(), JSON.stringify(list));
+      else localStorage.removeItem(templateKey());
+    } catch {
+      // Private mode or storage full: templates are a convenience, the form still works.
+    }
+  }
+  function renderTemplates() {
+    const list = readTemplates();
+    $("templates").hidden = !list.length;
+    $("template-pick").replaceChildren(h("option", { value: "" }, "—"), ...list.map((x, i) => h("option", { value: String(i) }, x.name)));
+  }
+  function saveTemplate() {
+    const form = $("capture-form").elements;
+    const tpl = {
+      placeLabel: form.placeLabel.value.trim(),
+      placeClass: form.placeClass.value,
+      category: form.category.value,
+      severity: form.severity.value,
+      tags: form.tags.value.trim(),
+    };
+    tpl.name = tpl.placeLabel || categoryName(tpl.category);
+    const list = readTemplates().filter((x) => x.name !== tpl.name);
+    if (list.length >= TEMPLATE_MAX) throw new Error(t("At most {n} templates. Delete one first.", { n: TEMPLATE_MAX }));
+    writeTemplates([...list, tpl]);
+    renderTemplates();
+    return tpl.name;
+  }
+  function useTemplate(index) {
+    const tpl = readTemplates()[Number(index)];
+    if (!tpl) return;
+    const form = $("capture-form").elements;
+    form.placeLabel.value = tpl.placeLabel || "";
+    form.placeClass.value = tpl.placeClass || "street";
+    form.category.value = tpl.category || "other";
+    form.severity.value = tpl.severity || "";
+    form.tags.value = tpl.tags || "";
+    showCaptureFacts();
+    form.note.focus();
+  }
+
   const QUEUE_MAX = 50;
   const queueKey = () => `hrvst:queue:${me}`;
   const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
@@ -919,6 +972,7 @@
       }
       board = await api("/v1/board");
       renderQueue();
+      renderTemplates();
       if (navigator.onLine && readQueue().some((x) => !x.error)) flushQueue();
       renderSilo();
       renderMissions();
@@ -995,6 +1049,20 @@
     });
 
     $("capture-form").elements.category.addEventListener("change", showCaptureFacts);
+    $("template-save").addEventListener("click", () => {
+      try {
+        status(t("Saved template “{name}” on this device.",{ name: saveTemplate() }));
+      } catch (e) {
+        status(e.message, true);
+      }
+    });
+    $("template-pick").addEventListener("change", (ev) => useTemplate(ev.target.value));
+    $("template-delete").addEventListener("click", () => {
+      const pick = $("template-pick").value;
+      if (pick === "") return status(t("Pick a template to delete."), true);
+      writeTemplates(readTemplates().filter((_, i) => String(i) !== pick));
+      renderTemplates();
+    });
     $("market-filter").elements.category.addEventListener("change", showMarketFacts);
 
     window.addEventListener("online", () => { if (me) flushQueue(); });
@@ -1091,6 +1159,7 @@
       act(t("Erase"), async () => {
         const done = await api("/v1/me/erase", { confirm: "erase" });
         writeQueue([]);
+        writeTemplates([]);
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });
       });
     });
