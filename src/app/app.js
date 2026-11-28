@@ -478,6 +478,65 @@
     )), t("No group reports yet. One appears once 10 or more people pool their usage of an app."));
   }
 
+  /** The market search as query parameters, for a checklist summary over the same packets. */
+  async function summaryQuery() {
+    const f = new FormData($("market-filter"));
+    const params = new URLSearchParams();
+    for (const key of ["q", "category", "tag", "minSeverity", "barcode"]) {
+      const value = String(f.get(key) || "").trim();
+      if (value) params.set(key, value);
+    }
+    if (!params.get("category")) throw new Error(t("Pick a category with a checklist first."));
+    if (f.get("nearMe")) {
+      const here = await roughPosition();
+      params.set("near", `${here.lat},${here.lon}`);
+      params.set("within", String(f.get("within") || "5"));
+    }
+    return params.toString();
+  }
+
+  /** Free: how many packets and people a summary would cover, which fields, and the price. */
+  async function showSummaryOffer() {
+    const query = await summaryQuery();
+    const offer = await api(`/v1/summaries?${query}`);
+    const box = $("summary");
+    box.replaceChildren(...[
+      h("h3", {}, categoryName(offer.category)),
+      h("div", { class: "meta" },
+        chip(t("{n} packets from {m} people", { n: offer.packets, m: offer.contributors })),
+        ...offer.fields.filter((x) => x.answered).map((x) => chip(`${factLabel(x.key)}: ${x.answered}`)),
+      ),
+      offer.available
+        ? h("div", { class: "actions" }, h("button", {
+          type: "button",
+          onclick: () => confirm(t("Buy this summary for {n} credits?", { n: offer.priceCredits })) && act(t("Buy summary"), async () => {
+            const { summary } = await api(`/v1/summaries/buy?${query}`, {});
+            showSummary(summary);
+            return t("Summary bought. The contributors are paid; they do not learn who you are.");
+          }),
+        }, t("Buy for {n} credits", { n: offer.priceCredits })))
+        : h("p", { class: "muted" }, t("Not available yet: {reason}", { reason: offer.reason })),
+    ].filter(Boolean));
+    box.hidden = false;
+  }
+
+  /** A bought summary: one line per checklist field. */
+  function showSummary(s) {
+    const figure = (f) => {
+      if (f.median !== undefined) return t("median {m} (from {min} to {max})", { m: f.median, min: f.min, max: f.max });
+      if (f.yesShare !== undefined) return t("{p}% yes", { p: Math.round(f.yesShare * 100) });
+      if (f.options) return Object.entries(f.options).filter(([, n]) => n).map(([o, n]) => `${t(FACT_OPTION[o] || o)}: ${n}`).join(", ");
+      return t("too few answers ({n})", { n: f.answered });
+    };
+    const box = $("summary");
+    box.replaceChildren(
+      h("h3", {}, categoryName(s.category)),
+      h("div", { class: "meta" }, chip(t("{n} packets from {m} people", { n: s.packets, m: s.contributors })), s.from ? t("seen {from} to {to}", { from: when(s.from), to: when(s.to) }) : null),
+      h("dl", { class: "qa" }, s.fields.flatMap((f) => [h("dt", {}, factLabel(f.key)), h("dd", {}, figure(f))])),
+    );
+    box.hidden = false;
+  }
+
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
@@ -682,6 +741,7 @@
     submission_rejected: "Your submission for \"{title}\" was turned down.",
     claim_cancelled: "\"{title}\" was cancelled after your claim went 7 days without a submission.",
     cohort_sold: "A group report on {title} that includes you sold. Your share: {n} credits.",
+    summary_sold: "A summary of {title} observations that includes yours sold. Your share: {n} credits.",
     look_again: "Time to look again at {title}. Add a follow-up from its packet in your silo.",
     follow_up_asked: "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.",
     follow_up_listed: "A follow-up to {title} that you asked for is on the market.",
@@ -1007,6 +1067,8 @@
         status(e.message, true);
       });
     });
+
+    $("summary-check").addEventListener("click", () => showSummaryOffer().catch((e) => status(e.message, true)));
 
     $("market-filter").addEventListener("submit", (ev) => {
       ev.preventDefault();

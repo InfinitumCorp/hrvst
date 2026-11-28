@@ -43,6 +43,26 @@ import {
   type FactValue,
 } from "./types.ts";
 import { CHECKLISTS } from "./checklists.ts";
+import {
+  SUMMARY_MAX_PACKETS,
+  SUMMARY_MIN_PACKETS,
+  SUMMARY_MIN_PEOPLE,
+  SUMMARY_PRICE_PER_PACKET,
+  summarise,
+  type FactSummary,
+} from "./summary.ts";
+
+/** What a summary would cover, shown free before buying: sizes and which fields were answered, no figures. */
+export interface SummaryOffer {
+  category: Category;
+  packets: number;
+  contributors: number;
+  fields: Array<{ key: string; answered: number }>;
+  priceCredits: number;
+  /** False, with the reason, while it covers too few packets or people. */
+  available: boolean;
+  reason?: string;
+}
 
 export { CONTRIBUTOR_SHARE_BPS, PLATFORM_FEE_BPS };
 export type { ArchitectSignal, Board, Capture, Delivery, Grant, Listing, Mission, Packet, PlaceClass };
@@ -1223,6 +1243,67 @@ export class HrvstBackend {
    * it; the platform keeps its 15% and the rest is split equally among those people (any remainder from
    * the split goes to the platform). Each of them sees the sale in their activity, without the buyer.
    */
+  /**
+   * The listed packets a checklist summary would cover: the market search narrowed to one category with a
+   * checklist, packets with at least one answer, the newest SUMMARY_MAX_PACKETS, and never the buyer's own.
+   */
+  private summaryPool(filter: MarketFilter, buyer?: string): { category: Category; packets: Packet[] } {
+    const category = filter.category;
+    if (!category || !CHECKLISTS[category]) throw new HrvstError("pick a category that has a checklist");
+    const packets = this.market({ ...filter, sort: "newest" })
+      .map((l) => this.packets.get(l.id)!)
+      .filter((p) => p.facts && Object.keys(p.facts).length && p.owner !== buyer)
+      .slice(0, SUMMARY_MAX_PACKETS);
+    return { category, packets };
+  }
+
+  /** Free: how big a summary for this search would be and what it costs, without any figures. */
+  summaryOffer(filter: MarketFilter, buyer?: string): SummaryOffer {
+    const { category, packets } = this.summaryPool(filter, buyer);
+    const summary = summarise(category, packets);
+    const short = summary.packets < SUMMARY_MIN_PACKETS
+      ? `needs at least ${SUMMARY_MIN_PACKETS} packets with answers (has ${summary.packets})`
+      : summary.contributors < SUMMARY_MIN_PEOPLE
+        ? `needs packets from at least ${SUMMARY_MIN_PEOPLE} people (has ${summary.contributors})`
+        : undefined;
+    return {
+      category,
+      packets: summary.packets,
+      contributors: summary.contributors,
+      fields: summary.fields.map((f) => ({ key: f.key, answered: f.answered })),
+      priceCredits: summary.packets * SUMMARY_PRICE_PER_PACKET,
+      available: !short,
+      ...(short ? { reason: short } : {}),
+    };
+  }
+
+  /**
+   * Buy the summary. The price is per packet covered; after the platform fee, each packet's owner gets an
+   * equal share per packet and sees the sale in their activity without learning who bought.
+   */
+  buySummary(filter: MarketFilter, buyer: string): { summary: FactSummary; priceCredits: number } {
+    if (!buyer.trim()) throw new HrvstError("buyer is required");
+    bounded(buyer, LIMITS.id, "buyer");
+    const { category, packets } = this.summaryPool(filter, buyer);
+    const summary = summarise(category, packets);
+    if (summary.packets < SUMMARY_MIN_PACKETS || summary.contributors < SUMMARY_MIN_PEOPLE) {
+      throw new HrvstError(`a summary needs at least ${SUMMARY_MIN_PACKETS} packets from ${SUMMARY_MIN_PEOPLE} people`, 409);
+    }
+    const price = summary.packets * SUMMARY_PRICE_PER_PACKET;
+    if (this.balance(buyer) < price) throw new HrvstError(`a summary of ${summary.packets} packets costs ${price} credits`, 402);
+    const perPacket = Math.floor((price - Math.round((price * PLATFORM_FEE_BPS) / 10_000)) / summary.packets);
+    const owed = new Map<string, number>();
+    for (const p of packets) owed.set(p.owner, (owed.get(p.owner) ?? 0) + perPacket);
+    const label = `${category} summary`;
+    this.credit(buyer, -price, label);
+    for (const [owner, credits] of owed) {
+      this.credit(owner, credits, label);
+      this.notify(owner, "summary_sold", category, { credits });
+    }
+    this.credit("platform", price - perPacket * summary.packets, `${label} fee`);
+    return { summary, priceCredits: price };
+  }
+
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
     if (!buyer.trim()) throw new HrvstError("buyer is required");
     bounded(buyer, LIMITS.id, "buyer");

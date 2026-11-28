@@ -357,6 +357,12 @@ export function createHrvstServer(
 
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
       if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      // Checklist summaries over a market search (same query parameters; category required).
+      if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
+      if (resource === "summaries" && id === "buy" && req.method === "POST") {
+        const body = await readBody(req);
+        return saved(201, store.buySummary(marketFilter(url.searchParams), ownerFor(who, body.buyer)));
+      }
       // The checklist fields per category, for clients that build their own forms.
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());

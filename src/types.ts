@@ -286,7 +286,8 @@ export type ActivityKind =
   | "cohort_sold"
   | "look_again"
   | "follow_up_asked"
-  | "follow_up_listed";
+  | "follow_up_listed"
+  | "summary_sold";
 
 export interface Activity {
   id: string;
