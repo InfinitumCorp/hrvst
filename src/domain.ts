@@ -7,6 +7,7 @@ import {
   type Activity,
   type ActivityKind,
   CATEGORIES,
+  type Area,
   type ArchitectSignal,
   type Category,
   type Details,
@@ -41,6 +42,9 @@ export interface MarketFilter {
   category?: Category;
   tag?: string;
   minSeverity?: number;
+  /** With `withinKm`: only packets whose area lies that close to this point (snapped to the grid). */
+  near?: Area;
+  withinKm?: number;
   sort?: MarketSort;
 }
 
@@ -129,6 +133,29 @@ const TAG = /^[\p{Ll}\p{N}][\p{Ll}\p{N}-]{0,23}$/u;
  * Check the optional structure on a capture. Tags are short lower-case labels; one with five or more
  * digits in a row is refused, since that is how a phone or ID number would slip past the note filter.
  */
+/** The area grid: 0.01 degrees, about 1.1 km north to south. */
+export const AREA_GRID = 0.01;
+
+/** Snap a point to the area grid. Anything finer than the grid never reaches the store. */
+export function coarseArea(lat: unknown, lon: unknown): Area {
+  const la = Number(lat);
+  const lo = Number(lon);
+  if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
+    throw new HrvstError("area needs a latitude from -90 to 90 and a longitude from -180 to 180");
+  }
+  const snap = (v: number) => Math.round(Math.round(v / AREA_GRID) * AREA_GRID * 100) / 100;
+  return { lat: snap(la), lon: snap(lo) };
+}
+
+/** Great-circle distance in kilometres between two areas. */
+export function distanceKm(a: Area, b: Area): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad;
+  const dLon = (b.lon - a.lon) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
 export function details(input: Details): Details {
   const out: Details = {};
   if (input.category !== undefined) {
@@ -200,6 +227,8 @@ export class HrvstBackend {
     placeLabel: string;
     placeClass: PlaceClass;
     mediaKind?: "note" | "glasses";
+    /** Opt-in only. Snapped to the area grid here; refused for a restricted place. */
+    area?: { lat: unknown; lon: unknown };
   } & Details): Capture {
     const owner = input.owner.trim();
     const note = input.note.trim();
@@ -219,6 +248,10 @@ export class HrvstBackend {
       redactions: [],
       ...details(input),
     };
+    if (input.area) {
+      if (RESTRICTED.has(input.placeClass)) throw new HrvstError("a restricted place cannot carry an area", 400);
+      capture.area = coarseArea(input.area.lat, input.area.lon);
+    }
     this.captures.set(capture.id, capture);
     return capture;
   }
@@ -260,6 +293,7 @@ export class HrvstBackend {
       expiresAt: iso(Date.now() + 1000 * 60 * 60 * 24 * 180),
       priceCredits: 40,
       ...details(capture),
+      ...(capture.area ? { area: { ...capture.area } } : {}),
     };
     this.chainTip = proof;
     this.packets.set(packet.id, packet);
@@ -523,8 +557,9 @@ export class HrvstBackend {
       .filter((p) => !filter.category || (p.category ?? "other") === filter.category)
       .filter((p) => !filter.tag || (p.tags ?? []).includes(filter.tag))
       .filter((p) => filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity)
-      .map(({ id, placeLabel, category, tags, severity, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
-        id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}),
+      .filter((p) => !filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5)))
+      .map(({ id, placeLabel, category, tags, severity, area, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
+        id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
         quality, permittedUses, priceCredits, createdAt, expiresAt,
       }));
     const by: Record<MarketSort, (a: Listing, b: Listing) => number> = {
@@ -640,7 +675,10 @@ export class HrvstBackend {
    */
   private erasePacket(packet: Packet) {
     packet.status = "retired";
-    if (!this.grants.some((g) => g.packetId === packet.id)) packet.observation = "";
+    if (!this.grants.some((g) => g.packetId === packet.id)) {
+      packet.observation = "";
+      delete packet.area;
+    }
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture);
   }
@@ -650,6 +688,7 @@ export class HrvstBackend {
     capture.note = "";
     capture.placeLabel = "deleted";
     delete capture.excludedReason;
+    delete capture.area;
   }
 
   /** Everything HRVST holds about one person, for them to download. */

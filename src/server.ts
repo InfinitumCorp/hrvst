@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { coarseArea, getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
@@ -135,6 +135,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     category: category as Category | undefined,
     tag,
     minSeverity: num("minSeverity", 1, 5),
+    ...nearFilter(params, num),
     sort: sort as MarketSort | undefined,
   };
 }
@@ -149,6 +150,15 @@ function captureDetails(body: Record<string, unknown>): Details {
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   return out;
+}
+
+/** near=lat,lon and within=km (1 to 100, default 5). The point is snapped to the area grid like any area. */
+function nearFilter(params: URLSearchParams, num: (name: string, min: number, max: number) => number | undefined): Pick<MarketFilter, "near" | "withinKm"> {
+  const near = params.get("near");
+  if (!near) return {};
+  const [lat, lon, extra] = near.split(",");
+  if (extra !== undefined || lon === undefined) throw new HrvstError("near must be lat,lon");
+  return { near: coarseArea(lat, lon), withinKm: num("within", 1, 100) ?? 5 };
 }
 
 function place(value: unknown): PlaceClass {
@@ -287,6 +297,7 @@ export function createHrvstServer(
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
+          ...(body.area !== undefined && body.area !== null ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
         });
         return saved(201, capture);
       }
