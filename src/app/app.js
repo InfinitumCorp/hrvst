@@ -38,7 +38,15 @@
     ...(d.tags || []).map((tag) => chip(`#${tag}`)),
     areaChip(d.area),
     d.photo || d.hasPhoto ? chip(t("with photo")) : null,
+    d.followUp || d.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[d.followUp || d.followsUp.status]) })) : null,
   ];
+  /** What changed since the earlier observation, as the person picks it. */
+  const FOLLOW_UP = {
+    same: "still the same",
+    better: "better",
+    worse: "worse",
+    fixed: "fixed",
+  };
   /**
    * Ask the browser where the person is and round it to about 1 km before it leaves the page.
    * Only called after the person ticked a box that says so.
@@ -251,6 +259,26 @@
 
   let me = null;
   let board = null;
+  /** Set while the market shows one history (a thread of follow-ups). */
+  let marketThread = null;
+
+  /** On one of the person's own packets: go back and say what changed. */
+  function followUpForm(p) {
+    const note = h("textarea", { rows: 2, maxlength: 2000, "aria-label": t("What do you see now?"), placeholder: t("What do you see now?") });
+    const state = h("select", { "aria-label": t("Since last time") }, Object.entries(FOLLOW_UP).map(([value, label]) => h("option", { value }, t(label))));
+    return h("details", { class: "photo-add" },
+      h("summary", {}, t("Follow up")),
+      h("div", { class: "form" },
+        h("label", {}, t("Since last time"), state),
+        note,
+        h("p", { class: "muted" }, t("The place, its kind, category, tags and area come from the earlier observation. The follow-up is a new capture: refine it as usual.")),
+        h("button", {
+          type: "button",
+          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value })),
+        }, t("Save follow-up")),
+      ),
+    );
+  }
 
   function renderSilo() {
     fill($("captures"), board.captures.slice().reverse().map((c) => {
@@ -259,7 +287,7 @@
       const canRefine = c.status === "captured" || c.status === "excluded";
       return h("li", { class: "item" },
         h("p", {}, c.note),
-        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
+        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
         c.excludedReason ? h("p", { class: "muted" }, c.excludedReason) : null,
         capturePhoto(c, restricted),
         canRefine ? h("div", { class: "actions" },
@@ -289,6 +317,7 @@
             onclick: () => confirm(t("Delete this packet? It leaves the market and cannot be listed again.")) && act(t("Delete"), () => api(`/v1/packets/${p.id}/decide`, { action: "delete" })),
           }, t("Delete")),
         ) : null,
+        p.status === "private" || p.status === "listed" ? followUpForm(p) : null,
       );
     }), t("No packets yet. Refine a capture to make one."));
   }
@@ -321,6 +350,15 @@
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
     }
+    const bar = $("market-thread");
+    if (marketThread) {
+      params.set("thread", marketThread);
+      bar.replaceChildren(
+        h("span", { class: "muted" }, t("Showing one history: every observation of the same thing, oldest first.")),
+        h("button", { type: "button", onclick: () => { marketThread = null; renderMarket().catch((e) => status(e.message, true)); } }, t("Show everything")),
+      );
+    }
+    bar.hidden = !marketThread;
     if (f.get("nearMe")) {
       const here = await roughPosition();
       params.set("near", `${here.lat},${here.lon}`);
@@ -328,12 +366,16 @@
     }
     const query = params.toString();
     const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
+    if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));
     fill($("market"), listings.map((l) => h("li", { class: "item" },
       h("p", {}, `${l.placeLabel}`),
       h("div", { class: "meta" }, ...detailChips(l), chip(t("quality {q}", { q: l.quality })), chip(l.permittedUses.join(", ")), chip(t("{n} credits", { n: l.priceCredits })), t("expires {when}", { when: when(l.expiresAt) })),
       h("div", { class: "actions" },
+        l.threadSize > 1 && !marketThread
+          ? h("button", { type: "button", onclick: () => { marketThread = l.thread; renderMarket().catch((e) => status(e.message, true)); } }, t("History: {n} observations", { n: l.threadSize }))
+          : null,
         mine.has(l.id) ? h("span", { class: "muted" }, t("Yours")) :
         held.has(l.id) ? h("span", { class: "muted" }, t("Bought")) :
         h("button", {
