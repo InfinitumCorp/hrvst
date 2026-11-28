@@ -49,6 +49,24 @@
             <select name="placeClass" id="capture-place"></select>
           </label>
         </div>
+        <div class="row">
+          <label>What it is about
+            <select name="category" class="category-select"></select>
+          </label>
+          <label>How urgent
+            <select name="severity">
+              <option value="">not said</option>
+              <option value="1">1 · minor</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5 · urgent</option>
+            </select>
+          </label>
+          <label>Tags (up to 5, comma separated)
+            <input name="tags" maxlength="130" placeholder="kerb, wheelchair">
+          </label>
+        </div>
         <button type="submit">Capture</button>
       </form>
       <h2>Captures</h2>
@@ -77,6 +95,21 @@
               <option value="newest">Newest</option>
               <option value="cheapest">Cheapest</option>
               <option value="quality">Best quality</option>
+              <option value="urgent">Most urgent</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>About
+            <select name="category" class="category-select" data-any="yes"></select>
+          </label>
+          <label>Tag <input name="tag" maxlength="24" placeholder="wheelchair"></label>
+          <label>Urgency at least
+            <select name="minSeverity">
+              <option value="">any</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
             </select>
           </label>
         </div>

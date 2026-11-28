@@ -17,6 +17,24 @@
   const I18N = window.HRVST_I18N || { lang: "en", t: (s, v) => (v ? s.replace(/\{(\w+)\}/g, (m, k) => (k in v ? String(v[k]) : m)) : s) };
   const t = I18N.t;
   const placeName = (cls) => t((PLACES.find(([v]) => v === cls) || [cls, cls])[1]);
+  const CATEGORIES = [
+    ["hazard", "Hazard"],
+    ["accessibility", "Accessibility"],
+    ["maintenance", "Needs repair"],
+    ["cleanliness", "Cleanliness"],
+    ["price", "Price"],
+    ["availability", "In stock / available"],
+    ["queue", "Queue / crowding"],
+    ["environment", "Environment"],
+    ["other", "Other"],
+  ];
+  const categoryName = (c) => t((CATEGORIES.find(([v]) => v === c) || [c, c])[1]);
+  /** Category, urgency and tags as chips; nothing for an unstructured packet. */
+  const detailChips = (d) => [
+    d.category && d.category !== "other" ? chip(categoryName(d.category)) : null,
+    d.severity ? chip(t("urgency {n}/5", { n: d.severity })) : null,
+    ...(d.tags || []).map((tag) => chip(`#${tag}`)),
+  ];
   const RESTRICTED = new Set(["private_residence", "school", "hospital", "military", "home_interior"]);
   const $ = (id) => document.getElementById(id);
 
@@ -99,7 +117,7 @@
       const live = p.status !== "retired";
       return h("li", { class: "item" },
         h("p", {}, p.observation),
-        h("div", { class: "meta" }, chip(t(p.status)), chip(p.placeLabel), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
+        h("div", { class: "meta" }, chip(t(p.status)), chip(p.placeLabel), ...detailChips(p), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
         live ? h("div", { class: "actions" },
           p.status !== "private" ? h("button", { type: "button", onclick: () => act(t("Keep"), () => api(`/v1/packets/${p.id}/decide`, { action: "keep" })) }, t("Keep private")) : null,
           price,
@@ -119,7 +137,7 @@
   async function renderMarket() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
-    for (const key of ["q", "maxPrice", "minQuality", "sort"]) {
+    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity"]) {
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
     }
@@ -129,7 +147,7 @@
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));
     fill($("market"), listings.map((l) => h("li", { class: "item" },
       h("p", {}, `${l.placeLabel}`),
-      h("div", { class: "meta" }, chip(t("quality {q}", { q: l.quality })), chip(l.permittedUses.join(", ")), chip(t("{n} credits", { n: l.priceCredits })), t("expires {when}", { when: when(l.expiresAt) })),
+      h("div", { class: "meta" }, ...detailChips(l), chip(t("quality {q}", { q: l.quality })), chip(l.permittedUses.join(", ")), chip(t("{n} credits", { n: l.priceCredits })), t("expires {when}", { when: when(l.expiresAt) })),
       h("div", { class: "actions" },
         mine.has(l.id) ? h("span", { class: "muted" }, t("Yours")) :
         held.has(l.id) ? h("span", { class: "muted" }, t("Bought")) :
@@ -301,6 +319,12 @@
 
   function setup() {
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
+    for (const sel of document.querySelectorAll(".category-select")) {
+      const options = CATEGORIES.map(([v, label]) => h("option", { value: v }, t(label)));
+      if (sel.dataset.any) options.unshift(h("option", { value: "" }, t("any")));
+      sel.replaceChildren(...options);
+      if (!sel.dataset.any) sel.value = "other";
+    }
     $("mission-place").replaceChildren(...PLACES.filter(([v]) => !RESTRICTED.has(v)).map(([v, label]) => h("option", { value: v }, t(label))));
     for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => showTab(b.dataset.tab));
     document.querySelector('[data-tab="activity"]').addEventListener("click", () => setTimeout(markActivitySeen, 1500));
@@ -309,7 +333,16 @@
       ev.preventDefault();
       const f = new FormData(ev.target);
       act(t("Capture"), async () => {
-        await api("/v1/captures", { note: f.get("note"), placeLabel: f.get("placeLabel"), placeClass: f.get("placeClass"), mediaKind: "note" });
+        const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
+        await api("/v1/captures", {
+          note: f.get("note"),
+          placeLabel: f.get("placeLabel"),
+          placeClass: f.get("placeClass"),
+          mediaKind: "note",
+          category: f.get("category"),
+          ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
+          ...(tags.length ? { tags } : {}),
+        });
         ev.target.reset();
       });
     });

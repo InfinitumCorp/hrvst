@@ -16,10 +16,10 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 |---|---|---|
 | GET | `/healthz` | liveness |
 | GET | `/v1/board` | captures, packets, missions, grants, ledger, signals |
-| POST | `/v1/captures` | `{ owner, note, placeLabel, placeClass }` |
+| POST | `/v1/captures` | `{ owner, note, placeLabel, placeClass }`, optionally `category`, `tags` (up to 5) and `severity` (1 to 5); see Structured captures |
 | POST | `/v1/captures/:id/refine` | filter, or exclude a restricted place unless `{ "optedIn": true }` |
 | POST | `/v1/packets/:id/decide` | `{ action: keep|list|delete, priceCredits? }` |
-| GET | `/v1/market` | listed packets: place, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`; `sort` = `newest`, `cheapest` or `quality` |
+| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5); `sort` = `newest`, `cheapest`, `quality` or `urgent` |
 | POST | `/v1/packets/:id/license` | `{ licensee }` |
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
@@ -70,6 +70,15 @@ A person can only export or erase their own data. Both are in the web app under 
 ## Limits and errors
 
 Each signed-in person may make 300 reads and 60 writes a minute (`HRVST_RATE_READS`, `HRVST_RATE_WRITES`; `0` turns a limit off). Over the limit the reply is `429` with `Retry-After: 60`. Services using `HRVST_API_TOKEN` are not limited. API replies carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. An unexpected failure answers `500 {"error":"internal error"}`; the detail goes to the server log only. On `SIGTERM` or `SIGINT` the server stops taking requests and writes the data file one last time. `GET /healthz` says whether data is kept in a `file` or only in `memory`.
+
+## Structured captures
+
+A contributor can say what a capture is about and how urgent it is:
+- `category`: one of `hazard`, `accessibility`, `maintenance`, `cleanliness`, `price`, `availability`, `queue`, `environment` or `other`.
+- `severity`: 1 (minor) to 5 (urgent).
+- `tags`: up to 5 lower-case labels of letters, digits and hyphens, at most 24 characters each.
+
+A tag holding five or more digits in a row is refused, so a phone or ID number cannot slip past the note's privacy filter. All three are optional and travel to the packet and its market listing, where buyers filter and sort by them. A categorised packet scores slightly higher on quality, capped at 0.99. They are not part of the proof hash, so existing proofs still verify.
 
 ## Activity
 
