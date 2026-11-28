@@ -212,6 +212,10 @@ How follow-ups work:
 
 In the web app, a kept or listed packet has a **Follow up** section. In the market, a listing that is part of a longer history has a **History** button.
 
+## Capture templates
+
+People who report the same places again and again can save a template from the capture form: place, kind of place, category, tags and urgency, never the note. Picking it fills the form and puts the cursor in the note. Templates stay in the browser (localStorage, per Cumulus ID, at most 10). They are never sent to HRVST, and erasing your data clears them on that device.
+
 ## Offline capture
 
 Field work often has no signal, so the web app keeps working without one.

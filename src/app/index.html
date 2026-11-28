@@ -37,6 +37,10 @@
 
     <section data-panel="silo" class="panel">
       <h2>New capture</h2>
+      <div class="row" id="templates" hidden>
+        <label>Start from a template <select id="template-pick"></select></label>
+        <button type="button" id="template-delete">Delete template</button>
+      </div>
       <form id="capture-form" class="form">
         <label>What did you see?
           <textarea name="note" maxlength="2000" required rows="3" placeholder="Lifted sidewalk slab outside the library, trip edge about two centimetres."></textarea>
@@ -69,7 +73,11 @@
         </div>
         <div id="capture-facts"></div>
         <label class="check"><input type="checkbox" name="shareArea"> <span>Add the approximate area (about 1 km). Your browser asks first; the exact spot is never sent. Not available for restricted places.</span></label>
-        <button type="submit">Capture</button>
+        <div class="actions">
+          <button type="submit">Capture</button>
+          <button type="button" id="template-save">Save as template</button>
+        </div>
+        <p class="muted">A template keeps the place, its kind, category, tags and urgency on this device, never the note, so a place you report often takes one tap.</p>
       </form>
       <details class="import">
         <summary>Import many captures</summary>
