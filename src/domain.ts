@@ -6,7 +6,10 @@ import {
   PLATFORM_FEE_BPS,
   type Activity,
   type ActivityKind,
+  CATEGORIES,
   type ArchitectSignal,
+  type Category,
+  type Details,
   type Board,
   type ChainReport,
   type Capture,
@@ -24,14 +27,20 @@ import {
 export { CONTRIBUTOR_SHARE_BPS, PLATFORM_FEE_BPS };
 export type { ArchitectSignal, Board, Capture, Delivery, Grant, Listing, Mission, Packet, PlaceClass };
 
-export type MarketSort = "newest" | "cheapest" | "quality";
+export type MarketSort = "newest" | "cheapest" | "quality" | "urgent";
 
-/** Narrow the market: place text, minimum quality (0 to 1), maximum price, a permitted use; and an order. */
+/**
+ * Narrow the market: place text, minimum quality (0 to 1), maximum price, a permitted use, a category,
+ * a tag and a minimum severity; and an order ("urgent" puts the most severe first).
+ */
 export interface MarketFilter {
   q?: string;
   minQuality?: number;
   maxPrice?: number;
   use?: string;
+  category?: Category;
+  tag?: string;
+  minSeverity?: number;
   sort?: MarketSort;
 }
 
@@ -114,10 +123,42 @@ function lapsed(mission: Mission) {
   }
 }
 
-function qualityOf(text: string, placeClass: PlaceClass): number {
+const TAG = /^[\p{Ll}\p{N}][\p{Ll}\p{N}-]{0,23}$/u;
+
+/**
+ * Check the optional structure on a capture. Tags are short lower-case labels; one with five or more
+ * digits in a row is refused, since that is how a phone or ID number would slip past the note filter.
+ */
+export function details(input: Details): Details {
+  const out: Details = {};
+  if (input.category !== undefined) {
+    if (!CATEGORIES.includes(input.category)) throw new HrvstError(`category must be one of ${CATEGORIES.join(", ")}`);
+    out.category = input.category;
+  }
+  if (input.severity !== undefined) {
+    if (!Number.isInteger(input.severity) || input.severity < 1 || input.severity > 5) throw new HrvstError("severity must be a whole number from 1 to 5");
+    out.severity = input.severity;
+  }
+  if (input.tags !== undefined) {
+    if (!Array.isArray(input.tags) || input.tags.length > 5) throw new HrvstError("at most 5 tags");
+    const tags = [...new Set(input.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+    for (const tag of tags) {
+      if (!TAG.test(tag)) throw new HrvstError("a tag is up to 24 letters, digits or hyphens");
+      if (/\d{5,}/.test(tag)) throw new HrvstError("a tag cannot hold a long number");
+    }
+    if (tags.length) out.tags = tags;
+  }
+  return out;
+}
+
+/** Longer, public and structured observations are worth more to a buyer. Capped at 0.99. */
+function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): number {
   const words = text.split(/\s+/).filter(Boolean).length;
   let score = Math.min(0.95, 0.35 + words * 0.04);
   if (placeClass === "street" || placeClass === "retail" || placeClass === "field") score += 0.05;
+  if (extra.category && extra.category !== "other") score += 0.03;
+  if (extra.severity) score += 0.01;
+  score = Math.min(0.99, score);
   return Math.round(score * 100) / 100;
 }
 
@@ -159,7 +200,7 @@ export class HrvstBackend {
     placeLabel: string;
     placeClass: PlaceClass;
     mediaKind?: "note" | "glasses";
-  }): Capture {
+  } & Details): Capture {
     const owner = input.owner.trim();
     const note = input.note.trim();
     if (!owner || !note) throw new HrvstError("owner and note are required");
@@ -176,6 +217,7 @@ export class HrvstBackend {
       rawDigest: sha256(`${owner}|${note}|${input.placeLabel}`),
       status: "captured",
       redactions: [],
+      ...details(input),
     };
     this.captures.set(capture.id, capture);
     return capture;
@@ -208,7 +250,7 @@ export class HrvstBackend {
       captureId: capture.id,
       owner: capture.owner,
       observation: capture.note,
-      quality: qualityOf(capture.note, capture.placeClass),
+      quality: qualityOf(capture.note, capture.placeClass, capture),
       permittedUses: ["inspection", "research"],
       placeLabel: capture.placeLabel,
       status: "draft",
@@ -217,6 +259,7 @@ export class HrvstBackend {
       createdAt: iso(),
       expiresAt: iso(Date.now() + 1000 * 60 * 60 * 24 * 180),
       priceCredits: 40,
+      ...details(capture),
     };
     this.chainTip = proof;
     this.packets.set(packet.id, packet);
@@ -477,13 +520,18 @@ export class HrvstBackend {
       .filter((p) => filter.minQuality === undefined || p.quality >= filter.minQuality)
       .filter((p) => filter.maxPrice === undefined || p.priceCredits <= filter.maxPrice)
       .filter((p) => !filter.use || p.permittedUses.includes(filter.use))
-      .map(({ id, placeLabel, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
-        id, placeLabel, quality, permittedUses, priceCredits, createdAt, expiresAt,
+      .filter((p) => !filter.category || (p.category ?? "other") === filter.category)
+      .filter((p) => !filter.tag || (p.tags ?? []).includes(filter.tag))
+      .filter((p) => filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity)
+      .map(({ id, placeLabel, category, tags, severity, quality, permittedUses, priceCredits, createdAt, expiresAt }) => ({
+        id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}),
+        quality, permittedUses, priceCredits, createdAt, expiresAt,
       }));
     const by: Record<MarketSort, (a: Listing, b: Listing) => number> = {
       newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
       cheapest: (a, b) => a.priceCredits - b.priceCredits || b.createdAt.localeCompare(a.createdAt),
       quality: (a, b) => b.quality - a.quality || a.priceCredits - b.priceCredits,
+      urgent: (a, b) => (b.severity ?? 0) - (a.severity ?? 0) || b.createdAt.localeCompare(a.createdAt),
     };
     return listings.sort(by[filter.sort ?? "newest"]);
   }

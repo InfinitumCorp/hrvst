@@ -12,11 +12,34 @@ export type PlaceClass =
   | "military"
   | "home_interior";
 
+/** What an observation is about. Buyers search by it; "other" when the contributor does not say. */
+export const CATEGORIES = [
+  "hazard",
+  "accessibility",
+  "maintenance",
+  "cleanliness",
+  "price",
+  "availability",
+  "queue",
+  "environment",
+  "other",
+] as const;
+export type Category = (typeof CATEGORIES)[number];
+
+/** Optional structure a contributor adds to a capture. It travels to the packet and the listing. */
+export interface Details {
+  category?: Category;
+  /** Up to 5 short labels: letters, digits and hyphens, lower case. */
+  tags?: string[];
+  /** 1 (minor) to 5 (urgent). */
+  severity?: number;
+}
+
 export type CaptureStatus = "captured" | "refined" | "excluded" | "deleted";
 export type PacketStatus = "draft" | "private" | "listed" | "retired";
 export type MissionStatus = "open" | "claimed" | "submitted" | "accepted" | "rejected" | "cancelled";
 
-export interface Capture {
+export interface Capture extends Details {
   id: string;
   owner: string;
   note: string;
@@ -30,7 +53,7 @@ export interface Capture {
   excludedReason?: string;
 }
 
-export interface Packet {
+export interface Packet extends Details {
   id: string;
   captureId: string;
   owner: string;
@@ -70,6 +93,9 @@ export interface Mission {
 export interface Listing {
   id: string;
   placeLabel: string;
+  category: Category;
+  tags: string[];
+  severity?: number;
   quality: number;
   permittedUses: string[];
   priceCredits: number;
