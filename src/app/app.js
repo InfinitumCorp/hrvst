@@ -495,6 +495,33 @@
       });
     });
 
+    $("import-form").addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const form = ev.target;
+      const f = new FormData(form);
+      const errors = $("import-errors");
+      act(t("Import"), async () => {
+        const file = f.get("file");
+        const text = file && file.size ? await file.text() : String(f.get("csv") || "");
+        if (!text.trim()) throw new Error(t("Choose a file or paste CSV first."));
+        if (text.length > 190_000) throw new Error(t("The file is too large; import at most 100 rows at a time."));
+        let rows = null;
+        if (/^\s*\[/.test(text)) {
+          try {
+            rows = JSON.parse(text);
+          } catch {
+            throw new Error(t("The file is not valid JSON."));
+          }
+        }
+        const body = { refine: f.get("refine") === "on", ...(rows ? { rows } : { csv: text }) };
+        const out = await api("/v1/captures/import", body);
+        errors.replaceChildren(...out.errors.map((e) => h("li", { class: "item" }, t("Row {row}: {error}", { row: e.row, error: e.error }))));
+        errors.hidden = !out.errors.length;
+        if (!out.errors.length) form.reset();
+        return t("Imported {n}, skipped {d} already there, {e} with problems.", { n: out.imported, d: out.duplicates.length, e: out.errors.length });
+      });
+    });
+
     $("mission-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
       const f = new FormData(ev.target);

@@ -103,6 +103,20 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 - **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
 - **Turned down.** Turning a submission down drops its answers.
 
+## Bulk import
+
+`POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
+- `csv`: a header line, then one capture per line. The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
+- `rows`: an array of objects with the same fields.
+
+How it behaves:
+- **Each row stands alone.** Good rows go in. Bad rows come back as `errors`, each with its row number (counting from 1, the first data row) and the reason.
+- **No double counting.** A row whose note and place match a capture the person already has is skipped and listed under `duplicates`, so importing the same file twice adds nothing.
+- **No location.** An import cannot carry an area.
+- **Optional refine.** With `refine: true`, each new capture goes through the privacy filter into a packet straight away. Restricted places still stay on the device, because an import cannot opt in for them.
+
+In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV.
+
 ## App usage sharing (opt-in)
 
 Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.

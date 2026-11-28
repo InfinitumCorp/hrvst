@@ -70,6 +70,21 @@
         <label class="check"><input type="checkbox" name="shareArea"> <span>Add the approximate area (about 1 km). Your browser asks first; the exact spot is never sent. Not available for restricted places.</span></label>
         <button type="submit">Capture</button>
       </form>
+      <details class="import">
+        <summary>Import many captures</summary>
+        <form id="import-form" class="form">
+          <p class="muted">A CSV file with a header line: note, placeLabel, placeClass, category, severity, tags (separate tags with ;). Only note is required; the place defaults to street. Up to 100 rows. Rows you imported before are skipped. No location is imported.</p>
+          <label>CSV or JSON file
+            <input type="file" name="file" accept=".csv,.json,text/csv,application/json">
+          </label>
+          <label>Or paste CSV here
+            <textarea name="csv" rows="4" maxlength="190000" placeholder="note,placeLabel,placeClass,tags"></textarea>
+          </label>
+          <label class="check"><input type="checkbox" name="refine"> <span>Refine each one into a packet right away (restricted places still stay on your device)</span></label>
+          <button type="submit">Import</button>
+          <ul id="import-errors" class="list compact" hidden></ul>
+        </form>
+      </details>
       <h2>Captures</h2>
       <ul id="captures" class="list"></ul>
       <h2>Packets</h2>
