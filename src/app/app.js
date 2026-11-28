@@ -37,7 +37,138 @@
     d.severity ? chip(t("urgency {n}/5", { n: d.severity })) : null,
     ...(d.tags || []).map((tag) => chip(`#${tag}`)),
     areaChip(d.area),
+    d.photo || d.hasPhoto ? chip(t("with photo")) : null,
+    d.observedAt ? chip(t("seen {when}", { when: when(d.observedAt) })) : null,
+    d.followUp || d.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[d.followUp || d.followsUp.status]) })) : null,
+    ...factChips(d.facts),
   ];
+  /**
+   * Checklist answers. On a listing only the filled field names arrive (the values are what the buyer
+   * pays for); on the person's own packet, or a bought one, each answer shows.
+   */
+  function factChips(facts) {
+    if (!facts) return [];
+    if (Array.isArray(facts)) return facts.length ? [chip(t("checklist: {fields}", { fields: facts.map(factLabel).join(", ") }))] : [];
+    return Object.entries(facts).map(([k, v]) => chip(`${factLabel(k)}: ${factValue(v)}`));
+  }
+  const factLabel = (key) => t(FACT_LABEL[key] || key);
+  const factValue = (v) => (v === true ? t("Yes") : v === false ? t("No") : typeof v === "string" && FACT_OPTION[v] ? t(FACT_OPTION[v]) : String(v));
+  /** Names for the checklist fields (the fields themselves come from GET /v1/checklists). */
+  const FACT_LABEL = {
+    kind: "What kind",
+    fencedOff: "Marked or fenced off",
+    stepFree: "Step-free entrance",
+    steps: "Steps at the entrance",
+    ramp: "Ramp",
+    doorWidthCm: "Door width (cm)",
+    accessibleToilet: "Accessible toilet",
+    stillUsable: "Still usable",
+    amount: "How much",
+    item: "Item",
+    barcode: "Barcode",
+    price: "Price",
+    currency: "Currency",
+    unit: "Per (kg, piece…)",
+    inStock: "In stock",
+    onShelf: "How many on the shelf",
+    people: "People waiting",
+    openCounters: "Open tills or counters",
+    waitMinutes: "Wait in minutes",
+    level: "Level",
+  };
+  const FACT_OPTION = {
+    trip: "trip or fall",
+    slip: "slippery",
+    sharp: "sharp edge",
+    electrical: "electrical",
+    traffic: "traffic",
+    falling: "falling objects",
+    other: "other",
+    lighting: "lighting",
+    pavement: "pavement",
+    road: "road",
+    sign: "sign",
+    bench: "bench",
+    drain: "drain",
+    playground: "playground",
+    litter: "litter",
+    graffiti: "graffiti",
+    dumping: "dumped rubbish",
+    spill: "spill",
+    overflow: "overflowing bin",
+    little: "a little",
+    some: "some",
+    lots: "a lot",
+    RUB: "roubles",
+    USD: "dollars",
+    EUR: "euros",
+    noise: "noise",
+    smell: "smell",
+    smoke: "smoke",
+    water: "water",
+    light: "light",
+    low: "low",
+    medium: "medium",
+    high: "high",
+  };
+  /**
+   * "Scan": read a product barcode from a picture with the browser's own BarcodeDetector. The picture
+   * is read on this device and never sent; only the digits go into the field. Hidden where the browser
+   * has no detector (type the digits instead).
+   */
+  function scanButton(input) {
+    if (!("BarcodeDetector" in window)) return null;
+    const file = h("input", { type: "file", accept: "image/*", capture: "environment", hidden: true });
+    file.addEventListener("change", async () => {
+      const picked = file.files[0];
+      file.value = "";
+      if (!picked) return;
+      try {
+        const detector = new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e", "itf"] });
+        const codes = await detector.detect(await createImageBitmap(picked));
+        if (!codes.length) throw new Error(t("No barcode found in that picture. Try closer, or type the digits."));
+        input.value = codes[0].rawValue;
+        status(t("Barcode read on this device: {code}", { code: codes[0].rawValue }));
+      } catch (e) {
+        status(e.message, true);
+      }
+    });
+    return h("span", { class: "scan" }, file, h("button", { type: "button", onclick: () => file.click() }, t("Scan")));
+  }
+  /** The checklist fields per category, fetched once from the server. */
+  let checklists = null;
+  /** Inputs for one category's checklist; read() returns only what was filled in. */
+  function factForm(category) {
+    const fields = (checklists && checklists[category]) || [];
+    const inputs = fields.map((f) => {
+      let input;
+      if (f.kind === "yesno") input = h("select", {}, h("option", { value: "" }, "—"), h("option", { value: "yes" }, t("Yes")), h("option", { value: "no" }, t("No")));
+      else if (f.kind === "choice") input = h("select", {}, h("option", { value: "" }, "—"), f.options.map((o) => h("option", { value: o }, t(FACT_OPTION[o] || o))));
+      else if (f.kind === "number") input = h("input", { type: "number", min: f.min, max: f.max, step: f.whole ? 1 : "any", inputmode: f.whole ? "numeric" : "decimal" });
+      else if (f.kind === "gtin") input = h("input", { type: "text", inputmode: "numeric", maxlength: 20, autocomplete: "off" });
+      else input = h("input", { type: "text", maxlength: f.maxLength });
+      return { f, input, el: h("label", {}, factLabel(f.key), input, f.kind === "gtin" ? scanButton(input) : null) };
+    });
+    return {
+      el: inputs.length ? h("div", { class: "row facts" }, inputs.map((x) => x.el)) : null,
+      read() {
+        const facts = {};
+        for (const { f, input } of inputs) {
+          const v = input.value.trim();
+          if (!v) continue;
+          facts[f.key] = f.kind === "yesno" ? v === "yes" : f.kind === "number" ? Number(v) : v;
+        }
+        return facts;
+      },
+    };
+  }
+  /** What changed since the earlier observation, as the person picks it. */
+  const FOLLOW_UP = {
+    same: "still the same",
+    better: "better",
+    worse: "worse",
+    fixed: "fixed",
+  };
   /**
    * Ask the browser where the person is and round it to about 1 km before it leaves the page.
    * Only called after the person ticked a box that says so.
@@ -125,11 +256,11 @@
     el.className = isError ? "status error" : "status";
   }
 
-  async function api(path, body) {
+  async function api(path, body, method) {
     const token = window.CumulusID && window.CumulusID.token();
     if (!token) throw new Error(t("Please sign in again."));
     const res = await fetch(path, {
-      method: body === undefined ? "GET" : "POST",
+      method: method || (body === undefined ? "GET" : "POST"),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -140,6 +271,99 @@
     }
     if (!res.ok) throw new Error(data.error || t("Request failed ({status})", { status: res.status }));
     return data;
+  }
+
+  /**
+   * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
+   * file is fetched with the sign-in token and read here; it is never put in a URL anyone could share.
+   */
+  const photoCache = new Map();
+  async function photoData(path, digest) {
+    const key = `${path}#${digest}`;
+    if (photoCache.has(key)) return photoCache.get(key);
+    const token = window.CumulusID && window.CumulusID.token();
+    const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
+    if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
+    const blob = await res.blob();
+    const url = await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(r.result);
+      r.onerror = () => reject(r.error);
+      r.readAsDataURL(blob);
+    });
+    photoCache.set(key, url);
+    return url;
+  }
+
+  /** An <img> that fills in once the photo has loaded. */
+  function photoImg(path, ref, alt) {
+    const img = h("img", { class: "photo", alt, width: ref.width, height: ref.height });
+    photoData(path, ref.digest).then((url) => { img.src = url; }, () => { img.alt = t("The photo could not be loaded."); });
+    return img;
+  }
+
+  /**
+   * Redraw the chosen picture on a canvas, at most 1600 pixels a side, as a JPEG. That alone drops the
+   * camera's metadata (EXIF, GPS) before anything leaves the device; the server strips again anyway.
+   */
+  async function preparePhoto(file) {
+    let bitmap;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      throw new Error(t("This picture cannot be read here. Use a JPEG or PNG."));
+    }
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    for (const quality of [0.85, 0.7, 0.55]) {
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+      if (blob && blob.size <= 1_400_000) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return btoa(bin);
+      }
+    }
+    throw new Error(t("The photo is too large even after shrinking it."));
+  }
+
+  /** The photo part of a capture: add one before refining, or see and remove the one there is. */
+  function capturePhoto(c, restricted) {
+    if (c.photo) {
+      return h("div", { class: "photo-box" },
+        photoImg(`/v1/captures/${c.id}/photo`, c.photo, c.placeLabel),
+        h("p", { class: "muted" }, c.photo.removed.length
+          ? t("Removed from the file before it was kept: {list}.", { list: c.photo.removed.map((r) => t(r)).join(", ") })
+          : t("The file carried no metadata.")),
+        c.status === "captured"
+          ? h("button", { type: "button", onclick: () => act(t("Remove photo"), () => api(`/v1/captures/${c.id}/photo`, undefined, "DELETE")) }, t("Remove photo"))
+          : null,
+      );
+    }
+    if (c.status !== "captured" || restricted) return null;
+    const file = h("input", { type: "file", accept: "image/jpeg,image/png,image/*", "aria-label": t("Photo") });
+    const clear = h("input", { type: "checkbox" });
+    return h("details", { class: "photo-add" },
+      h("summary", {}, t("Add a photo")),
+      h("div", { class: "form" },
+        file,
+        h("label", { class: "check" }, clear, h("span", {}, t("No face, number plate or readable screen is in it."))),
+        h("p", { class: "muted" }, t("Location, camera and time details are removed on this device and again on the server.")),
+        h("button", {
+          type: "button",
+          onclick: () => act(t("Add photo"), async () => {
+            if (!file.files[0]) throw new Error(t("Choose a picture first."));
+            if (!clear.checked) throw new Error(t("Confirm there is no face, number plate or readable screen in it."));
+            const image = await preparePhoto(file.files[0]);
+            await api(`/v1/captures/${c.id}/photo`, { image: `data:image/jpeg;base64,${image}`, confirmClear: true });
+          }),
+        }, t("Add photo")),
+      ),
+    );
   }
 
   /** Run an action, report its outcome, then reload everything. */
@@ -157,6 +381,38 @@
 
   let me = null;
   let board = null;
+  /** Set while the market shows one history (a thread of follow-ups). */
+  let marketThread = null;
+
+  /** On one of the person's own packets: go back and say what changed. */
+  function followUpForm(p) {
+    const facts = factForm(p.category);
+    const note = h("textarea", { rows: 2, maxlength: 2000, "aria-label": t("What do you see now?"), placeholder: t("What do you see now?") });
+    const state = h("select", { "aria-label": t("Since last time") }, Object.entries(FOLLOW_UP).map(([value, label]) => h("option", { value }, t(label))));
+    return h("details", { class: "photo-add" },
+      h("summary", {}, t("Follow up")),
+      h("div", { class: "form" },
+        h("label", {}, t("Since last time"), state),
+        note,
+        facts.el,
+        h("p", { class: "muted" }, t("The place, its kind, category, tags and area come from the earlier observation. The follow-up is a new capture: refine it as usual.")),
+        h("button", {
+          type: "button",
+          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) })),
+        }, t("Save follow-up")),
+      ),
+    );
+  }
+
+  /** "Look again in …" on the person's own packet: a reminder that arrives in Activity. */
+  function remindControl(p) {
+    const send = (days) => act(t("Reminder"), () => api(`/v1/packets/${p.id}/remind`, { days }));
+    if (p.remindAt) {
+      return [chip(t("look again {when}", { when: when(p.remindAt) })), h("button", { type: "button", onclick: () => send(null) }, t("Cancel reminder"))];
+    }
+    const days = h("select", { "aria-label": t("Look again in") }, [["1", "in 1 day"], ["3", "in 3 days"], ["7", "in a week"], ["30", "in a month"]].map(([v, label]) => h("option", { value: v }, t(label))));
+    return [days, h("button", { type: "button", onclick: () => send(Number(days.value)) }, t("Remind me"))];
+  }
 
   function renderSilo() {
     fill($("captures"), board.captures.slice().reverse().map((c) => {
@@ -165,8 +421,9 @@
       const canRefine = c.status === "captured" || c.status === "excluded";
       return h("li", { class: "item" },
         h("p", {}, c.note),
-        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
+        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.observedAt ? chip(t("seen {when}", { when: when(c.observedAt) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
         c.excludedReason ? h("p", { class: "muted" }, c.excludedReason) : null,
+        capturePhoto(c, restricted),
         canRefine ? h("div", { class: "actions" },
           restricted ? h("label", {}, h("span", {}, t("Opt in: share this restricted place")), optIn) : null,
           h("button", { type: "button", onclick: () => act(t("Refine"), () => api(`/v1/captures/${c.id}/refine`, { optedIn: restricted && optIn.checked })) }, t("Refine into a packet")),
@@ -186,6 +443,7 @@
           p.status !== "private" ? h("button", { type: "button", onclick: () => act(t("Keep"), () => api(`/v1/packets/${p.id}/decide`, { action: "keep" })) }, t("Keep private")) : null,
           price,
           h("button", { type: "button", onclick: () => act(t("List"), () => api(`/v1/packets/${p.id}/decide`, { action: "list", priceCredits: Number(price.value) })) }, p.status === "listed" ? t("Update price") : t("List for sale")),
+          p.status === "private" || p.status === "listed" ? remindControl(p) : null,
           p.status === "private" || p.status === "listed"
             ? h("button", { type: "button", onclick: () => act(t("Report to Architect"), () => api(`/v1/packets/${p.id}/signal`, {})) }, t("Report as a fault"))
             : null,
@@ -194,6 +452,7 @@
             onclick: () => confirm(t("Delete this packet? It leaves the market and cannot be listed again.")) && act(t("Delete"), () => api(`/v1/packets/${p.id}/decide`, { action: "delete" })),
           }, t("Delete")),
         ) : null,
+        p.status === "private" || p.status === "listed" ? followUpForm(p) : null,
       );
     }), t("No packets yet. Refine a capture to make one."));
   }
@@ -219,13 +478,81 @@
     )), t("No group reports yet. One appears once 10 or more people pool their usage of an app."));
   }
 
-  async function renderMarket() {
+  /** The market search as query parameters, for a checklist summary over the same packets. */
+  async function summaryQuery() {
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
-    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity"]) {
+    for (const key of ["q", "category", "tag", "minSeverity", "barcode"]) {
       const value = String(f.get(key) || "").trim();
       if (value) params.set(key, value);
     }
+    if (!params.get("category")) throw new Error(t("Pick a category with a checklist first."));
+    if (f.get("nearMe")) {
+      const here = await roughPosition();
+      params.set("near", `${here.lat},${here.lon}`);
+      params.set("within", String(f.get("within") || "5"));
+    }
+    return params.toString();
+  }
+
+  /** Free: how many packets and people a summary would cover, which fields, and the price. */
+  async function showSummaryOffer() {
+    const query = await summaryQuery();
+    const offer = await api(`/v1/summaries?${query}`);
+    const box = $("summary");
+    box.replaceChildren(...[
+      h("h3", {}, categoryName(offer.category)),
+      h("div", { class: "meta" },
+        chip(t("{n} packets from {m} people", { n: offer.packets, m: offer.contributors })),
+        ...offer.fields.filter((x) => x.answered).map((x) => chip(`${factLabel(x.key)}: ${x.answered}`)),
+      ),
+      offer.available
+        ? h("div", { class: "actions" }, h("button", {
+          type: "button",
+          onclick: () => confirm(t("Buy this summary for {n} credits?", { n: offer.priceCredits })) && act(t("Buy summary"), async () => {
+            const { summary } = await api(`/v1/summaries/buy?${query}`, {});
+            showSummary(summary);
+            return t("Summary bought. The contributors are paid; they do not learn who you are.");
+          }),
+        }, t("Buy for {n} credits", { n: offer.priceCredits })))
+        : h("p", { class: "muted" }, t("Not available yet: {reason}", { reason: offer.reason })),
+    ].filter(Boolean));
+    box.hidden = false;
+  }
+
+  /** A bought summary: one line per checklist field. */
+  function showSummary(s) {
+    const figure = (f) => {
+      if (f.median !== undefined) return t("median {m} (from {min} to {max})", { m: f.median, min: f.min, max: f.max });
+      if (f.yesShare !== undefined) return t("{p}% yes", { p: Math.round(f.yesShare * 100) });
+      if (f.options) return Object.entries(f.options).filter(([, n]) => n).map(([o, n]) => `${t(FACT_OPTION[o] || o)}: ${n}`).join(", ");
+      return t("too few answers ({n})", { n: f.answered });
+    };
+    const box = $("summary");
+    box.replaceChildren(
+      h("h3", {}, categoryName(s.category)),
+      h("div", { class: "meta" }, chip(t("{n} packets from {m} people", { n: s.packets, m: s.contributors })), s.from ? t("seen {from} to {to}", { from: when(s.from), to: when(s.to) }) : null),
+      h("dl", { class: "qa" }, s.fields.flatMap((f) => [h("dt", {}, factLabel(f.key)), h("dd", {}, figure(f))])),
+    );
+    box.hidden = false;
+  }
+
+  async function renderMarket() {
+    const f = new FormData($("market-filter"));
+    const params = new URLSearchParams();
+    for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact", "barcode"]) {
+      const value = String(f.get(key) || "").trim();
+      if (value) params.set(key, value);
+    }
+    const bar = $("market-thread");
+    if (marketThread) {
+      params.set("thread", marketThread);
+      bar.replaceChildren(
+        h("span", { class: "muted" }, t("Showing one history: every observation of the same thing, oldest first.")),
+        h("button", { type: "button", onclick: () => { marketThread = null; renderMarket().catch((e) => status(e.message, true)); } }, t("Show everything")),
+      );
+    }
+    bar.hidden = !marketThread;
     if (f.get("nearMe")) {
       const here = await roughPosition();
       params.set("near", `${here.lat},${here.lon}`);
@@ -233,12 +560,16 @@
     }
     const query = params.toString();
     const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
+    if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));
     fill($("market"), listings.map((l) => h("li", { class: "item" },
       h("p", {}, `${l.placeLabel}`),
       h("div", { class: "meta" }, ...detailChips(l), chip(t("quality {q}", { q: l.quality })), chip(l.permittedUses.join(", ")), chip(t("{n} credits", { n: l.priceCredits })), t("expires {when}", { when: when(l.expiresAt) })),
       h("div", { class: "actions" },
+        l.threadSize > 1 && !marketThread
+          ? h("button", { type: "button", onclick: () => { marketThread = l.thread; renderMarket().catch((e) => status(e.message, true)); } }, t("History: {n} observations", { n: l.threadSize }))
+          : null,
         mine.has(l.id) ? h("span", { class: "muted" }, t("Yours")) :
         held.has(l.id) ? h("span", { class: "muted" }, t("Bought")) :
         h("button", {
@@ -251,7 +582,24 @@
 
   function renderMissions() {
     const usable = board.packets.filter((p) => p.status === "private" || p.status === "listed");
-    fill($("missions"), board.missions.slice().reverse().map((m) => {
+    // Copies of one mission: the buyer sees each; anyone else sees one open copy with how many are left,
+    // and none once they hold a copy of their own.
+    const openLeft = new Map();
+    const holding = new Set();
+    for (const m of board.missions) {
+      if (!m.batch) continue;
+      if (m.status === "open") openLeft.set(m.batch.id, (openLeft.get(m.batch.id) || 0) + 1);
+      if (m.claimer === me && ["claimed", "submitted", "accepted"].includes(m.status)) holding.add(m.batch.id);
+    }
+    const shown = new Set();
+    const visible = board.missions.slice().reverse().filter((m) => {
+      if (missionHere && m.buyer !== me && m.claimer !== me && !(m.area && kmBetween(missionHere, m.area) <= (m.withinKm || 5))) return false;
+      if (!m.batch || m.buyer === me || m.status !== "open") return true;
+      if (holding.has(m.batch.id) || shown.has(m.batch.id)) return false;
+      shown.add(m.batch.id);
+      return true;
+    });
+    fill($("missions"), visible.map((m) => {
       const mineAsBuyer = m.buyer === me;
       const mineAsClaimer = m.claimer === me;
       const actions = [];
@@ -259,6 +607,10 @@
       if (m.status === "open" && !mineAsBuyer) {
         actions.push(h("button", { type: "button", onclick: () => act(t("Claim"), () => api(`/v1/missions/${m.id}/claim`, {})) }, t("Claim")));
       }
+      const batchChip = !m.batch ? null
+        : mineAsBuyer ? chip(t("copy {i} of {n}", { i: m.batch.index, n: m.batch.size }))
+        : m.status === "open" ? chip(t("{left} of {n} still open", { left: openLeft.get(m.batch.id) || 0, n: m.batch.size }))
+        : chip(t("one of {n} copies", { n: m.batch.size }));
       if (m.status === "claimed" && mineAsClaimer) {
         const pick = h("select", { "aria-label": t("Packet to submit") }, usable.map((p) => h("option", { value: p.id }, `${p.placeLabel}: ${p.observation.slice(0, 40)}`)));
         const form = m.questions ? answerForm(m.questions) : null;
@@ -291,18 +643,43 @@
       return h("li", { class: "item" },
         h("p", {}, m.title),
         m.brief ? h("p", { class: "muted" }, m.brief) : null,
-        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
+        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), batchChip, ...missionAreaChips(m), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
         preview,
         actions.length ? h("div", { class: "actions" }, actions) : null,
       );
     }), t("No missions right now."));
   }
 
+  /** Where a mission wants to be seen and, once the person shared where they are, how far that is. */
+  function missionAreaChips(m) {
+    if (!m.area) return [];
+    return [
+      chip(t("within {km} km of ≈ {lat}, {lon}", { km: m.withinKm || 5, lat: m.area.lat.toFixed(2), lon: m.area.lon.toFixed(2) })),
+      missionHere ? chip(t("about {d} km from you", { d: Math.round(kmBetween(missionHere, m.area)) })) : null,
+    ];
+  }
+  /** Great-circle distance in km, the same way the server measures it. */
+  function kmBetween(a, b) {
+    const rad = (d) => (d * Math.PI) / 180;
+    const x = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+    return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(x)));
+  }
+  /** The person's rough position, only while "Only missions near me" is ticked. */
+  let missionHere = null;
+
   function renderPurchases() {
     const mine = board.grants.filter((g) => g.licensee === me).reverse();
     fill($("purchases"), mine.map((g) => h("li", { class: "item" },
       h("div", { class: "meta" }, chip(t("{n} credits", { n: g.priceCredits })), chip(g.terms), when(g.issuedAt)),
-      h("div", { class: "actions" }, h("button", { type: "button", onclick: () => openDelivery(g.id) }, t("Open"))),
+      h("div", { class: "actions" },
+        h("button", { type: "button", onclick: () => openDelivery(g.id) }, t("Open")),
+        g.followUpAskedAt
+          ? chip(t("follow-up asked {when}", { when: when(g.followUpAskedAt) }))
+          : h("button", { type: "button", onclick: () => act(t("Ask for a follow-up"), async () => {
+            await api(`/v1/grants/${g.id}/ask-follow-up`, {});
+            return t("Asked. The contributor does not learn who you are; you hear back in Activity once a follow-up is listed.");
+          }) }, t("Ask for a follow-up")),
+      ),
     )), t("Nothing bought yet."));
   }
 
@@ -323,6 +700,13 @@
         h("p", { class: "muted" }, t("Proof of perspective")),
         h("code", {}, packet.proof),
         badge ? h("p", { class: check === "broken" ? "proof-check broken" : "proof-check" }, badge) : null,
+        packet.photo ? h("div", { class: "photo-box" },
+          photoImg(`/v1/grants/${grant.id}/photo`, packet.photo, packet.placeLabel),
+          h("p", { class: "muted" }, t("Photo SHA-256")),
+          h("code", {}, packet.photo.digest),
+        ) : null,
+        packet.facts ? h("h3", {}, t("Checklist")) : null,
+        packet.facts ? h("dl", { class: "qa" }, Object.entries(packet.facts).flatMap(([k, v]) => [h("dt", {}, factLabel(k)), h("dd", {}, factValue(v))])) : null,
         questions ? h("h3", {}, t("Answers")) : null,
         questions ? h("dl", { class: "qa" }, questions.flatMap((q) => [h("dt", {}, q.text), h("dd", {}, answerText(q, answers[q.id]))])) : null,
       ].filter(Boolean));
@@ -357,6 +741,10 @@
     submission_rejected: "Your submission for \"{title}\" was turned down.",
     claim_cancelled: "\"{title}\" was cancelled after your claim went 7 days without a submission.",
     cohort_sold: "A group report on {title} that includes you sold. Your share: {n} credits.",
+    summary_sold: "A summary of {title} observations that includes yours sold. Your share: {n} credits.",
+    look_again: "Time to look again at {title}. Add a follow-up from its packet in your silo.",
+    follow_up_asked: "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.",
+    follow_up_listed: "A follow-up to {title} that you asked for is on the market.",
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
@@ -438,9 +826,154 @@
     )), t("No credit movements yet."));
   }
 
+  /*
+   * Captures made without a connection wait here, on this device only, for the person who made them.
+   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
+   */
+  /** Capture templates: place, kind, category, tags and urgency, kept on this device only. */
+  const TEMPLATE_MAX = 10;
+  const templateKey = () => `hrvst:templates:${me}`;
+  function readTemplates() {
+    try {
+      const list = JSON.parse(localStorage.getItem(templateKey()) || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
+  }
+  function writeTemplates(list) {
+    try {
+      if (list.length) localStorage.setItem(templateKey(), JSON.stringify(list));
+      else localStorage.removeItem(templateKey());
+    } catch {
+      // Private mode or storage full: templates are a convenience, the form still works.
+    }
+  }
+  function renderTemplates() {
+    const list = readTemplates();
+    $("templates").hidden = !list.length;
+    $("template-pick").replaceChildren(h("option", { value: "" }, "—"), ...list.map((x, i) => h("option", { value: String(i) }, x.name)));
+  }
+  function saveTemplate() {
+    const form = $("capture-form").elements;
+    const tpl = {
+      placeLabel: form.placeLabel.value.trim(),
+      placeClass: form.placeClass.value,
+      category: form.category.value,
+      severity: form.severity.value,
+      tags: form.tags.value.trim(),
+    };
+    tpl.name = tpl.placeLabel || categoryName(tpl.category);
+    const list = readTemplates().filter((x) => x.name !== tpl.name);
+    if (list.length >= TEMPLATE_MAX) throw new Error(t("At most {n} templates. Delete one first.", { n: TEMPLATE_MAX }));
+    writeTemplates([...list, tpl]);
+    renderTemplates();
+    return tpl.name;
+  }
+  function useTemplate(index) {
+    const tpl = readTemplates()[Number(index)];
+    if (!tpl) return;
+    const form = $("capture-form").elements;
+    form.placeLabel.value = tpl.placeLabel || "";
+    form.placeClass.value = tpl.placeClass || "street";
+    form.category.value = tpl.category || "other";
+    form.severity.value = tpl.severity || "";
+    form.tags.value = tpl.tags || "";
+    showCaptureFacts();
+    form.note.focus();
+  }
+
+  const QUEUE_MAX = 50;
+  const queueKey = () => `hrvst:queue:${me}`;
+  const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
+  function readQueue() {
+    try {
+      const q = JSON.parse(localStorage.getItem(queueKey()) || "[]");
+      return Array.isArray(q) ? q : [];
+    } catch {
+      return [];
+    }
+  }
+  function writeQueue(q) {
+    try {
+      if (q.length) localStorage.setItem(queueKey(), JSON.stringify(q));
+      else localStorage.removeItem(queueKey());
+    } catch {
+      // Storage may be full or blocked; the list on screen still shows what is waiting.
+    }
+    renderQueue(q);
+  }
+  /** fetch rejects with a TypeError when the network is down, not when the server says no. */
+  const offline = (e) => !navigator.onLine || e instanceof TypeError;
+
+  /** Send a capture, or keep it for later when there is no connection. Returns true when it was kept. */
+  async function sendCapture(body) {
+    try {
+      if (!navigator.onLine) throw new TypeError("offline");
+      await api("/v1/captures", body);
+      return false;
+    } catch (e) {
+      if (!offline(e)) throw e;
+      const q = readQueue();
+      if (q.length >= QUEUE_MAX) throw new Error(t("{n} captures are already waiting to be sent. Connect to send them first.", { n: q.length }));
+      writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+      return true;
+    }
+  }
+
+  /** Send what is waiting, oldest first. Stops at the first network failure; a refusal stays listed with its reason. */
+  let flushing = false;
+  async function flushQueue() {
+    if (flushing) return;
+    flushing = true;
+    let sent = 0;
+    try {
+      for (const item of readQueue()) {
+        if (item.error) continue;
+        try {
+          await api("/v1/captures", item.body);
+          sent++;
+          writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
+        } catch (e) {
+          if (offline(e)) break;
+          writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
+        }
+      }
+    } finally {
+      flushing = false;
+    }
+    if (sent) {
+      status(t("Sent {n} waiting captures.", { n: sent }));
+      await load();
+    }
+  }
+
+  function renderQueue(q = readQueue()) {
+    const box = $("queue");
+    box.hidden = !q.length;
+    if (!q.length) return;
+    fill($("queue-list"), q.map((item) => h("li", { class: "item" },
+      h("p", {}, item.body.note),
+      h("div", { class: "meta" }, chip(item.body.placeLabel || t("no place")), t("seen {when}", { when: when(item.body.observedAt || item.keptAt) })),
+      item.error ? h("p", { class: "status error" }, item.error) : null,
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        onclick: () => confirm(t("Discard this capture? It was never sent.")) && writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef)),
+      }, t("Discard"))),
+    )), "");
+  }
+
   async function load() {
     try {
+      if (!checklists) {
+        checklists = await api("/v1/checklists");
+        showCaptureFacts();
+        showMarketFacts();
+      }
       board = await api("/v1/board");
+      renderQueue();
+      renderTemplates();
+      if (navigator.onLine && readQueue().some((x) => !x.error)) flushQueue();
       renderSilo();
       renderMissions();
       renderPurchases();
@@ -453,6 +986,21 @@
       status(e.message, true);
     }
   }
+
+  /** The capture form's checklist follows the category picked. */
+  let captureFacts = factForm("other");
+  function showCaptureFacts() {
+    captureFacts = factForm($("capture-form").elements.category.value);
+    $("capture-facts").replaceChildren(...(captureFacts.el ? [captureFacts.el] : []));
+  }
+  /** In the market, a category with a checklist offers "has an answer for" one of its fields. */
+  function showMarketFacts() {
+    const fields = (checklists && checklists[$("market-filter").elements.category.value]) || [];
+    const sel = $("market-filter").elements.fact;
+    sel.replaceChildren(h("option", { value: "" }, t("any")), ...fields.map((f) => h("option", { value: f.key }, factLabel(f.key))));
+    $("market-fact").hidden = !fields.length;
+  }
+  const factsIfAny = (facts) => (Object.keys(facts).length ? { facts } : {});
 
   function showTab(name) {
     for (const b of document.querySelectorAll("[data-tab]")) {
@@ -481,7 +1029,7 @@
         const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
         const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
         const area = wantsArea ? await roughPosition() : null;
-        await api("/v1/captures", {
+        const queued = await sendCapture({
           note: f.get("note"),
           placeLabel: f.get("placeLabel"),
           placeClass: f.get("placeClass"),
@@ -489,10 +1037,39 @@
           category: f.get("category"),
           ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
           ...(tags.length ? { tags } : {}),
+          ...factsIfAny(captureFacts.read()),
           ...(area ? { area } : {}),
+          clientRef: newRef(),
+          observedAt: new Date().toISOString(),
         });
         ev.target.reset();
+        showCaptureFacts();
+        if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
       });
+    });
+
+    $("capture-form").elements.category.addEventListener("change", showCaptureFacts);
+    $("template-save").addEventListener("click", () => {
+      try {
+        status(t("Saved template “{name}” on this device.",{ name: saveTemplate() }));
+      } catch (e) {
+        status(e.message, true);
+      }
+    });
+    $("template-pick").addEventListener("change", (ev) => useTemplate(ev.target.value));
+    $("template-delete").addEventListener("click", () => {
+      const pick = $("template-pick").value;
+      if (pick === "") return status(t("Pick a template to delete."), true);
+      writeTemplates(readTemplates().filter((_, i) => String(i) !== pick));
+      renderTemplates();
+    });
+    $("market-filter").elements.category.addEventListener("change", showMarketFacts);
+
+    window.addEventListener("online", () => { if (me) flushQueue(); });
+    $("queue-send").addEventListener("click", () => {
+      // A manual try also retries the ones the server turned down before (the reason may be fixed now).
+      writeQueue(readQueue().map(({ error: _e, ...x }) => x));
+      flushQueue();
     });
 
     $("import-form").addEventListener("submit", (ev) => {
@@ -528,6 +1105,8 @@
       act(t("Post mission"), async () => {
         const days = f.get("deadlineDays");
         const questions = parseQuestions(f.get("questions"));
+        const copies = Number(f.get("copies") || 1);
+        const area = f.get("missionArea") ? await roughPosition() : null;
         await api("/v1/missions", {
           title: f.get("title"),
           brief: f.get("brief"),
@@ -535,15 +1114,47 @@
           placeClass: f.get("placeClass"),
           ...(days ? { deadlineDays: Number(days) } : {}),
           ...(questions.length ? { questions } : {}),
+          ...(copies > 1 ? { copies } : {}),
+          ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
         });
         ev.target.reset();
       });
     });
 
+    $("missions-near").addEventListener("change", (ev) => {
+      if (!ev.target.checked) {
+        missionHere = null;
+        renderMissions();
+        return;
+      }
+      roughPosition().then((here) => {
+        missionHere = here;
+        renderMissions();
+      }).catch((e) => {
+        ev.target.checked = false;
+        status(e.message, true);
+      });
+    });
+
+    $("summary-check").addEventListener("click", () => showSummaryOffer().catch((e) => status(e.message, true)));
+
     $("market-filter").addEventListener("submit", (ev) => {
       ev.preventDefault();
       renderMarket().catch((e) => status(e.message, true));
     });
+
+    $("purchases-csv").addEventListener("click", () => act(t("Download"), async () => {
+      const token = window.CumulusID && window.CumulusID.token();
+      if (!token) throw new Error(t("Please sign in again."));
+      const res = await fetch("/v1/grants/export.csv", { headers: { authorization: `Bearer ${token}` } });
+      if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
+      const url = URL.createObjectURL(await res.blob());
+      const link = h("a", { href: url, download: "hrvst-purchases.csv" });
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    }));
 
     $("export").addEventListener("click", () => act(t("Download"), async () => {
       const data = await api("/v1/me/export");
@@ -560,6 +1171,8 @@
       if (typed !== "erase") return;
       act(t("Erase"), async () => {
         const done = await api("/v1/me/erase", { confirm: "erase" });
+        writeQueue([]);
+        writeTemplates([]);
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });
       });
     });

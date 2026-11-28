@@ -1,9 +1,15 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
-import { CATEGORIES, type Category, type Details } from "./types.ts";
+import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
+import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
+import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
+import { purchasesCsv } from "./export-csv.ts";
+
+/** A photo comes as base64, a third larger than the file, plus a little JSON. */
+const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
@@ -39,6 +45,18 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
+/** A stored photo, as an image. Same no-store rules as the API; never run as anything but an image. */
+function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
+  res.writeHead(200, {
+    ...API_HEADERS,
+    "content-type": photo.type,
+    "content-length": String(photo.bytes.length),
+    "content-disposition": "inline",
+    "content-security-policy": "default-src 'none'; sandbox",
+  });
+  res.end(photo.bytes);
+}
+
 /**
  * Per-person request budget per minute (services are not limited). Writes have a smaller budget than reads.
  * HRVST_RATE_READS / HRVST_RATE_WRITES override the defaults; 0 turns a limit off.
@@ -64,12 +82,12 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
   };
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > 200_000) throw new HrvstError("body too large", 413);
+    if (size > limit) throw new HrvstError("body too large", 413);
     chunks.push(chunk as Buffer);
   }
   if (!chunks.length) return {};
@@ -139,6 +157,10 @@ function marketFilter(params: URLSearchParams): MarketFilter {
     tag,
     minSeverity: num("minSeverity", 1, 5),
     ...nearFilter(params, num),
+    ...(params.get("withPhoto") === "1" || params.get("withPhoto") === "true" ? { withPhoto: true } : {}),
+    ...threadFilter(params.get("thread")),
+    ...factFilter(params.get("fact")),
+    ...barcodeFilter(params.get("barcode")),
     sort: sort as MarketSort | undefined,
   };
 }
@@ -152,7 +174,23 @@ function captureDetails(body: Record<string, unknown>): Details {
     out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
+  if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
   return out;
+}
+
+/** fact=<field>: only packets with that checklist field filled in. */
+/** barcode=<GTIN>: only packets about that product (spaces and hyphens are ignored). */
+function barcodeFilter(value: string | null): Pick<MarketFilter, "barcode"> {
+  if (!value) return {};
+  const digits = value.replace(/[\s-]/g, "");
+  if (!isGtin(digits)) throw new HrvstError("barcode must be 8, 12, 13 or 14 digits with a valid check digit");
+  return { barcode: digits };
+}
+
+function factFilter(value: string | null): Pick<MarketFilter, "fact"> {
+  if (!value) return {};
+  if (!FACT_KEYS.has(value)) throw new HrvstError(`fact must be a checklist field: ${[...FACT_KEYS].join(", ")}`);
+  return { fact: value };
 }
 
 /** near=lat,lon and within=km (1 to 100, default 5). The point is snapped to the area grid like any area. */
@@ -170,6 +208,13 @@ function nearFilter(params: URLSearchParams, num: (name: string, min: number, ma
  */
 export function usageOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
   return new Set((env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+}
+
+/** thread=<packet id>: every listed packet in that line of observations. */
+function threadFilter(value: string | null): Pick<MarketFilter, "thread"> {
+  if (!value) return {};
+  if (!/^pkt_[0-9a-f-]{1,60}$/.test(value)) throw new HrvstError("thread must be a packet id");
+  return { thread: value };
 }
 
 function place(value: unknown): PlaceClass {
@@ -197,7 +242,7 @@ export function createHrvstServer(
   const sweeper = setInterval(() => {
     try {
       const done = store.sweep();
-      if (done.packetsRetired || done.missionsLapsed) store.save();
+      if (done.packetsRetired || done.missionsLapsed || done.reminders) store.save();
     } catch (error) {
       console.error("HRVST sweep failed:", error);
     }
@@ -313,8 +358,48 @@ export function createHrvstServer(
 
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
       if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      // Checklist summaries over a market search (same query parameters; category required).
+      if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
+      if (resource === "summaries" && id === "buy" && req.method === "POST") {
+        const body = await readBody(req);
+        return saved(201, store.buySummary(marketFilter(url.searchParams), ownerFor(who, body.buyer)));
+      }
+      // The checklist fields per category, for clients that build their own forms.
+      if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
+      // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
+      if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
+        const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
+        if (!licensee) throw new HrvstError("licensee is required");
+        const csv = purchasesCsv(store.purchasesFor(licensee));
+        res.writeHead(200, {
+          ...API_HEADERS,
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": 'attachment; filename="hrvst-purchases.csv"',
+        });
+        // A byte-order mark so spreadsheet programs read Cyrillic text as UTF-8.
+        return res.end(`﻿${csv}`);
+      }
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
+      if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
+      if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));
+      if (resource === "packets" && id && action === "remind" && req.method === "POST") {
+        const body = await readBody(req);
+        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
+        return saved(200, store.remindMe(id, days, actor));
+      }
+
+      // A photo on a capture not yet refined. HRVST rewrites the file without its metadata (EXIF, GPS,
+      // XMP, comments, trailing bytes) before keeping it; the reply says what was taken out.
+      if (resource === "captures" && id && action === "photo") {
+        if (req.method === "GET") return image(res, store.photoOfCapture(id, actor));
+        if (req.method === "DELETE") return saved(200, store.removePhoto(id, actor));
+        if (req.method === "POST") {
+          const body = await readBody(req, PHOTO_BODY_LIMIT);
+          const photo = stripPhoto(decodePhoto(body.image));
+          return saved(201, store.addPhoto(id, photo, body.confirmClear === true, actor));
+        }
+      }
 
       // FIRM Suite: FIRM, FIRM Wallet, Firmament Network and $HRVST; with ?owner=, that CID's credits.
       if (resource === "firm" && req.method === "GET" && !id) {
@@ -401,7 +486,7 @@ export function createHrvstServer(
 
       if (resource === "captures" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        const capture = store.capture({
+        const { capture, created } = store.submitCapture({
           owner: ownerFor(who, body.owner),
           note: String(body.note ?? ""),
           placeLabel: String(body.placeLabel ?? ""),
@@ -409,13 +494,23 @@ export function createHrvstServer(
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
           ...(body.area !== undefined && body.area !== null ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          ...(body.clientRef !== undefined ? { clientRef: body.clientRef as string } : {}),
+          ...(body.observedAt !== undefined ? { observedAt: body.observedAt as string } : {}),
         });
-        return saved(201, capture);
+        // A resend of a capture HRVST already has answers 200 with the first one.
+        return saved(created ? 201 : 200, capture);
       }
 
       if (resource === "captures" && id && action === "refine" && req.method === "POST") {
         const body = await readBody(req);
         return saved(200, store.refine(id, body.optedIn === true, actor));
+      }
+
+      // A later look at one of the person's own packets: what changed, and what they see now.
+      if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
+        const body = await readBody(req);
+        const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
+        return saved(201, capture);
       }
 
       if (resource === "packets" && id && action === "decide" && req.method === "POST") {
@@ -439,7 +534,8 @@ export function createHrvstServer(
 
       if (resource === "missions" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        return saved(201, store.missionFor(store.postMission({
+        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : Number(body.copies);
+        const input = {
           buyer: ownerFor(who, body.buyer),
           title: String(body.title ?? ""),
           brief: String(body.brief ?? ""),
@@ -447,7 +543,13 @@ export function createHrvstServer(
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
           questions: body.questions,
-        }), actor));
+          ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
+        };
+        // Several copies come back as { batch, missions }; one stays the mission itself, as before.
+        if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
+        const missions = store.postMissionBatch(input, copies);
+        return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
       }
 
       if (resource === "missions" && id && action === "submission" && req.method === "GET") return json(res, 200, store.submissionPreview(id, actor));

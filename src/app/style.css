@@ -83,3 +83,10 @@ details.import[open] summary { margin-bottom: 8px; }
 #import-errors .item { color: var(--error); padding: 4px 0; }
 label.inline { display: flex; gap: 8px; align-items: flex-start; color: var(--fg); }
 label.inline input { width: auto; min-height: 0; margin-top: 4px; }
+
+/* Photos: shown at the width of the column, never wider. */
+img.photo { display: block; max-width: 100%; height: auto; max-height: 360px; object-fit: contain; border: 1px solid var(--line); background: var(--line); }
+.photo-box { display: grid; gap: 6px; justify-items: start; }
+.scan { display: inline-block; margin-top: 4px; }
+details.photo-add summary { cursor: pointer; color: var(--accent); }
+details.photo-add[open] summary { margin-bottom: 6px; }
