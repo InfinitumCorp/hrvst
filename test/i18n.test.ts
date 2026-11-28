@@ -3,7 +3,8 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 
-const read = (name: string) => readFileSync(new URL(`../src/app/${name}`, import.meta.url), "utf8");
+// Browsers turn CRLF into LF when they parse a page, so the test reads the files the same way.
+const read = (name: string) => readFileSync(new URL(`../src/app/${name}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const SOURCE = read("i18n.js");
 
 interface I18n { lang: string; t: (s: string, v?: Record<string, unknown>) => string; RU: Record<string, string> }

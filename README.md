@@ -89,6 +89,152 @@ A capture can carry an approximate area, but only when the contributor asks for 
 
 The area travels to the packet and its listing. Buyers search with `near=lat,lon` and `within` (1 to 100 km, default 5). The search point is snapped the same way, and packets without an area are left out of a near search. Erasing removes the area from captures and from packets nobody licensed. A buyer who already paid keeps the copy they bought. The area is not part of the proof hash.
 
+## Mission questionnaires
+
+A buyer can attach up to 10 questions to a mission (`questions` on `POST /v1/missions`). Each question is `{ text, kind, options?, required? }`:
+- `kind` is `yesno`, `number`, `choice` (2 to 8 `options`) or `text`.
+- Questions are required unless `required: false`.
+
+In the web app the buyer writes one question per line. A line ending in "(yes/no)" or "(number)" sets the kind, "Question: a / b / c" makes a choice, and "(optional)" lets the contributor skip it. Russian markers such as "(да/нет)" work too.
+
+The contributor answers when submitting (`answers` on `POST /v1/missions/:id/submit`, keyed `q1`, `q2`, and so on).
+- **Checking.** Every required question needs an answer of the right kind, and unknown keys are refused.
+- **Privacy.** Text answers (up to 300 characters) go through the same privacy filter as a capture's note.
+- **Who sees answers.** The buyer's preview shows how many questions were answered. The answers themselves are part of what the buyer pays for: they appear on the mission and with the licence in `GET /v1/grants/:id` only once the buyer accepts. The claimer always sees their own.
+- **Turned down.** Turning a submission down drops its answers.
+
+## Privacy filter
+
+Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
+
+| What | Becomes |
+|---|---|
+| Email addresses | `[email]` |
+| Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
+| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789 | `[phone]` |
+| US-style ID numbers | `[id]` |
+| Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
+
+Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed.
+
+## Category checklists
+
+Each category except "other" has a short checklist of typed fields (`GET /v1/checklists`). A few examples:
+- queue: people waiting, open tills, wait in minutes;
+- accessibility: step-free entrance, steps, ramp, door width, accessible toilet;
+- price: item, price, currency, unit.
+
+A capture or follow-up sends the answers as `facts: { field: value }`.
+- **Checking.** The server checks each answer against the category's fields: known fields only, yes/no as true or false, numbers within bounds, and choices from the list. Text answers (60 characters at most) go through the privacy filter. Empty answers are left out.
+- **Packets and market.** Facts travel to the packet and add up to 0.03 to its quality. A listing shows only which fields are filled (`facts: ["people", ...]`); the values come with the licence. `GET /v1/market?fact=people` finds packets that answer that field.
+- **Follow-ups.** A follow-up brings its own answers. The earlier checklist is not copied forward, since things change.
+- **Erasing.** Erasing drops the facts, unless a buyer holds a licence to that packet.
+
+### Checklist summaries
+
+A buyer can buy figures over many listed packets instead of reading them one by one, for example the median queue at supermarkets near them this week. A summary covers one category with a checklist and takes the same search parameters as the market (`q`, `tag`, `minSeverity`, `near` and `within`, `barcode`).
+- **Offer.** `GET /v1/summaries?category=queue&...` is free. It says how many packets and people it would cover, how many answered each field, and the price, with no figures.
+- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max; yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
+- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times shows only its count. The newest 500 packets count, never the buyer's own.
+- **Payment.** The price is 4 credits per packet. After the platform fee, each packet's owner gets an equal share per packet and an Activity line, without learning who bought.
+
+### Purchases as CSV
+
+`GET /v1/grants/export.csv` gives everything the signed-in person licensed as a spreadsheet, one row per licence. A service names the licensee with `?licensee=`. The row holds the observation, place, category, tags, urgency, times, area, follow-up thread, quality, proof and proof check. Each checklist field gets its own `fact:<field>` column. The contributor never appears.
+- **Encoding.** The file is UTF-8 with a byte-order mark, so Cyrillic opens correctly in Excel.
+- **Formula guard.** A cell starting with =, +, -, @, tab or carriage return gets a leading apostrophe, so text someone typed cannot run as a formula.
+- **Web app.** Purchases has "Download as CSV".
+
+### Product barcodes
+
+The price and availability checklists have a `barcode` field: a GTIN (EAN-8, UPC-A, EAN-13 or GTIN-14). The server checks the check digit and keeps only the digits; spaces and hyphens are dropped. A barcode names a product, not a person, so it is not run through the privacy filter. Buyers search with `GET /v1/market?barcode=4600605027349`.
+
+In the web app, the field has a "Scan" button where the browser has a built-in barcode detector (Chrome on Android and macOS). The person takes or picks a picture, the code is read on the device, and only the digits go into the field; the picture is never sent. Elsewhere the digits are typed.
+
+## Missions for several people
+
+A buyer who wants the same thing seen by several people sends `copies` (2 to 20) with `POST /v1/missions`. The answer is `{ batch, missions }`: one ordinary mission per copy, each carrying `batch: { id, index, size }`.
+- **Reward.** The reward is held for every copy up front (reward × copies). If the buyer cannot cover all of them, nothing is posted.
+- **One per person.** Someone holding a copy (claimed, submitted or accepted) cannot claim another copy of the same batch. Giving a copy back, or having it turned down, frees them to take one again.
+- **Each copy stands alone.** Claiming, submitting, accepting, rejecting, cancelling and deadlines work per copy, exactly as for a single mission.
+- **Web app.** The form has "How many people". Contributors see one open copy per batch with how many are still open; the buyer sees every copy.
+
+Without `copies`, or with `copies: 1`, the endpoint answers with the single mission as before.
+
+## Look-again reminders and follow-up requests
+
+Things change, and repeat observations of the same place are worth more than one look.
+- **Reminders.** The owner of a kept or listed packet can ask to be reminded to look again with `POST /v1/packets/:id/remind` and `{ days }` (1 to 90; `null` clears it). When it is due, the minute sweep puts a "look again" line in their Activity, once. Buyers never see the reminder, and erasing the packet drops it.
+- **Follow-up requests.** A licensee can ask the contributor for a follow-up with `POST /v1/grants/:id/ask-follow-up`, at most once a week per licence. The contributor sees "a buyer would like a follow-up" without learning who asked. When the contributor lists a follow-up to that packet, the buyer gets an Activity line pointing at it, and can ask again. Nothing can be asked once the contributor erased the packet.
+- **Web app.** Packets get "Remind me" (in 1 day, 3 days, a week or a month). Purchases get "Ask for a follow-up".
+
+## Missions in an area
+
+A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped to the 1 km grid, and `withinKm` (1 to 50, default 5) on `POST /v1/missions`. The area is public to everyone who sees the mission, so the web app says so before it asks the browser for a position.
+- **Submitting.** A submission must come from a packet with an area within `withinKm` of the mission's area. A packet without an area is refused with a hint to turn the area on.
+- **Copies.** Copies of a batch all carry the area.
+- **Web app.** The mission form has "Tie it to my approximate area" and a radius. Contributors can tick "Only missions near me" to see only missions they can reach, with how far each is. Their position stays in the page and is never sent.
+
+## Bulk import
+
+`POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
+- `csv`: a header line, then one capture per line. The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
+- `rows`: an array of objects with the same fields.
+
+How it behaves:
+- **Each row stands alone.** Good rows go in. Bad rows come back as `errors`, each with its row number (counting from 1, the first data row) and the reason.
+- **No double counting.** A row whose note and place match a capture the person already has is skipped and listed under `duplicates`, so importing the same file twice adds nothing.
+- **No location.** An import cannot carry an area.
+- **Optional refine.** With `refine: true`, each new capture goes through the privacy filter into a packet straight away. Restricted places still stay on the device, because an import cannot opt in for them.
+
+In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV.
+
+## Photos
+
+A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
+- **Metadata is stripped twice.**
+  - The web app redraws the picture on the device, at most 1600 pixels a side, so the camera's metadata never leaves the phone.
+  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
+  - The capture's `photo` lists what was removed, along with the size and a SHA-256 of the stored file.
+- **The person confirms what is in it.** HRVST cannot see faces, number plates or screens, so the owner must confirm there are none (`confirmClear`). Restricted places take no photo at all.
+- **It travels with the packet.** The photo adds 0.02 quality, the listing shows `hasPhoto`, and the market filters with `withPhoto=1`.
+- **Who can fetch it.** The licensee fetches it at `GET /v1/grants/:id/photo` and can check it against the digest. The owner sees theirs at `GET /v1/captures/:id/photo`.
+- **How it is served.** Images are never cached, are sandboxed, and are only ever served as images.
+- **Removing.** `DELETE /v1/captures/:id/photo` removes a photo before refining.
+- **Export and erase.** The export includes the files. Erasing deletes them, except a photo a buyer already paid for.
+- **Limit.** At most 50 photos per person.
+
+## Follow-ups
+
+A person can go back to something they reported and say what changed: `POST /v1/packets/:id/follow-up` with `{ note, status }`.
+- `status` is one of `same`, `better`, `worse` or `fixed`.
+- The new capture takes the place, its kind, category, tags and area from the earlier one. The person can set a new severity, category or tags.
+- It is refined like any capture.
+
+How follow-ups work:
+- **Who can follow up.** Only the owner of the earlier packet, and not once that packet was deleted.
+- **One history per fault.** Every follow-up of a fault shares the first packet as its `thread`. Listings show `thread`, `threadSize` and `followUp` (the status). `GET /v1/market?thread=<any packet in it>` lists the whole history, so a buyer can see when something appeared, got worse and was fixed.
+- **Quality.** A follow-up adds 0.02 quality.
+- **Privacy.** A buyer can tell that the packets in one history come from the same person, but not who that person is.
+
+In the web app, a kept or listed packet has a **Follow up** section. In the market, a listing that is part of a longer history has a **History** button.
+
+## Capture templates
+
+People who report the same places again and again can save a template from the capture form: place, kind of place, category, tags and urgency, never the note. Picking it fills the form and puts the cursor in the note. Templates stay in the browser (localStorage, per Cumulus ID, at most 10). They are never sent to HRVST, and erasing your data clears them on that device.
+
+## Offline capture
+
+Field work often has no signal, so the web app keeps working without one.
+- **Kept on the device.** A capture made offline stays on the device under **Waiting to send**. It is stored for that person only, and at most 50 can wait.
+- **Sent automatically.** Waiting captures go out by themselves when the connection is back, oldest first, or right away with **Send now**.
+- **Refusals stay visible.** A capture the server turns down stays listed with the reason, until the person sends it again or discards it.
+- **Erase clears it too.** Erasing your data also clears the waiting list.
+
+Two optional fields on `POST /v1/captures` make this safe:
+- **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it.
+- **`observedAt`** is when the person saw it. It can be at most 7 days back and not in the future. It is kept to the minute, and only when it is more than 2 minutes earlier than receipt. It travels to the packet and the listing ("seen …") and is not part of the proof.
+
 ## App usage sharing (opt-in)
 
 Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.

@@ -1,0 +1,37 @@
+import type { Delivery } from "./types.ts";
+
+/**
+ * One CSV cell. Quoted when it holds a comma, quote or line break. A cell that a spreadsheet would run as
+ * a formula (starting with =, +, -, @, tab or carriage return) gets a leading apostrophe, so an
+ * observation someone typed cannot execute in the buyer's spreadsheet.
+ */
+export function csvCell(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  let text = typeof value === "string" ? value : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function toCsv(header: string[], rows: unknown[][]): string {
+  return [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+const FIXED = [
+  "grantId", "packetId", "issuedAt", "terms", "priceCredits", "placeLabel", "category", "tags", "severity",
+  "observedAt", "createdAt", "areaLat", "areaLon", "followUp", "thread", "quality", "observation", "proof", "proofCheck",
+] as const;
+
+/**
+ * Everything a buyer licensed, one row per licence. Checklist answers become `fact:<field>` columns (the
+ * union over all rows, sorted), so a spreadsheet can sort and filter on them directly.
+ */
+export function purchasesCsv(deliveries: Delivery[]): string {
+  const factKeys = [...new Set(deliveries.flatMap((d) => Object.keys(d.packet.facts ?? {})))].sort();
+  const rows = deliveries.map(({ grant, packet, check }) => [
+    grant.id, grant.packetId, grant.issuedAt, grant.terms, grant.priceCredits, packet.placeLabel, packet.category ?? "other",
+    (packet.tags ?? []).join(" "), packet.severity, packet.observedAt, packet.createdAt, packet.area?.lat, packet.area?.lon,
+    packet.followsUp?.status, packet.followsUp?.thread ?? packet.id, packet.quality, packet.observation, packet.proof, check,
+    ...factKeys.map((k) => packet.facts?.[k]),
+  ]);
+  return toCsv([...FIXED, ...factKeys.map((k) => `fact:${k}`)], rows);
+}

@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createHash } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { HrvstBackend, getBackend } from "../src/domain.ts";
+import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "../src/photo.ts";
+import { createHrvstServer } from "../src/server.ts";
+
+/** A JPEG segment: marker, then a length that counts itself. */
+const seg = (marker: number, body: Buffer | string) => {
+  const data = Buffer.isBuffer(body) ? body : Buffer.from(body, "latin1");
+  const head = Buffer.alloc(4);
+  head[0] = 0xff;
+  head[1] = marker;
+  head.writeUInt16BE(data.length + 2, 2);
+  return Buffer.concat([head, data]);
+};
+const sof = (w: number, h: number) => {
+  const b = Buffer.alloc(9);
+  b[0] = 8;
+  b.writeUInt16BE(h, 1);
+  b.writeUInt16BE(w, 3);
+  b[5] = 1; // one component
+  b.set([1, 0x11, 0], 6);
+  return seg(0xc0, b);
+};
+/** Structurally a JPEG (no real pixels), with metadata of every kind planted in it. */
+function jpeg({ w = 640, h = 480, trailing = "" } = {}) {
+  return Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xe0, "JFIF\0\x01\x02\0\0\x01\0\x01\0\0"),
+    seg(0xe1, "Exif\0\0GPSLatitude 55.7558 GPSLongitude 37.6173 Canon EOS serial 12345678"),
+    seg(0xe1, "http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>Creator: Ivan</x:xmpmeta>"),
+    seg(0xed, "Photoshop 3.0\0IPTC byline"),
+    seg(0xfe, "taken at home"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(w, h),
+    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56]), // entropy data: a stuffed byte and a restart marker
+    Buffer.from([0xff, 0xd9]),
+    Buffer.from(trailing, "latin1"),
+  ]);
+}
+
+const chunk = (type: string, data: Buffer | string) => {
+  const body = Buffer.isBuffer(data) ? data : Buffer.from(data, "latin1");
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(body.length);
+  return Buffer.concat([len, Buffer.from(type, "latin1"), body, Buffer.alloc(4)]);
+};
+function png({ w = 32, h = 16 } = {}) {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    chunk("tEXt", "Author\0Ivan Petrov"),
+    chunk("eXIf", "MM\0*GPS 55.75"),
+    chunk("tIME", Buffer.alloc(7)),
+    chunk("sRGB", Buffer.from([0])),
+    chunk("IDAT", Buffer.from([1, 2, 3, 4])),
+    chunk("IEND", ""),
+    Buffer.from("hidden after the end", "latin1"),
+  ]);
+}
+
+test("JPEG: EXIF, GPS, XMP, IPTC, comments and trailing bytes are cut; the picture stays", () => {
+  const src = jpeg({ trailing: "zip archive hidden here" });
+  const out = stripPhoto(src);
+  assert.equal(out.type, "image/jpeg");
+  assert.deepEqual([out.width, out.height], [640, 480]);
+  assert.deepEqual(out.removed, ["EXIF or XMP", "IPTC", "comment", "trailing data"]);
+  const text = out.bytes.toString("latin1");
+  for (const gone of ["Exif", "GPS", "Canon", "xmpmeta", "Ivan", "IPTC", "at home", "zip archive"]) assert.ok(!text.includes(gone), gone);
+  assert.ok(text.includes("JFIF"), "APP0 stays");
+  assert.ok(out.bytes.includes(Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56])), "the image data is untouched");
+  assert.deepEqual([...out.bytes.subarray(-2)], [0xff, 0xd9]);
+  assert.deepEqual(stripPhoto(out.bytes).removed, [], "stripping twice finds nothing more");
+});
+
+test("PNG: text, EXIF, time chunks and trailing bytes are cut", () => {
+  const out = stripPhoto(png());
+  assert.equal(out.type, "image/png");
+  assert.deepEqual([out.width, out.height], [32, 16]);
+  assert.deepEqual(out.removed, ["EXIF or XMP", "text", "time", "trailing data"]);
+  const text = out.bytes.toString("latin1");
+  for (const gone of ["tEXt", "Ivan", "eXIf", "GPS", "tIME", "hidden"]) assert.ok(!text.includes(gone), gone);
+  for (const kept of ["IHDR", "sRGB", "IDAT", "IEND"]) assert.ok(text.includes(kept), kept);
+});
+
+test("anything that is not a sound JPEG or PNG is refused", () => {
+  assert.throws(() => stripPhoto(Buffer.from("GIF89a....")), /JPEG or PNG/);
+  assert.throws(() => stripPhoto(Buffer.from("<svg onload=alert(1)>")), /JPEG or PNG/);
+  assert.throws(() => stripPhoto(jpeg().subarray(0, 60)), /damaged/);
+  assert.throws(() => stripPhoto(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xd9])])), /damaged/, "no frame, no size");
+  assert.throws(() => stripPhoto(jpeg({ w: 5000 })), /4096 pixels/);
+  assert.throws(() => stripPhoto(png({ w: 0 })), /damaged/);
+  assert.throws(() => stripPhoto(Buffer.alloc(PHOTO_MAX_BYTES + 1, 0xff)), /too large/);
+  assert.throws(() => decodePhoto("not base64!"), /base64/);
+  assert.throws(() => decodePhoto(42), /base64/);
+  assert.deepEqual(decodePhoto(`data:image/png;base64,${Buffer.from("ab").toString("base64")}`), Buffer.from("ab"));
+});
+
+test("a photo joins a capture before refining, travels with the packet and survives a restart", () => {
+  const s = new HrvstBackend();
+  const cap = s.capture({ owner: "cid:a", note: "Cracked bollard at the crossing.", placeLabel: "Crossing", placeClass: "street" });
+  const photo = stripPhoto(jpeg());
+  assert.throws(() => s.addPhoto(cap.id, photo, false, "cid:a"), /no face, number plate or readable screen/);
+  assert.throws(() => s.addPhoto(cap.id, photo, true, "cid:b"), /owner/);
+  s.addPhoto(cap.id, photo, true, "cid:a");
+  assert.equal(cap.photo!.digest, createHash("sha256").update(photo.bytes).digest("hex"));
+  assert.deepEqual(cap.photo!.removed, ["EXIF or XMP", "IPTC", "comment"]);
+
+  const plain = s.capture({ owner: "cid:a", note: "Cracked bollard at the crossing.", placeLabel: "Crossing 2", placeClass: "street" });
+  const packet = s.refine(cap.id).packet!;
+  const without = s.refine(plain.id).packet!;
+  assert.equal(packet.photo!.digest, cap.photo!.digest);
+  assert.equal(packet.quality, Math.round((without.quality + 0.02) * 100) / 100, "a photo adds a little quality");
+  assert.throws(() => s.addPhoto(cap.id, photo, true, "cid:a"), /before the capture is refined/);
+  assert.throws(() => s.removePhoto(cap.id, "cid:a"), /delete the packet/);
+
+  s.decide(packet.id, "list", 30, "cid:a");
+  s.decide(without.id, "list", 30, "cid:a");
+  assert.deepEqual(s.market({ withPhoto: true }).map((l) => [l.id, l.hasPhoto]), [[packet.id, true]]);
+
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.deepEqual(back.photoOfCapture(cap.id, "cid:a").bytes, photo.bytes);
+});
+
+test("restricted places take no photo; a removed photo is gone; erasing keeps only what a buyer paid for", () => {
+  const s = new HrvstBackend();
+  const home = s.capture({ owner: "cid:a", note: "Damp patch on the ceiling.", placeLabel: "Flat", placeClass: "home_interior" });
+  assert.throws(() => s.addPhoto(home.id, stripPhoto(jpeg()), true, "cid:a"), /restricted place/);
+
+  const draft = s.capture({ owner: "cid:a", note: "Graffiti on the underpass.", placeLabel: "Underpass", placeClass: "street" });
+  s.addPhoto(draft.id, stripPhoto(png()), true, "cid:a");
+  s.removePhoto(draft.id, "cid:a");
+  assert.equal(draft.photo, undefined);
+  assert.throws(() => s.photoOfCapture(draft.id, "cid:a"), /no photo/);
+
+  s.credit("cid:buyer", 500, "top up");
+  const sold = s.capture({ owner: "cid:a", note: "Broken street light on the corner.", placeLabel: "Corner", placeClass: "street" });
+  s.addPhoto(sold.id, stripPhoto(jpeg()), true, "cid:a");
+  const soldPacket = s.refine(sold.id).packet!;
+  s.decide(soldPacket.id, "list", 20, "cid:a");
+  const grant = s.license(soldPacket.id, "cid:buyer");
+  const unsold = s.capture({ owner: "cid:a", note: "Bench missing a slat.", placeLabel: "Square", placeClass: "street" });
+  s.addPhoto(unsold.id, stripPhoto(jpeg()), true, "cid:a");
+
+  assert.equal(s.exportFor("cid:a").photos.length, 2, "the export carries the person's photo files");
+  assert.throws(() => s.photoOfGrant(grant.id, "cid:stranger"), /licensee/);
+  assert.equal(s.photoOfGrant(grant.id, "cid:buyer").type, "image/jpeg");
+
+  s.eraseAccount("cid:a");
+  assert.equal(s.photoOfGrant(grant.id, "cid:buyer").type, "image/jpeg", "the buyer keeps the photo they paid for");
+  assert.equal(s.photos.has(unsold.id), false, "the unsold photo is gone");
+  assert.equal(s.captures.get(sold.id)!.photo, undefined, "nothing about it stays on the erased capture");
+  assert.equal(s.exportFor("cid:a").photos.length, 0);
+});
+
+test("the photo API: upload strips, only the owner and the licensee can fetch, images are sandboxed", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const auth = { authorization: "Bearer svc", "content-type": "application/json" };
+  try {
+    const cap = await (await fetch(`${base}/v1/captures`, { method: "POST", headers: auth, body: JSON.stringify({ owner: "cid:ph", note: "Pothole by the bus stop.", placeLabel: "Bus stop", placeClass: "street" }) })).json();
+    const upload = (body: unknown) => fetch(`${base}/v1/captures/${cap.id}/photo`, { method: "POST", headers: auth, body: JSON.stringify(body) });
+    const image = `data:image/jpeg;base64,${jpeg({ trailing: "secret" }).toString("base64")}`;
+    assert.equal((await upload({ image })).status, 400, "the confirmation is required");
+    assert.equal((await upload({ image: Buffer.from("GIF89a").toString("base64"), confirmClear: true })).status, 400);
+    const made = await upload({ image, confirmClear: true });
+    assert.equal(made.status, 201);
+    const withPhoto = await made.json();
+    assert.deepEqual(withPhoto.photo.removed, ["EXIF or XMP", "IPTC", "comment", "trailing data"]);
+
+    const got = await fetch(`${base}/v1/captures/${cap.id}/photo`, { headers: auth });
+    assert.equal(got.status, 200);
+    assert.equal(got.headers.get("content-type"), "image/jpeg");
+    assert.equal(got.headers.get("cache-control"), "no-store");
+    assert.match(got.headers.get("content-security-policy") ?? "", /sandbox/);
+    const bytes = Buffer.from(await got.arrayBuffer());
+    assert.equal(createHash("sha256").update(bytes).digest("hex"), withPhoto.photo.digest);
+    assert.ok(!bytes.toString("latin1").includes("GPS"));
+
+    assert.equal(getBackend().captures.get(cap.id)!.photo!.width, 640);
+    assert.equal((await fetch(`${base}/v1/market?withPhoto=1`, { headers: auth })).status, 200);
+    const removed = await fetch(`${base}/v1/captures/${cap.id}/photo`, { method: "DELETE", headers: auth });
+    assert.equal(removed.status, 200);
+    assert.equal((await fetch(`${base}/v1/captures/${cap.id}/photo`, { headers: auth })).status, 404);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

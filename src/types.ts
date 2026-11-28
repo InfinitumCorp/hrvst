@@ -35,7 +35,12 @@ export interface Details {
   tags?: string[];
   /** 1 (minor) to 5 (urgent). */
   severity?: number;
+  /** Answers to the category's checklist (see checklists.ts), keyed by field. */
+  facts?: Record<string, FactValue>;
 }
+
+/** One checklist answer: yes/no, a number, one of the field's options, or a short filtered text. */
+export type FactValue = boolean | number | string;
 
 /**
  * An approximate area: a point on a 0.01-degree grid (about 1 km), never the precise spot. Only added
@@ -50,6 +55,36 @@ export type CaptureStatus = "captured" | "refined" | "excluded" | "deleted";
 export type PacketStatus = "draft" | "private" | "listed" | "retired";
 export type MissionStatus = "open" | "claimed" | "submitted" | "accepted" | "rejected" | "cancelled";
 
+/**
+ * A photo attached to a capture, after its metadata was stripped. The bytes are kept apart from the
+ * board; this is what the board shows. digest is the SHA-256 of the stored bytes, so a buyer can check
+ * the file they received.
+ */
+export interface PhotoRef {
+  type: "image/jpeg" | "image/png";
+  bytes: number;
+  width: number;
+  height: number;
+  digest: string;
+  /** What was taken out of the file before it was kept. */
+  removed: string[];
+  addedAt: string;
+}
+
+/** What changed since an earlier observation of the same thing. */
+export const FOLLOW_UP_STATUSES = ["same", "better", "worse", "fixed"] as const;
+export type FollowUpStatus = (typeof FOLLOW_UP_STATUSES)[number];
+
+/**
+ * A later look at something the same person reported before. thread is the first packet in the line,
+ * so every follow-up of one fault shares it, and a buyer can ask for the whole history.
+ */
+export interface FollowUp {
+  packetId: string;
+  status: FollowUpStatus;
+  thread: string;
+}
+
 export interface Capture extends Details {
   id: string;
   owner: string;
@@ -63,6 +98,12 @@ export interface Capture extends Details {
   redactions: string[];
   excludedReason?: string;
   area?: Area;
+  photo?: PhotoRef;
+  followsUp?: FollowUp;
+  /** When the person saw it, if they sent it later (to the minute). capturedAt is when HRVST got it. */
+  observedAt?: string;
+  /** The device's own id for this capture, so a resend after a lost reply does not make a second one. */
+  clientRef?: string;
 }
 
 export interface Packet extends Details {
@@ -77,10 +118,28 @@ export interface Packet extends Details {
   proof: string;
   previousProof: string | null;
   area?: Area;
+  photo?: PhotoRef;
+  followsUp?: FollowUp;
+  observedAt?: string;
+  /** The owner's own reminder to look again; never shown to buyers. */
+  remindAt?: string;
   createdAt: string;
   expiresAt: string;
   priceCredits: number;
 }
+
+/** A question a buyer attaches to a mission. The contributor answers it when submitting. */
+export type QuestionKind = "yesno" | "number" | "choice" | "text";
+export interface Question {
+  /** q1, q2, ... in the order the buyer gave them. */
+  id: string;
+  text: string;
+  kind: QuestionKind;
+  /** For "choice": 2 to 8 options. */
+  options?: string[];
+  required: boolean;
+}
+export type Answer = boolean | number | string;
 
 export interface Mission {
   id: string;
@@ -100,6 +159,15 @@ export interface Mission {
   createdAt: string;
   /** The reward was moved to the escrow account when the mission was posted. */
   escrowed?: boolean;
+  questions?: Question[];
+  /** The current submission's answers, by question id. The buyer sees them once they accept. */
+  answers?: Record<string, Answer>;
+  /** Set when the buyer asked for several observations: this is copy `index` of `size`. */
+  batch?: { id: string; index: number; size: number };
+  /** Where the buyer wants it seen: an approximate area (about 1 km), public to everyone who sees the mission. */
+  area?: Area;
+  /** With area: a submission must come from a packet whose area lies within this many km of it. */
+  withinKm?: number;
 }
 
 /** What a buyer sees before paying: no owner, no observation. */
@@ -110,6 +178,18 @@ export interface Listing {
   tags: string[];
   severity?: number;
   area?: Area;
+  /** Which checklist fields are filled in. The values come with the licence. */
+  facts?: string[];
+  /** The packet comes with a photo, delivered with the licence. */
+  hasPhoto?: boolean;
+  /** The first packet of this line of observations (its own id when it starts one). */
+  thread: string;
+  /** How many packets the line holds so far, this one included. */
+  threadSize: number;
+  /** Set on a follow-up: what changed since the packet before. */
+  followUp?: FollowUpStatus;
+  /** When it was seen, if that differs from when it was sent. */
+  observedAt?: string;
   quality: number;
   permittedUses: string[];
   priceCredits: number;
@@ -126,6 +206,9 @@ export interface SubmissionPreview {
   createdAt: string;
   /** Packets this buyer already turned down for the mission. */
   rejectedBefore: number;
+  /** How many of the mission's questions the submission answers; the answers come with the licence. */
+  answered: number;
+  questions: number;
 }
 
 /** What a licensee receives: the observation and its proof, without the contributor's identity. */
@@ -138,6 +221,9 @@ export interface Delivery {
    * broken: the chain does not hold.
    */
   check: ProofCheck;
+  /** For a licence that came from a mission: its questions and the contributor's answers. */
+  questions?: Question[];
+  answers?: Record<string, Answer>;
 }
 
 export type ProofCheck = "verified" | "linked" | "broken";
@@ -163,6 +249,8 @@ export interface Grant {
   contributorCredits: number;
   platformCredits: number;
   issuedAt: string;
+  /** The licensee asked the contributor for a follow-up; cleared once one is listed. */
+  followUpAskedAt?: string;
 }
 
 export interface CreditEntry {
@@ -195,7 +283,11 @@ export type ActivityKind =
   | "submission_accepted"
   | "submission_rejected"
   | "claim_cancelled"
-  | "cohort_sold";
+  | "cohort_sold"
+  | "look_again"
+  | "follow_up_asked"
+  | "follow_up_listed"
+  | "summary_sold";
 
 export interface Activity {
   id: string;

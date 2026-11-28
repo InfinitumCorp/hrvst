@@ -27,6 +27,8 @@ test("the buyer previews a submission without seeing the observation", () => {
     permittedUses: ["inspection", "research"],
     createdAt: packet.createdAt,
     rejectedBefore: 0,
+    answered: 0,
+    questions: 0,
   });
   assert.equal(JSON.stringify(preview).includes("Kerb ramp"), false);
   assert.throws(() => s.submissionPreview(m.id, "cid:field"), /buyer/);
