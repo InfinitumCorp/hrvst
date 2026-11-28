@@ -80,6 +80,19 @@ export interface Packet extends Details {
   priceCredits: number;
 }
 
+/** A question a buyer attaches to a mission. The contributor answers it when submitting. */
+export type QuestionKind = "yesno" | "number" | "choice" | "text";
+export interface Question {
+  /** q1, q2, ... in the order the buyer gave them. */
+  id: string;
+  text: string;
+  kind: QuestionKind;
+  /** For "choice": 2 to 8 options. */
+  options?: string[];
+  required: boolean;
+}
+export type Answer = boolean | number | string;
+
 export interface Mission {
   id: string;
   buyer: string;
@@ -98,6 +111,9 @@ export interface Mission {
   createdAt: string;
   /** The reward was moved to the escrow account when the mission was posted. */
   escrowed?: boolean;
+  questions?: Question[];
+  /** The current submission's answers, by question id. The buyer sees them once they accept. */
+  answers?: Record<string, Answer>;
 }
 
 /** What a buyer sees before paying: no owner, no observation. */
@@ -124,6 +140,9 @@ export interface SubmissionPreview {
   createdAt: string;
   /** Packets this buyer already turned down for the mission. */
   rejectedBefore: number;
+  /** How many of the mission's questions the submission answers; the answers come with the licence. */
+  answered: number;
+  questions: number;
 }
 
 /** What a licensee receives: the observation and its proof, without the contributor's identity. */
@@ -136,6 +155,9 @@ export interface Delivery {
    * broken: the chain does not hold.
    */
   check: ProofCheck;
+  /** For a licence that came from a mission: its questions and the contributor's answers. */
+  questions?: Question[];
+  answers?: Record<string, Answer>;
 }
 
 export type ProofCheck = "verified" | "linked" | "broken";

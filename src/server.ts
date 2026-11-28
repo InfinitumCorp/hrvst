@@ -335,6 +335,7 @@ export function createHrvstServer(
           rewardCredits: Number(body.rewardCredits),
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
+          questions: body.questions,
         }), actor));
       }
 
@@ -343,7 +344,7 @@ export function createHrvstServer(
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
         if (action === "claim") return saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
-        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor), actor));
+        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
         if (action === "accept") return saved(200, store.missionFor(store.acceptMission(id, actor), actor));
         if (action === "cancel") return saved(200, store.missionFor(store.cancelMission(id, actor), actor));
         if (action === "release") return saved(200, store.missionFor(store.releaseMission(id, actor), actor));

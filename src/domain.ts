@@ -8,7 +8,10 @@ import {
   type ActivityKind,
   CATEGORIES,
   type Area,
+  type Answer,
   type ArchitectSignal,
+  type Question,
+  type QuestionKind,
   type Category,
   type Details,
   type Board,
@@ -154,6 +157,65 @@ export function distanceKm(a: Area, b: Area): number {
   const dLon = (b.lon - a.lon) * rad;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
   return 2 * 6371 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const QUESTION_KINDS: QuestionKind[] = ["yesno", "number", "choice", "text"];
+
+/** Check a buyer's questions: at most 10, each up to 200 characters; a choice has 2 to 8 options. */
+export function questionsFrom(input: unknown): Question[] {
+  if (input === undefined || input === null) return [];
+  if (!Array.isArray(input)) throw new HrvstError("questions must be a list");
+  if (input.length > 10) throw new HrvstError("at most 10 questions");
+  return input.map((raw, i) => {
+    const q = (raw ?? {}) as Record<string, unknown>;
+    const text = bounded(String(q.text ?? ""), LIMITS.title + 80, "question").trim();
+    if (!text) throw new HrvstError(`question ${i + 1} has no text`);
+    const kind = String(q.kind ?? "text") as QuestionKind;
+    if (!QUESTION_KINDS.includes(kind)) throw new HrvstError(`question ${i + 1}: kind must be yesno, number, choice or text`);
+    const question: Question = { id: `q${i + 1}`, text, kind, required: q.required !== false };
+    if (kind === "choice") {
+      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => String(o).trim()).filter(Boolean))] : [];
+      if (options.length < 2 || options.length > 8) throw new HrvstError(`question ${i + 1}: a choice needs 2 to 8 options`);
+      for (const o of options) bounded(o, 60, "option");
+      question.options = options;
+    }
+    return question;
+  });
+}
+
+/**
+ * Check a contributor's answers against the questions. Every required question needs an answer, nothing
+ * else may be answered, and a text answer goes through the same privacy filter as a capture's note.
+ */
+export function answersFor(questions: Question[], input: unknown): Record<string, Answer> {
+  const given = (input ?? {}) as Record<string, unknown>;
+  if (typeof given !== "object" || Array.isArray(given)) throw new HrvstError("answers must be an object keyed by question id");
+  const out: Record<string, Answer> = {};
+  for (const key of Object.keys(given)) {
+    if (!questions.some((q) => q.id === key)) throw new HrvstError(`there is no question ${key}`);
+  }
+  for (const q of questions) {
+    const value = given[q.id];
+    if (value === undefined || value === null || value === "") {
+      if (q.required) throw new HrvstError(`please answer: ${q.text}`);
+      continue;
+    }
+    if (q.kind === "yesno") {
+      if (typeof value !== "boolean") throw new HrvstError(`${q.id}: answer yes or no`);
+      out[q.id] = value;
+    } else if (q.kind === "number") {
+      const n = Number(value);
+      if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
+      out[q.id] = n;
+    } else if (q.kind === "choice") {
+      if (!q.options!.includes(String(value))) throw new HrvstError(`${q.id}: pick one of the options`);
+      out[q.id] = String(value);
+    } else {
+      const text = bounded(String(value), 300, "answer");
+      out[q.id] = privacyFilter(text).text;
+    }
+  }
+  return out;
 }
 
 export function details(input: Details): Details {
@@ -327,7 +389,10 @@ export class HrvstBackend {
     placeClass: PlaceClass;
     /** Optional: whole days (1 to 90) until the mission lapses. */
     deadlineDays?: number;
+    /** Optional: up to 10 questions the contributor answers when submitting. */
+    questions?: unknown;
   }): Mission {
+    const questions = questionsFrom(input.questions);
     const buyer = input.buyer.trim();
     if (input.deadlineDays !== undefined && (!Number.isInteger(input.deadlineDays) || input.deadlineDays < 1 || input.deadlineDays > 90)) {
       throw new HrvstError("deadline must be a whole number of days from 1 to 90");
@@ -353,6 +418,7 @@ export class HrvstBackend {
       createdAt: iso(),
       escrowed: true,
       ...(input.deadlineDays ? { deadline: iso(Date.now() + input.deadlineDays * 24 * 60 * 60 * 1000) } : {}),
+      ...(questions.length ? { questions } : {}),
     };
     this.credit(buyer, -reward, `escrow ${mission.id}`);
     this.credit(ESCROW, reward, `escrow ${mission.id}`);
@@ -415,10 +481,11 @@ export class HrvstBackend {
     delete mission.claimer;
     delete mission.claimedAt;
     delete mission.packetId;
+    delete mission.answers;
     return mission;
   }
 
-  submitMission(missionId: string, packetId: string, actor?: string): Mission {
+  submitMission(missionId: string, packetId: string, actor?: string, answers?: unknown): Mission {
     const mission = this.requireMission(missionId);
     mustBe(actor, mission.claimer, "claimer");
     if (mission.status !== "claimed" || !mission.claimer) throw new HrvstError("mission is not claimed", 409);
@@ -429,8 +496,11 @@ export class HrvstBackend {
     if (packet.status === "draft" || packet.status === "retired") {
       throw new HrvstError("packet must be kept or listed before it can fulfil a mission");
     }
+    const checked = answersFor(mission.questions ?? [], answers);
     mission.status = "submitted";
     mission.packetId = packet.id;
+    if (Object.keys(checked).length) mission.answers = checked;
+    else delete mission.answers;
     this.notify(mission.buyer, "mission_submitted", mission.title, { missionId: mission.id });
     return mission;
   }
@@ -451,6 +521,8 @@ export class HrvstBackend {
       permittedUses: [...packet.permittedUses],
       createdAt: packet.createdAt,
       rejectedBefore: mission.rejectedPackets?.length ?? 0,
+      answered: Object.keys(mission.answers ?? {}).length,
+      questions: mission.questions?.length ?? 0,
     };
   }
 
@@ -579,6 +651,8 @@ export class HrvstBackend {
     const { owner: _o, captureId: _c, status: _s, priceCredits: _p, ...packet } = this.requirePacket(grant.packetId);
     const { report, sealed } = this.walkChain();
     const check: ProofCheck = !report.ok ? "broken" : sealed.has(packet.id) ? "verified" : "linked";
+    const mission = grant.terms.startsWith("mission:") ? this.missions.get(grant.terms.slice("mission:".length)) : undefined;
+    if (mission?.questions) return { grant, packet, check, questions: mission.questions, answers: mission.answers ?? {} };
     return { grant, packet, check };
   }
 
@@ -640,7 +714,10 @@ export class HrvstBackend {
   missionFor(mission: Mission, cid?: string): Mission {
     if (cid === undefined) return mission;
     const hide = (who: string) => (who === cid ? who : ANONYMOUS);
-    return { ...mission, buyer: hide(mission.buyer), ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}) };
+    const { answers, ...rest } = mission;
+    // Answers are part of what the buyer pays for: the claimer sees their own, the buyer only after accepting.
+    const seesAnswers = answers && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
+    return { ...rest, buyer: hide(mission.buyer), ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}), ...(seesAnswers ? { answers } : {}) };
   }
 
   /**
