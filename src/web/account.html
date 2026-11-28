@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[HRVST] Account</title>
+<style>
+:root { color-scheme: light dark; --muted: #6b6b6b; --line: #c8c8c8; --error: #b3261e; }
+body { margin: 0; background: Canvas; color: CanvasText; font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 32px 16px; }
+section { border: 1px solid var(--line); padding: 16px; margin-bottom: 16px; }
+h1 { font-size: 22px; margin: 0 0 16px; }
+h2 { font-size: 17px; margin: 0 0 12px; }
+.plans { list-style: none; padding: 0; margin: 0 0 12px; }
+.plan { padding: 12px 0; border-top: 1px solid var(--line); }
+.plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.muted { color: var(--muted); margin: 6px 0 0; }
+.badge { border: 1px solid currentColor; font-size: 12px; padding: 0 6px; }
+.org { display: block; margin-bottom: 8px; }
+.org input { font: inherit; padding: 4px 6px; max-width: 100%; }
+button { font: inherit; min-height: 36px; padding: 0 14px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+.error { color: var(--error); }
+</style>
+</head>
+<body>
+<main>
+<h1>[HRVST] Account</h1>
+<section aria-label="Cumulus ID">
+<span data-cumulus-id></span>
+</section>
+<section id="billing" aria-labelledby="billing-title" data-revenue="{{REVENUE_URL}}">
+<h2 id="billing-title">Plan and billing</h2>
+<p class="muted">Loading plans…</p>
+</section>
+</main>
+<script src="/assets/cumulus-id.js" data-client="hrvst" data-issuer="{{CID_ISSUER}}" defer></script>
+<script type="module" src="/assets/billing.mjs"></script>
+</body>
+</html>
