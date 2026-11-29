@@ -1,10 +1,24 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { getBackend, HrvstError, type PlaceClass } from "./domain.ts";
+import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
 import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath } from "./settings.ts";
+import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
+import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
+import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
+import { purchasesCsv } from "./export-csv.ts";
+
+/** A photo comes as base64, a third larger than the file, plus a little JSON. */
+const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
+import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
+import { searchRoutesFromEnv } from "./search/search.mjs";
+import { createCidVerifier, type CidProfile } from "./cid.ts";
+import { createWebApp } from "./web-app.ts";
+import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
+import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 
 const PLACES = new Set<PlaceClass>([
   "street",
@@ -16,33 +30,193 @@ const PLACES = new Set<PlaceClass>([
   "hospital",
   "military",
   "home_interior",
+  "digital",
 ]);
 
+/** API replies hold personal data: never cached, never sniffed, never framed. */
+const API_HEADERS = {
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "x-frame-options": "DENY",
+};
+
 function json(res: ServerResponse, status: number, data: unknown) {
-  res.writeHead(status, { "content-type": "application/json" });
+  res.writeHead(status, API_HEADERS);
   res.end(JSON.stringify(data));
 }
 
-async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+/** A stored photo, as an image. Same no-store rules as the API; never run as anything but an image. */
+function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
+  res.writeHead(200, {
+    ...API_HEADERS,
+    "content-type": photo.type,
+    "content-length": String(photo.bytes.length),
+    "content-disposition": "inline",
+    "content-security-policy": "default-src 'none'; sandbox",
+  });
+  res.end(photo.bytes);
+}
+
+/**
+ * Per-person request budget per minute (services are not limited). Writes have a smaller budget than reads.
+ * HRVST_RATE_READS / HRVST_RATE_WRITES override the defaults; 0 turns a limit off.
+ */
+export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now()) {
+  const windows = new Map<string, { start: number; reads: number; writes: number }>();
+  return function allow(key: string, write: boolean): boolean {
+    const t = now();
+    let w = windows.get(key);
+    if (!w || t - w.start >= 60_000) {
+      w = { start: t, reads: 0, writes: 0 };
+      windows.set(key, w);
+      if (windows.size > 50_000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+    }
+    if (write) {
+      if (writes > 0 && w.writes >= writes) return false;
+      w.writes++;
+    } else {
+      if (reads > 0 && w.reads >= reads) return false;
+      w.reads++;
+    }
+    return true;
+  };
+}
+
+async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += (chunk as Buffer).length;
-    if (size > 200_000) throw new HrvstError("body too large", 413);
+    if (size > limit) throw new HrvstError("body too large", 413);
     chunks.push(chunk as Buffer);
   }
   if (!chunks.length) return {};
-  const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw new HrvstError("body is not valid JSON");
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new HrvstError("body must be an object");
   return parsed as Record<string, unknown>;
 }
 
-function authorized(req: IncomingMessage, token: string | undefined): boolean {
-  if (!token) return true;
+/** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
+type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
+
+async function caller(req: IncomingMessage, token: string | undefined, verifyCid: (t: string) => Promise<CidProfile | null>): Promise<Caller | null> {
+  if (!token) return { kind: "service" };
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
   const a = Buffer.from(header);
   const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
+  if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
+  const profile = header ? await verifyCid(header) : null;
+  return profile ? { kind: "person", profile } : null;
+}
+
+/** The owner a call acts for: a person is always their own CID; a service names one. */
+function ownerFor(who: Caller, asked: unknown): string {
+  if (who.kind === "service") return String(asked ?? "");
+  if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
+  return who.profile.cid;
+}
+
+/** Some routes are for HRVST's own services (the Architect bridge, settlement), never for people. */
+function serviceOnly(who: Caller) {
+  if (who.kind !== "service") throw new HrvstError("this route is for services", 403);
+}
+
+/** The CID a person acts as; undefined for a service, which may act for anyone. */
+function actorOf(who: Caller): string | undefined {
+  return who.kind === "person" ? who.profile.cid : undefined;
+}
+
+/** ?q=&minQuality=&maxPrice=&use=&sort= — blank values are ignored; bad ones are a 400. */
+function marketFilter(params: URLSearchParams): MarketFilter {
+  const num = (name: string, min: number, max: number) => {
+    const raw = params.get(name);
+    if (raw === null || raw.trim() === "") return undefined;
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value < min || value > max) throw new HrvstError(`${name} must be between ${min} and ${max}`);
+    return value;
+  };
+  const sort = params.get("sort") || undefined;
+  if (sort && !["newest", "cheapest", "quality", "urgent"].includes(sort)) throw new HrvstError("sort must be newest, cheapest, quality or urgent");
+  const category = params.get("category") || undefined;
+  if (category && !CATEGORIES.includes(category as Category)) throw new HrvstError(`category must be one of ${CATEGORIES.join(", ")}`);
+  const tag = params.get("tag")?.trim().toLowerCase() || undefined;
+  if (tag && tag.length > 24) throw new HrvstError("tag is too long");
+  const q = params.get("q") || undefined;
+  if (q && q.length > 120) throw new HrvstError("q is too long");
+  return {
+    q,
+    minQuality: num("minQuality", 0, 1),
+    maxPrice: num("maxPrice", 1, 1_000_000),
+    use: params.get("use") || undefined,
+    category: category as Category | undefined,
+    tag,
+    minSeverity: num("minSeverity", 1, 5),
+    ...nearFilter(params, num),
+    ...(params.get("withPhoto") === "1" || params.get("withPhoto") === "true" ? { withPhoto: true } : {}),
+    ...threadFilter(params.get("thread")),
+    ...factFilter(params.get("fact")),
+    ...barcodeFilter(params.get("barcode")),
+    sort: sort as MarketSort | undefined,
+  };
+}
+
+/** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
+function captureDetails(body: Record<string, unknown>): Details {
+  const out: Details = {};
+  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
+  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = Number(body.severity);
+  if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
+    out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
+    if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
+  }
+  if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
+  return out;
+}
+
+/** fact=<field>: only packets with that checklist field filled in. */
+/** barcode=<GTIN>: only packets about that product (spaces and hyphens are ignored). */
+function barcodeFilter(value: string | null): Pick<MarketFilter, "barcode"> {
+  if (!value) return {};
+  const digits = value.replace(/[\s-]/g, "");
+  if (!isGtin(digits)) throw new HrvstError("barcode must be 8, 12, 13 or 14 digits with a valid check digit");
+  return { barcode: digits };
+}
+
+function factFilter(value: string | null): Pick<MarketFilter, "fact"> {
+  if (!value) return {};
+  if (!FACT_KEYS.has(value)) throw new HrvstError(`fact must be a checklist field: ${[...FACT_KEYS].join(", ")}`);
+  return { fact: value };
+}
+
+/** near=lat,lon and within=km (1 to 100, default 5). The point is snapped to the area grid like any area. */
+function nearFilter(params: URLSearchParams, num: (name: string, min: number, max: number) => number | undefined): Pick<MarketFilter, "near" | "withinKm"> {
+  const near = params.get("near");
+  if (!near) return {};
+  const [lat, lon, extra] = near.split(",");
+  if (extra !== undefined || lon === undefined) throw new HrvstError("near must be lat,lon");
+  return { near: coarseArea(lat, lon), withinKm: num("within", 1, 100) ?? 5 };
+}
+
+/**
+ * Infinitum apps on other origins may send usage events from the browser. Only origins listed in
+ * HRVST_USAGE_ORIGINS (comma separated, exact) get CORS headers, and only on /v1/usage/ paths.
+ */
+export function usageOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  return new Set((env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+}
+
+/** thread=<packet id>: every listed packet in that line of observations. */
+function threadFilter(value: string | null): Pick<MarketFilter, "thread"> {
+  if (!value) return {};
+  if (!/^pkt_[0-9a-f-]{1,60}$/.test(value)) throw new HrvstError("thread must be a packet id");
+  return { thread: value };
 }
 
 function place(value: unknown): PlaceClass {
@@ -61,6 +235,8 @@ export interface HrvstServerOptions {
 
 export function createHrvstServer(
   token = process.env.HRVST_API_TOKEN,
+  verifyCid: (t: string) => Promise<CidProfile | null> = createCidVerifier(),
+  revenue: RevenueClient | null = billingEnabled() ? createRevenueClient() : null,
   options?: HrvstServerOptions,
 ): ReturnType<typeof createServer> {
   const store = getBackend();
@@ -68,6 +244,39 @@ export function createHrvstServer(
   const geoLog = options?.geoLog ?? ((line: string) => console.log(line));
   // @conjure: POST /v1/conjure { text, context?, source? } and GET /v1/conjure/<ticket>, as ?owner=<CID>.
   const conjure = conjureRoutesFromEnv(process.env, { prefix: "/v1/conjure", source: "hrvst" });
+  // @scalvs / @scalus: POST /v1/openclaw { text, context? } asks the SCALVS agent (OpenClaw), as ?owner=<CID>.
+  // Off until OPENCLAW_GATEWAY_URL and OPENCLAW_GATEWAY_TOKEN are set.
+  const openclaw = openClawRoutesFromEnv(process.env, { prefix: "/v1/openclaw", product: "hrvst" });
+  // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
+  // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
+  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
+  // The web app: GET / and /app/*, signed in with Cumulus ID in the browser.
+  const web = createWebApp();
+  // Once a minute: retire expired packets, lapse overdue missions and post repeating missions that fell
+  // due; save only when something changed.
+  const sweeper = setInterval(() => {
+    try {
+      const done = store.sweep();
+      if (done.packetsRetired || done.missionsLapsed || done.reminders || done.missionsPosted) store.save();
+    } catch (error) {
+      console.error("HRVST sweep failed:", error);
+    }
+  }, 60_000);
+  sweeper.unref();
+  const corsOrigins = usageOrigins();
+  // Once an hour: forget usage events past their retention period.
+  const pruner = setInterval(() => {
+    try {
+      if (store.usage.prune() + store.pruneCohortSales()) store.save();
+    } catch (error) {
+      console.error("HRVST usage prune failed:", error);
+    }
+  }, 60 * 60_000);
+  pruner.unref();
+  const allow = createRateLimiter(
+    Number(process.env.HRVST_RATE_READS ?? 300),
+    Number(process.env.HRVST_RATE_WRITES ?? 60),
+  );
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
@@ -86,39 +295,251 @@ export function createHrvstServer(
           console.error(`geo lookup failed: ${error instanceof Error ? error.message : "failed"}`);
         }
       }
-      if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst" });
+      const origin = String(req.headers.origin ?? "");
+      if (url.pathname.startsWith("/v1/usage/") && corsOrigins.has(origin)) {
+        res.setHeader("access-control-allow-origin", origin);
+        res.setHeader("vary", "origin");
+        if (req.method === "OPTIONS") {
+          res.writeHead(204, {
+            "access-control-allow-methods": "GET, POST",
+            "access-control-allow-headers": "authorization, content-type",
+            "access-control-max-age": "600",
+          });
+          return void res.end();
+        }
+      }
+      if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
+      if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
-      if (!authorized(req, token)) throw new HrvstError("missing or invalid bearer token", 401);
+      const who = await caller(req, token, verifyCid);
+      if (!who) throw new HrvstError("sign in with Cumulus ID, or send the service token", 401);
       const [, resource, id, action] = parts;
+      const actor = actorOf(who);
+      if (actor && !allow(actor, req.method !== "GET" && req.method !== "HEAD")) {
+        res.setHeader("retry-after", "60");
+        throw new HrvstError("too many requests; try again in a minute", 429);
+      }
+      // Every successful change is written to HRVST_DATA_FILE (when set) before the reply goes out.
+      const saved = (status: number, data: unknown) => {
+        store.save();
+        json(res, status, data);
+      };
 
       if (resource === "conjure") {
-        const owner = url.searchParams.get("owner") ?? "";
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
         const handled = await conjure(await toWebRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
-      if (resource === "board" && req.method === "GET") return json(res, 200, store.snapshot());
+      if (resource === "openclaw" && !id) {
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
+        const handled = await openclaw(await toWebRequest(req), { user: owner || null });
+        if (handled) return void (await sendWebResponse(res, handled));
+      }
+
+      if (resource === "search" && !id) {
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
+        const handled = await search(await toWebRequest(req), { user: owner || null });
+        if (handled) return void (await sendWebResponse(res, handled));
+      }
+
+      // Plans and billing for the signed-in person, through the Infinitum revenue Worker (Stripe).
+      // HRVST forwards the person's Cumulus ID token; it never holds a Stripe key.
+      if (resource === "account" && id === "plan") {
+        if (!revenue) throw new HrvstError("not found", 404);
+        if (who.kind !== "person") throw new HrvstError("sign in with Cumulus ID to see plans and billing", 403);
+        const cidToken = req.headers.authorization!.replace(/^Bearer\s+/i, "");
+        if (!action && req.method === "GET") {
+          const [catalog, current] = await Promise.all([revenue.catalog(), revenue.entitlement(cidToken)]);
+          return json(res, 200, planCard(catalog, current, returnNotice(url.searchParams.get("billing"))));
+        }
+        if (req.method === "POST" && action) {
+          const body = await readBody(req);
+          const returnUrl = String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? "");
+          if (!/^https?:\/\//.test(returnUrl)) throw new HrvstError("returnUrl is required");
+          if (action === "checkout") {
+            const planId = String(body.planId ?? "");
+            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));
+            return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
+          }
+          if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));
+        }
+        throw new HrvstError("not found", 404);
+      }
+
+      // Your data: download everything HRVST holds about you, or erase it.
+      if (resource === "me" && id === "export" && !action && req.method === "GET") {
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined);
+        if (!owner) throw new HrvstError("owner is required");
+        res.setHeader("content-disposition", 'attachment; filename="hrvst-export.json"');
+        return json(res, 200, store.exportFor(owner));
+      }
+      if (resource === "me" && id === "erase" && !action && req.method === "POST") {
+        const body = await readBody(req);
+        if (body.confirm !== "erase") throw new HrvstError('send { "confirm": "erase" } to erase your data');
+        const owner = ownerFor(who, body.owner);
+        if (!owner) throw new HrvstError("owner is required");
+        return saved(200, store.eraseAccount(owner));
+      }
+
+      // A service sees the whole board; a person sees their own silo, credits and grants, and open missions.
+      if (resource === "board" && req.method === "GET") return json(res, 200, actor ? store.snapshotFor(actor) : store.snapshot());
+
+      // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
+      if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      // Checklist summaries over a market search (same query parameters; category required).
+      if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
+      if (resource === "summaries" && id === "buy" && req.method === "POST") {
+        const body = await readBody(req);
+        return saved(201, store.buySummary(marketFilter(url.searchParams), ownerFor(who, body.buyer)));
+      }
+      // The checklist fields per category, for clients that build their own forms.
+      if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
+      if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
+      // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
+      if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
+        const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
+        if (!licensee) throw new HrvstError("licensee is required");
+        const csv = purchasesCsv(store.purchasesFor(licensee));
+        res.writeHead(200, {
+          ...API_HEADERS,
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": 'attachment; filename="hrvst-purchases.csv"',
+        });
+        // A byte-order mark so spreadsheet programs read Cyrillic text as UTF-8.
+        return res.end(`﻿${csv}`);
+      }
+      if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
+      if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
+      if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));
+      if (resource === "packets" && id && action === "remind" && req.method === "POST") {
+        const body = await readBody(req);
+        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
+        return saved(200, store.remindMe(id, days, actor));
+      }
+
+      // A photo on a capture not yet refined. HRVST rewrites the file without its metadata (EXIF, GPS,
+      // XMP, comments, trailing bytes) before keeping it; the reply says what was taken out.
+      if (resource === "captures" && id && action === "photo") {
+        if (req.method === "GET") return image(res, store.photoOfCapture(id, actor));
+        if (req.method === "DELETE") return saved(200, store.removePhoto(id, actor));
+        if (req.method === "POST") {
+          const body = await readBody(req, PHOTO_BODY_LIMIT);
+          const photo = stripPhoto(decodePhoto(body.image));
+          return saved(201, store.addPhoto(id, photo, body.confirmClear === true, actor));
+        }
+      }
 
       // FIRM Suite: FIRM, FIRM Wallet, Firmament Network and $HRVST; with ?owner=, that CID's credits.
       if (resource === "firm" && req.method === "GET" && !id) {
-        const owner = url.searchParams.get("owner") ?? undefined;
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined) || undefined;
         return json(res, 200, firmSuite(owner, owner ? store.balance(owner) : undefined));
+      }
+
+      // Many captures at once: { csv } (a header line, then one capture per line) or { rows: [...] }.
+      // No areas here; an import is notes typed or exported elsewhere, not a position.
+      if (resource === "captures" && id === "import" && !action && req.method === "POST") {
+        const body = await readBody(req);
+        const owner = ownerFor(who, body.owner);
+        if (!owner) throw new HrvstError("owner is required");
+        let rows: unknown[];
+        if (typeof body.csv === "string") rows = parseCsv(body.csv);
+        else if (Array.isArray(body.rows)) rows = body.rows;
+        else throw new HrvstError("send csv text or a rows array");
+        if (rows.length > IMPORT_MAX_ROWS) throw new HrvstError(`at most ${IMPORT_MAX_ROWS} rows in one import`);
+        const prepared = rows.map((row) => {
+          try {
+            if (!row || typeof row !== "object" || Array.isArray(row)) throw new HrvstError("a row must be an object");
+            const r = row as Record<string, unknown>;
+            if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
+            const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
+            return {
+              note: String(r.note ?? ""),
+              placeLabel: String(r.placeLabel ?? ""),
+              placeClass: place(r.placeClass ?? "street"),
+              mediaKind: "note" as const,
+              ...captureDetails({ ...r, tags }),
+            };
+          } catch (error) {
+            if (error instanceof HrvstError) return { error: error.message };
+            throw error;
+          }
+        });
+        return saved(201, store.importCaptures(owner, prepared, body.refine === true));
+      }
+
+      // Opt-in usage sharing from Infinitum apps (usage.ts). Only the person can turn it on or send events;
+      // a service token cannot act for them here.
+      // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
+      if (resource === "usage" && id === "cohorts") {
+        const days = Number(url.searchParams.get("days") ?? 14);
+        if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
+        if (action && parts[4] === "buy" && req.method === "POST") {
+          const body = await readBody(req);
+          const buyDays = body.days === undefined ? 14 : Number(body.days);
+          return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
+        }
+        throw new HrvstError("not found", 404);
+      }
+      if (resource === "usage") {
+        if (!actor) throw new HrvstError("usage sharing is turned on by the person, signed in with Cumulus ID", 403);
+        const sub = id;
+        if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(actor));
+        if (sub === "consents" && req.method === "POST" && !action) {
+          const body = await readBody(req);
+          return saved(201, store.usage.grant(actor, checkApp(body.app)));
+        }
+        if (sub === "consents" && action && parts[4] === "pool" && req.method === "POST") {
+          const body = await readBody(req);
+          return saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
+        }
+        if (sub === "consents" && action && parts[4] === "revoke" && req.method === "POST") {
+          return saved(200, store.usage.revoke(actor, checkApp(action)));
+        }
+        if (sub === "events" && req.method === "POST") {
+          const body = await readBody(req);
+          return saved(202, store.usage.record(actor, checkApp(body.app), body.events));
+        }
+        if (sub === "summary" && req.method === "GET") {
+          const days = Number(url.searchParams.get("days") ?? 14);
+          return json(res, 200, store.usage.summarise(actor, checkApp(url.searchParams.get("app")), days));
+        }
+        if (sub === "package" && req.method === "POST") {
+          const body = await readBody(req);
+          const days = body.days === undefined ? 14 : Number(body.days);
+          if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
+          return saved(201, store.packageUsage(actor, checkApp(body.app), days));
+        }
+        throw new HrvstError("not found", 404);
       }
 
       if (resource === "captures" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        const capture = store.capture({
-          owner: String(body.owner ?? ""),
+        const { capture, created } = store.submitCapture({
+          owner: ownerFor(who, body.owner),
           note: String(body.note ?? ""),
           placeLabel: String(body.placeLabel ?? ""),
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
+          ...captureDetails(body),
+          ...(body.area !== undefined && body.area !== null ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          ...(body.clientRef !== undefined ? { clientRef: body.clientRef as string } : {}),
+          ...(body.observedAt !== undefined ? { observedAt: body.observedAt as string } : {}),
         });
-        return json(res, 201, capture);
+        // A resend of a capture HRVST already has answers 200 with the first one.
+        return saved(created ? 201 : 200, capture);
       }
 
       if (resource === "captures" && id && action === "refine" && req.method === "POST") {
-        return json(res, 200, store.refine(id));
+        const body = await readBody(req);
+        return saved(200, store.refine(id, body.optedIn === true, actor));
+      }
+
+      // A later look at one of the person's own packets: what changed, and what they see now.
+      if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
+        const body = await readBody(req);
+        const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
+        return saved(201, capture);
       }
 
       if (resource === "packets" && id && action === "decide" && req.method === "POST") {
@@ -128,40 +549,81 @@ export function createHrvstServer(
           throw new HrvstError("action must be keep, list, or delete");
         }
         const price = body.priceCredits === undefined ? undefined : Number(body.priceCredits);
-        return json(res, 200, store.decide(id, decision, price));
+        return saved(200, store.decide(id, decision, price, actor));
       }
 
       if (resource === "packets" && id && action === "license" && req.method === "POST") {
         const body = await readBody(req);
-        return json(res, 201, store.license(id, String(body.licensee ?? "")));
+        return saved(201, store.license(id, ownerFor(who, body.licensee)));
       }
 
       if (resource === "packets" && id && action === "signal" && req.method === "POST") {
-        return json(res, 202, store.signalArchitect(id, routingNote));
+        return saved(202, store.signalArchitect(id, actor, routingNote));
       }
 
       if (resource === "missions" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        return json(res, 201, store.postMission({
-          buyer: String(body.buyer ?? ""),
+        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : Number(body.copies);
+        const input = {
+          buyer: ownerFor(who, body.buyer),
           title: String(body.title ?? ""),
           brief: String(body.brief ?? ""),
           rewardCredits: Number(body.rewardCredits),
           placeClass: place(body.placeClass),
-        }));
+          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
+          questions: body.questions,
+          ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
+        };
+        const blank = (v: unknown) => v === undefined || v === null || v === "";
+        // A repeating mission comes back as { recurrence, mission }: the first occurrence is posted now.
+        if (!blank(body.everyDays) || !blank(body.times)) {
+          if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
+          const { recurrence, mission } = store.postRecurring(input, Number(body.everyDays), Number(body.times));
+          return saved(201, { recurrence, mission: store.missionFor(mission, actor) });
+        }
+        // Several copies come back as { batch, missions }; one stays the mission itself, as before.
+        if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
+        const missions = store.postMissionBatch(input, copies);
+        return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
       }
+
+      if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return saved(200, store.stopRecurring(id, actor));
+
+      if (resource === "missions" && id && action === "submission" && req.method === "GET") return json(res, 200, store.submissionPreview(id, actor));
 
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
-        if (action === "claim") return json(res, 200, store.claimMission(id, String(body.owner ?? "")));
-        if (action === "submit") return json(res, 200, store.submitMission(id, String(body.packetId ?? "")));
-        if (action === "accept") return json(res, 200, store.acceptMission(id));
+        if (action === "claim") return saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
+        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
+        if (action === "accept") return saved(200, store.missionFor(store.acceptMission(id, actor), actor));
+        if (action === "cancel") return saved(200, store.missionFor(store.cancelMission(id, actor), actor));
+        if (action === "release") return saved(200, store.missionFor(store.releaseMission(id, actor), actor));
+        if (action === "reject") return saved(200, store.missionFor(store.rejectMission(id, actor), actor));
+      }
+
+      // The Architect bridge marks a fault as handed over, with Architect's run or score id.
+      if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
+        serviceOnly(who);
+        const body = await readBody(req);
+        const scoreId = body.architectScoreId === undefined ? undefined : String(body.architectScoreId);
+        return saved(200, store.markDelivered(id, scoreId));
+      }
+
+      // Settlement issues Harvest Credits once a buyer has paid outside HRVST.
+      if (resource === "credits" && !id && req.method === "POST") {
+        serviceOnly(who);
+        const body = await readBody(req);
+        const balance = store.topUp(String(body.account ?? ""), Number(body.credits), String(body.reason ?? ""));
+        return saved(200, { account: String(body.account).trim(), balance });
       }
 
       throw new HrvstError("not found", 404);
     } catch (error) {
-      const status = error instanceof HrvstError ? error.status : 500;
-      json(res, status, { error: error instanceof Error ? error.message : "failed" });
+      if (error instanceof HrvstError) return json(res, error.status, { error: error.message });
+      // Never send internal details (paths, stack traces) to the caller.
+      console.error(`HRVST ${req.method} ${url.pathname} failed:`, error);
+      json(res, 500, { error: "internal error" });
     }
   });
 }
@@ -180,12 +642,22 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
   const port = Number(process.env.PORT ?? 7340);
-  try {
-    createHrvstServer().listen(port, "0.0.0.0", () => {
-      console.log(`HRVST listening on ${port}`);
-    });
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : "failed");
-    process.exit(1);
-  }
+  const server = createHrvstServer();
+  server.listen(port, "0.0.0.0", () => {
+    console.log(`HRVST listening on ${port}`);
+  });
+  // Stop taking requests, write the store one last time, then exit.
+  const stop = (signal: string) => {
+    console.log(`HRVST stopping (${signal})`);
+    server.close();
+    try {
+      getBackend().save();
+    } catch (error) {
+      console.error("HRVST final save failed:", error);
+      process.exitCode = 1;
+    }
+    setTimeout(() => process.exit(), 2_000).unref();
+  };
+  process.once("SIGTERM", () => stop("SIGTERM"));
+  process.once("SIGINT", () => stop("SIGINT"));
 }

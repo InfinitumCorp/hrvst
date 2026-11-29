@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[HRVST]</title>
+<link rel="stylesheet" href="/app/style.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">[HRVST]</span>
+  <span class="top-right">
+    <button type="button" id="lang-switch" class="lang" hidden></button>
+    <span class="who" data-cumulus-id></span>
+  </span>
+</header>
+
+<main id="main">
+  <section id="signed-out" class="panel">
+    <h1>Your observations, your data.</h1>
+    <p>Capture what you see in public places. HRVST strips contact details and packages it. You keep it in your silo or list it, and buyers pay you in Harvest Credits. You receive 85 percent of every sale.</p>
+    <p>Homes, schools, hospitals and military sites stay on your device unless you opt in.</p>
+    <p class="muted" id="sign-in-note">Sign in with your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.</p>
+  </section>
+
+  <div id="signed-in" hidden>
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" data-tab="silo" aria-current="page">Silo</button>
+      <button type="button" data-tab="market">Market</button>
+      <button type="button" data-tab="missions">Missions</button>
+      <button type="button" data-tab="purchases">Purchases</button>
+      <button type="button" data-tab="credits">Credits</button>
+      <button type="button" data-tab="activity">Activity <span id="activity-new" class="badge" hidden></span></button>
+    </nav>
+
+    <section data-panel="silo" class="panel">
+      <h2>New capture</h2>
+      <div class="row" id="templates" hidden>
+        <label>Start from a template <select id="template-pick"></select></label>
+        <button type="button" id="template-delete">Delete template</button>
+      </div>
+      <form id="capture-form" class="form">
+        <label>What did you see?
+          <textarea name="note" maxlength="2000" required rows="3" placeholder="Lifted sidewalk slab outside the library, trip edge about two centimetres."></textarea>
+        </label>
+        <div class="row">
+          <label>Place
+            <input name="placeLabel" maxlength="120" placeholder="Library approach">
+          </label>
+          <label>Kind of place
+            <select name="placeClass" id="capture-place"></select>
+          </label>
+        </div>
+        <div class="row">
+          <label>What it is about
+            <select name="category" class="category-select"></select>
+          </label>
+          <label>How urgent
+            <select name="severity">
+              <option value="">not said</option>
+              <option value="1">1 · minor</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5 · urgent</option>
+            </select>
+          </label>
+          <label>Tags (up to 5, comma separated)
+            <input name="tags" maxlength="130" placeholder="kerb, wheelchair">
+          </label>
+        </div>
+        <div id="capture-facts"></div>
+        <label class="check"><input type="checkbox" name="shareArea"> <span>Add the approximate area (about 1 km). Your browser asks first; the exact spot is never sent. Not available for restricted places.</span></label>
+        <div class="actions">
+          <button type="submit">Capture</button>
+          <button type="button" id="template-save">Save as template</button>
+        </div>
+        <p class="muted">A template keeps the place, its kind, category, tags and urgency on this device, never the note, so a place you report often takes one tap.</p>
+      </form>
+      <details class="import">
+        <summary>Import many captures</summary>
+        <form id="import-form" class="form">
+          <p class="muted">A CSV file with a header line: note, placeLabel, placeClass, category, severity, tags (separate tags with ;). Only note is required; the place defaults to street. Up to 100 rows. Rows you imported before are skipped. No location is imported.</p>
+          <label>CSV or JSON file
+            <input type="file" name="file" accept=".csv,.json,text/csv,application/json">
+          </label>
+          <label>Or paste CSV here
+            <textarea name="csv" rows="4" maxlength="190000" placeholder="note,placeLabel,placeClass,tags"></textarea>
+          </label>
+          <label class="check"><input type="checkbox" name="refine"> <span>Refine each one into a packet right away (restricted places still stay on your device)</span></label>
+          <button type="submit">Import</button>
+          <ul id="import-errors" class="list compact" hidden></ul>
+        </form>
+      </details>
+      <section id="queue" hidden>
+        <h2>Waiting to send</h2>
+        <p class="muted">Made without a connection. These are kept on this device only and go out by themselves when you are back online.</p>
+        <button type="button" id="queue-send">Send now</button>
+        <ul id="queue-list" class="list"></ul>
+      </section>
+      <h2>Captures</h2>
+      <ul id="captures" class="list"></ul>
+      <h2>Packets</h2>
+      <ul id="packets" class="list"></ul>
+    </section>
+
+    <section data-panel="market" class="panel" hidden>
+      <h2>Market</h2>
+      <p class="muted">Listed packets. You see the place, quality and price before you buy; the observation and its proof come after.</p>
+      <form id="market-filter" class="form">
+        <div class="row">
+          <label>Place <input name="q" maxlength="120" placeholder="library, aisle 6…"></label>
+          <label>At most (credits) <input name="maxPrice" type="number" min="1" max="1000000" step="1"></label>
+          <label>Quality at least
+            <select name="minQuality">
+              <option value="">any</option>
+              <option value="0.5">0.5</option>
+              <option value="0.7">0.7</option>
+              <option value="0.9">0.9</option>
+            </select>
+          </label>
+          <label>Order
+            <select name="sort">
+              <option value="newest">Newest</option>
+              <option value="cheapest">Cheapest</option>
+              <option value="quality">Best quality</option>
+              <option value="urgent">Most urgent</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>About
+            <select name="category" class="category-select" data-any="yes"></select>
+          </label>
+          <label>Tag <input name="tag" maxlength="24" placeholder="wheelchair"></label>
+          <label>Urgency at least
+            <select name="minSeverity">
+              <option value="">any</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </label>
+          <label>Barcode <input name="barcode" inputmode="numeric" maxlength="20" autocomplete="off"></label>
+          <label id="market-fact" hidden>Has an answer for
+            <select name="fact"></select>
+          </label>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="withPhoto" value="1"> <span>Only with a photo</span></label>
+          <label class="check"><input type="checkbox" name="nearMe"> <span>Only near me</span></label>
+          <label>Within
+            <select name="within">
+              <option value="2">2 km</option>
+              <option value="5" selected>5 km</option>
+              <option value="20">20 km</option>
+              <option value="100">100 km</option>
+            </select>
+          </label>
+        </div>
+        <button type="submit">Search</button>
+      </form>
+      <div id="market-thread" class="actions" hidden></div>
+      <ul id="market" class="list"></ul>
+      <h2>Checklist summaries</h2>
+      <p class="muted">Figures over many listed packets of one category that match your search: medians, yes-shares and counts, never anyone's own answers. Pick a category above, then see what a summary would cover. It needs at least 5 packets from 3 people.</p>
+      <div class="actions"><button type="button" id="summary-check">See what a summary covers</button></div>
+      <div id="summary" class="delivery" hidden></div>
+      <h2>Group reports on app usage</h2>
+      <p class="muted">Figures for a group of 10 or more people who chose to pool their usage of an app: medians and how many used each feature, never anyone's own numbers.</p>
+      <ul id="cohorts" class="list"></ul>
+      <div id="cohort-report" class="delivery" hidden></div>
+    </section>
+
+    <section data-panel="missions" class="panel" hidden>
+      <h2>Post a mission</h2>
+      <form id="mission-form" class="form">
+        <label>Title <input name="title" maxlength="120" required placeholder="Accessible entrances on 4th"></label>
+        <label>Brief <textarea name="brief" maxlength="2000" rows="2" placeholder="Document step-free public entrances. No faces or plates."></textarea></label>
+        <div class="row">
+          <label>Reward (credits) <input name="rewardCredits" type="number" min="1" max="1000000" step="1" required value="50"></label>
+          <label>Kind of place <select name="placeClass" id="mission-place"></select></label>
+          <label>Deadline in days (optional) <input name="deadlineDays" type="number" min="1" max="90" step="1" placeholder="none"></label>
+          <label>How many people (1 to 20) <input name="copies" type="number" min="1" max="20" step="1" value="1"></label>
+        </div>
+        <p class="muted">With more than one, each person can take one copy, and the reward is held for every copy: reward × people.</p>
+        <div class="row">
+          <label>Repeat
+            <select name="everyDays">
+              <option value="" selected>does not repeat</option>
+              <option value="1">every day</option>
+              <option value="7">every week</option>
+              <option value="14">every 2 weeks</option>
+              <option value="30">every 30 days</option>
+            </select>
+          </label>
+          <label>How many times (2 to 12) <input name="times" type="number" min="2" max="12" step="1" value="4"></label>
+        </div>
+        <p class="muted">A repeating mission is posted again after each gap, for one person at a time. Each round holds its own reward only once it is posted, and lapses before the next round comes. You can stop it at any time; rounds already posted stay.</p>
+        <div class="row">
+          <label class="check"><input type="checkbox" name="missionArea"> <span>Tie it to my approximate area (about 1 km). Everyone who sees the mission sees this area, and submissions must come from within reach of it.</span></label>
+          <label>Within
+            <select name="withinKm">
+              <option value="2">2 km</option>
+              <option value="5" selected>5 km</option>
+              <option value="20">20 km</option>
+              <option value="50">50 km</option>
+            </select>
+          </label>
+        </div>
+        <label>Questions for the contributor (optional, up to 10, one per line)
+          <textarea name="questions" rows="4" maxlength="3000" placeholder="Is there a step-free entrance? (yes/no)
+How many steps at the main door? (number)
+Surface at the entrance: asphalt / gravel / tiles
+Anything else? (optional)"></textarea>
+        </label>
+        <p class="muted">End a line with (yes/no) or (number), or list choices after a colon separated by /. Add (optional) to let them skip it. You see the answers once you accept and pay.</p>
+        <p class="muted">The reward is held from your credits until you accept a submission or cancel. With a deadline, a mission nobody has submitted to by then is cancelled and the reward comes back.</p>
+        <button type="submit">Post mission</button>
+      </form>
+      <ul id="recurrences" class="list" aria-label="Your repeating missions" hidden></ul>
+      <h2>Missions</h2>
+      <label class="check"><input type="checkbox" id="missions-near"> <span>Only missions near me</span></label>
+      <ul id="missions" class="list"></ul>
+    </section>
+
+    <section data-panel="purchases" class="panel" hidden>
+      <h2>Purchases</h2>
+      <div class="actions"><button type="button" id="purchases-csv">Download as CSV</button></div>
+      <p class="muted">One row per licence, with the observation, its proof and each checklist answer in its own column. Opens in any spreadsheet.</p>
+      <ul id="purchases" class="list"></ul>
+      <div id="delivery" class="delivery" hidden></div>
+    </section>
+
+    <section data-panel="activity" class="panel" hidden>
+      <h2>Activity</h2>
+      <p class="muted">What happened to your packets and missions. Nobody else is named here.</p>
+      <ul id="activity" class="list"></ul>
+    </section>
+
+    <section data-panel="credits" class="panel" hidden>
+      <h2>Harvest Credits</h2>
+      <p class="balance"><span id="balance">0</span> credits</p>
+      <p class="muted" id="earned"></p>
+      <ul id="ledger" class="list"></ul>
+      <h2>App usage you share</h2>
+      <p class="muted">Infinitum apps can share which of their features you use, and when, but only after you switch it on in that app. HRVST keeps it for 30 days. It is yours: make a packet from it to keep or sell, or turn sharing off here, which deletes it.</p>
+      <ul id="usage" class="list"></ul>
+      <h2>Your data</h2>
+      <p class="muted">Download everything HRVST holds about you, or erase it. Erasing wipes your captures and packets, cancels the missions you posted that nobody has claimed (the reward comes back), and gives back missions you claimed. Licences you already sold stay with their buyers, and your credits stay yours.</p>
+      <div class="actions">
+        <button type="button" id="export">Download my data</button>
+        <button type="button" id="erase">Erase my data</button>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="/app/i18n.js" defer></script>
+<script src="/app/cumulus-id.js" data-client="{{CID_CLIENT}}" data-issuer="{{CID_ISSUER}}" defer></script>
+<script src="/app/app.js" defer></script>
+</body>
+</html>

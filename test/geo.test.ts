@@ -327,8 +327,8 @@ test("a routing note is appended only as a geo annotation", () => {
   assert.ok(packet);
   store.decide(packet.id, "keep");
   const plain = store.signalArchitect(packet.id);
-  const noted = store.signalArchitect(packet.id, "country US; categories google");
-  const injected = store.signalArchitect(packet.id, "country US\ninjected");
+  const noted = store.signalArchitect(packet.id, undefined, "country US; categories google");
+  const injected = store.signalArchitect(packet.id, undefined, "country US\ninjected");
   assert.equal(noted.goal, `${plain.goal} Geo routing: country US; categories google.`);
   assert.equal(injected.goal, plain.goal);
   assert.match(plain.goal, /approval/);
@@ -364,12 +364,12 @@ async function close(server: Server): Promise<void> {
 
 test("geo routing is invisible while off and annotates only while on", async () => {
   const lines: string[] = [];
-  const off = createHrvstServer("token", { env: {}, geoLog: (line) => lines.push(line) });
+  const off = createHrvstServer("token", undefined, undefined, { env: {}, geoLog: (line) => lines.push(line) });
   const offBase = await listen(off);
   try {
     const health = await fetch(`${offBase}/healthz`);
     assert.equal(health.headers.get("x-hrvst-geo"), null);
-    assert.deepEqual(await health.json(), { ok: true, product: "hrvst" });
+    assert.deepEqual(await health.json(), { ok: true, product: "hrvst", storage: "memory" });
     assert.deepEqual(lines, []);
     const capture = await fetch(`${offBase}/v1/captures`, {
       method: "POST",
@@ -405,12 +405,12 @@ test("geo routing is invisible while off and annotates only while on", async () 
 
   const hook: GeoHook = { annotate: () => ({ country: "US", categories: ["google"] }) };
   const logged: string[] = [];
-  const on = createHrvstServer("token", { geo: hook, geoLog: (line) => logged.push(line) });
+  const on = createHrvstServer("token", undefined, undefined, { geo: hook, geoLog: (line) => logged.push(line) });
   const onBase = await listen(on);
   try {
     const health = await fetch(`${onBase}/healthz`);
     assert.equal(health.headers.get("x-hrvst-geo"), "country US; categories google");
-    assert.deepEqual(await health.json(), { ok: true, product: "hrvst" });
+    assert.deepEqual(await health.json(), { ok: true, product: "hrvst", storage: "memory" });
     assert.ok(logged.some((line) => line.startsWith("geo GET /healthz ") && line.includes("country=US")));
     const capture = await fetch(`${onBase}/v1/captures`, {
       method: "POST",
@@ -449,12 +449,12 @@ test("geo routing is invisible while off and annotates only while on", async () 
 
   const empty: GeoHook = { annotate: () => ({ country: null, categories: [] }) };
   const emptyLines: string[] = [];
-  const quiet = createHrvstServer("token", { geo: empty, geoLog: (line) => emptyLines.push(line) });
+  const quiet = createHrvstServer("token", undefined, undefined, { geo: empty, geoLog: (line) => emptyLines.push(line) });
   const quietBase = await listen(quiet);
   try {
     const health = await fetch(`${quietBase}/healthz`);
     assert.equal(health.headers.get("x-hrvst-geo"), null);
-    assert.deepEqual(await health.json(), { ok: true, product: "hrvst" });
+    assert.deepEqual(await health.json(), { ok: true, product: "hrvst", storage: "memory" });
     assert.ok(emptyLines.some((line) => line.includes("country=- categories=-")));
   } finally {
     await close(quiet);
@@ -465,13 +465,13 @@ test("geo routing is invisible while off and annotates only while on", async () 
       throw new Error("boom");
     },
   };
-  const failing = createHrvstServer("token", { geo: broken, geoLog: () => undefined });
+  const failing = createHrvstServer("token", undefined, undefined, { geo: broken, geoLog: () => undefined });
   const failingBase = await listen(failing);
   try {
     const health = await fetch(`${failingBase}/healthz`);
     assert.equal(health.status, 200);
     assert.equal(health.headers.get("x-hrvst-geo"), null);
-    assert.deepEqual(await health.json(), { ok: true, product: "hrvst" });
+    assert.deepEqual(await health.json(), { ok: true, product: "hrvst", storage: "memory" });
   } finally {
     await close(failing);
   }
@@ -484,7 +484,7 @@ test("geo routing is invisible while off and annotates only while on", async () 
   writeFileSync(path.join(data, "geoip.dat"), sampleGeoIp());
   writeFileSync(path.join(data, "geosite.dat"), sampleGeoSite());
   const wiredLines: string[] = [];
-  const wired = createHrvstServer("token", {
+  const wired = createHrvstServer("token", undefined, undefined, {
     env: { INFINITUM_GEO_ENABLED: "1", INFINITUM_GEO_DIR: data, HRVST_SETTINGS_PATH: settings },
     geoLog: (line) => wiredLines.push(line),
   });
@@ -492,7 +492,7 @@ test("geo routing is invisible while off and annotates only while on", async () 
   try {
     const health = await fetch(`${wiredBase}/healthz`);
     assert.equal(health.headers.get("x-hrvst-geo"), "country LO");
-    assert.deepEqual(await health.json(), { ok: true, product: "hrvst" });
+    assert.deepEqual(await health.json(), { ok: true, product: "hrvst", storage: "memory" });
     assert.ok(wiredLines.some((line) => line.includes("country=LO")));
   } finally {
     await close(wired);

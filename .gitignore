@@ -1,5 +1,7 @@
 node_modules
 dist
 .hrvst
+data
+*.tmp
 data/*.dat
 data/*.partial
