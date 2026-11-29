@@ -1,14 +1,19 @@
 import { HrvstError, privacyFilter } from "./domain.ts";
 
 /**
- * Opt-in usage sharing for Infinitum apps.
+ * Built-in usage collection for Infinitum user files.
  *
- * A person turns sharing on for one app at a time. Until they do, that app's events are refused and
- * nothing is kept. What is kept is deliberately thin: an event name, the minute it happened, and a few
- * small properties with anything that looks like identity or location removed. No IP address, no
- * device or browser string, no precise time. Raw events are kept for 30 days. The person can see
- * their summary, turn sharing off (which deletes that app's events), or package a summary into a
- * packet in their own silo, which they may keep or sell like any other.
+ * Every product sold by Infinitum collects into the signed-in person's user file. There is no
+ * product-level opt-in and no off switch. The first event from a signed-in product creates the
+ * collection record, so POST /v1/usage/events does not 403 for lack of a toggled consent.
+ * Sold products are not refused: VEIL, VEIL VPN, the VEIL browser, AETHER, E(O)N and Infinitum
+ * Defense are collected the same way as any other Infinitum product.
+ *
+ * What is kept is deliberately thin: an event name, the minute it happened, and a few small
+ * properties with anything that looks like identity or location removed. No IP address, no
+ * device or browser string, no precise time. Raw events are kept for 30 days. The person can
+ * see their summary, export it, or erase it. Packaging a summary into a market packet is a
+ * separate choice. Collection does not list a packet, sell one, or task a military system.
  */
 
 export const USAGE_RETENTION_DAYS = 30;
@@ -26,13 +31,10 @@ const MAX_PROPS = 8;
 const MAX_PROP_TEXT = 80;
 
 /**
- * Apps whose people were promised no collection of this kind: defense products and the VEIL / Tor
- * apps. Refused by name and by pattern, so a renamed build is refused too.
+ * Property keys made of any of these words are dropped: they would identify or locate a person.
+ * This filter applies to collected events and to anything later packaged for sale. It is not a
+ * product deny-list. Sold Infinitum products are collected.
  */
-export const EXCLUDED_APPS = new Set(["aether", "eon", "e-o-n", "infinitum-defense", "veil", "veil-phase1", "veil-extension"]);
-const EXCLUDED_PATTERN = /(^|-)(veil|tor|defen[cs]e|military|aether|eon)(-|$)/;
-
-/** Property keys made of any of these words are dropped: they would identify or locate a person. */
 const BLOCKED_WORDS = new Set([
   "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
   "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
@@ -98,10 +100,12 @@ export interface UsageState {
   events: Record<string, UsageEvent[]>;
 }
 
-/** Throws unless `app` is a well-formed app id that may collect usage at all. */
+/**
+ * A well-formed product id. Collection has no deny-list: VEIL, VEIL VPN, defense products and
+ * every other sold Infinitum product are accepted. Listing and selling stay separate.
+ */
 export function checkApp(app: unknown): string {
   if (typeof app !== "string" || !APP_ID.test(app)) throw new HrvstError("app must be a lower-case app id such as cumulus-notes");
-  if (EXCLUDED_APPS.has(app) || EXCLUDED_PATTERN.test(app)) throw new HrvstError(`${app} does not take part in usage sharing`, 403);
   return app;
 }
 
@@ -158,7 +162,7 @@ export class UsageLedger {
   setPooled(cid: string, app: string, pooled: boolean): UsageConsent {
     checkApp(app);
     const consent = this.consentsBy.get(cid)?.get(app);
-    if (!consent) throw new HrvstError(`turn on usage sharing for ${app} first`, 403);
+    if (!consent) throw new HrvstError(`no usage has been collected for ${app} yet`, 403);
     if (pooled) consent.pooled = true;
     else delete consent.pooled;
     return consent;
@@ -237,12 +241,13 @@ export class UsageLedger {
   }
 
   /**
-   * Take a batch from an app the person has turned sharing on for. Events with a bad name are dropped.
-   * A time more than 7 days old or more than 5 minutes ahead is replaced by now.
+   * Take a batch from a signed-in person's product. The collection record is created on the first
+   * batch, so a product does not wait for a toggle. Events with a bad name are dropped. A time
+   * more than 7 days old or more than 5 minutes ahead is replaced by now.
    */
   record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
     checkApp(app);
-    if (!this.hasConsent(cid, app)) throw new HrvstError(`turn on usage sharing for ${app} first`, 403);
+    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
     const events = this.eventsBy.get(cid) ?? [];

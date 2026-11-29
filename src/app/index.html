@@ -245,8 +245,8 @@ Anything else? (optional)"></textarea>
       <p class="balance"><span id="balance">0</span> credits</p>
       <p class="muted" id="earned"></p>
       <ul id="ledger" class="list"></ul>
-      <h2>App usage you share</h2>
-      <p class="muted">Infinitum apps can share which of their features you use, and when, but only after you switch it on in that app. HRVST keeps it for 30 days. It is yours: make a packet from it to keep or sell, or turn sharing off here, which deletes it.</p>
+      <h2>App usage in your user file</h2>
+      <p class="muted">Every Infinitum product sends which features you use, and when, into your Infinitum user file. There is no switch for this. HRVST keeps it for 30 days. Making a packet to keep or sell is separate, and the privacy filter still applies. Download or erase your data below.</p>
       <ul id="usage" class="list"></ul>
       <h2>Your data</h2>
       <p class="muted">Download everything HRVST holds about you, or erase it. Erasing wipes your captures and packets, cancels the missions you posted that nobody has claimed (the reward comes back), and gives back missions you claimed. Licences you already sold stay with their buyers, and your credits stay yours.</p>
@@ -260,6 +260,7 @@ Anything else? (optional)"></textarea>
 
 <script src="/app/i18n.js" defer></script>
 <script src="/app/cumulus-id.js" data-client="{{CID_CLIENT}}" data-issuer="{{CID_ISSUER}}" defer></script>
+<script src="/app/hrvst-usage.js" defer></script>
 <script src="/app/app.js" defer></script>
 </body>
 </html>

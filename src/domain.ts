@@ -123,6 +123,12 @@ export const CLAIM_TIMEOUT_MS = 1000 * 60 * 60 * 24 * 7;
 
 const RESTRICTED = new Set<PlaceClass>(["private_residence", "school", "hospital", "military", "home_interior"]);
 
+/** A restricted observation may stay in the silo. It is never listed, licensed, or paid through a mission. */
+function restrictedSalePlace(packet: { permittedUses: string[] }): string | null {
+  const mark = packet.permittedUses.find((use) => use.startsWith("restricted:"));
+  return mark ? mark.slice("restricted:".length) : null;
+}
+
 export class HrvstError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) {
@@ -423,7 +429,7 @@ export class HrvstBackend {
   ledger: CreditEntry[] = [];
   signals: ArchitectSignal[] = [];
   activity: Activity[] = [];
-  /** Opt-in usage sharing from Infinitum apps; see usage.ts. */
+  /** Built-in usage collection for Infinitum user files; see usage.ts. */
   usage = new UsageLedger();
   /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
   cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
@@ -705,6 +711,8 @@ export class HrvstBackend {
     if (priceCredits !== undefined) {
       packet.priceCredits = creditsIn(priceCredits, "price");
     }
+    const restricted = restrictedSalePlace(packet);
+    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     const firstListing = packet.status !== "listed";
     packet.status = "listed";
     // Buyers who asked for a follow-up on the earlier packet hear that one is on the market.
@@ -997,6 +1005,8 @@ export class HrvstBackend {
     if (packet.status === "draft" || packet.status === "retired") {
       throw new HrvstError("packet must be kept or listed before it can fulfil a mission");
     }
+    const restricted = restrictedSalePlace(packet);
+    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (mission.area) {
       const km = mission.withinKm ?? MISSION_DEFAULT_KM;
       if (!packet.area) throw new HrvstError(`this mission wants an observation within ${km} km of its area: capture with the approximate area turned on`);
@@ -1060,6 +1070,8 @@ export class HrvstBackend {
 
   license(packetId: string, licensee: string): Grant {
     const packet = this.requirePacket(packetId);
+    const restricted = restrictedSalePlace(packet);
+    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (packet.status !== "listed") throw new HrvstError("packet is not listed", 409);
     if (!licensee.trim()) throw new HrvstError("licensee is required");
     bounded(licensee, LIMITS.id, "licensee");
@@ -1143,6 +1155,7 @@ export class HrvstBackend {
     for (const p of this.packets.values()) if (p.observation) sizes.set(this.threadOf(p), (sizes.get(this.threadOf(p)) ?? 0) + 1);
     const listings = [...this.packets.values()]
       .filter((p) => p.status === "listed" && new Date(p.expiresAt).getTime() >= now)
+      .filter((p) => !restrictedSalePlace(p))
       .filter((p) => !q || p.placeLabel.toLowerCase().includes(q))
       .filter((p) => filter.minQuality === undefined || p.quality >= filter.minQuality)
       .filter((p) => filter.maxPrice === undefined || p.priceCredits <= filter.maxPrice)
@@ -1203,6 +1216,9 @@ export class HrvstBackend {
     mustBe(actor, packet.owner, "owner");
     if (packet.status !== "private" && packet.status !== "listed") {
       throw new HrvstError("only an approved packet can start work");
+    }
+    if (restrictedSalePlace(packet) === "military" || this.captures.get(packet.captureId)?.placeClass === "military") {
+      throw new HrvstError("HRVST does not task military systems", 403);
     }
     let goal = `Field observation ${packet.id} at ${packet.placeLabel}: ${packet.observation}. Prepare a service request and stop for approval before any irreversible step.`;
     if (
@@ -1449,7 +1465,7 @@ export class HrvstBackend {
    * with its proof. Needs at least USAGE_MIN_EVENTS events in the window.
    */
   packageUsage(cid: string, app: string, days = 14, now = Date.now()): { summary: UsageSummary; packet: Packet } {
-    if (!this.usage.hasConsent(cid, app)) throw new HrvstError(`turn on usage sharing for ${app} first`, 403);
+    if (!this.usage.hasConsent(cid, app)) throw new HrvstError(`no usage has been collected for ${app} yet`, 403);
     const summary = this.usage.summarise(cid, app, days, now);
     if (summary.events < USAGE_MIN_EVENTS) {
       throw new HrvstError(`not enough usage yet: ${summary.events} of ${USAGE_MIN_EVENTS} actions in the last ${days} days`, 409);

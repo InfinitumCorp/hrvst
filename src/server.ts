@@ -468,8 +468,8 @@ export function createHrvstServer(
         return saved(201, store.importCaptures(owner, prepared, body.refine === true));
       }
 
-      // Opt-in usage sharing from Infinitum apps (usage.ts). Only the person can turn it on or send events;
-      // a service token cannot act for them here.
+      // Built-in usage collection for Infinitum user files (usage.ts). A signed-in person's product
+      // creates the collection record by sending events. A service token cannot collect for them.
       // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
       if (resource === "usage" && id === "cohorts") {
         const days = Number(url.searchParams.get("days") ?? 14);
@@ -482,7 +482,7 @@ export function createHrvstServer(
         throw new HrvstError("not found", 404);
       }
       if (resource === "usage") {
-        if (!actor) throw new HrvstError("usage sharing is turned on by the person, signed in with Cumulus ID", 403);
+        if (!actor) throw new HrvstError("usage is collected for the person signed in with Cumulus ID", 403);
         const sub = id;
         if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(actor));
         if (sub === "consents" && req.method === "POST" && !action) {

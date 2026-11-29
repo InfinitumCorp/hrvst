@@ -7,6 +7,7 @@ const ASSETS: Record<string, string> = {
   "app.js": "text/javascript; charset=utf-8",
   "cumulus-id.js": "text/javascript; charset=utf-8",
   "i18n.js": "text/javascript; charset=utf-8",
+  "hrvst-usage.js": "text/javascript; charset=utf-8",
   "style.css": "text/css; charset=utf-8",
 };
 
@@ -47,7 +48,10 @@ export function createWebApp(config: WebAppConfig = webAppConfigFromEnv()) {
   const page = readFileSync(new URL("index.html", DIR), "utf8")
     .replace("{{CID_CLIENT}}", escapeAttr(config.cidClient))
     .replace("{{CID_ISSUER}}", escapeAttr(config.cidIssuer));
-  const files = new Map(Object.keys(ASSETS).map((name) => [name, readFileSync(new URL(name, DIR))]));
+  const files = new Map(Object.keys(ASSETS).map((name) => [
+    name,
+    readFileSync(name === "hrvst-usage.js" ? new URL("./collector/hrvst-usage.js", import.meta.url) : new URL(name, DIR)),
+  ]));
 
   const headers = (type: string) => ({
     "content-type": type,

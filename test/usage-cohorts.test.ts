@@ -24,7 +24,7 @@ function crowd(n: number, pooled = true) {
 
 test("pooling is a second, separate yes", () => {
   const s = new HrvstBackend();
-  assert.throws(() => s.usage.setPooled("cid:a", APP, true), /turn on usage sharing/);
+  assert.throws(() => s.usage.setPooled("cid:a", APP, true), /no usage has been collected/);
   s.usage.grant("cid:a", APP);
   assert.equal(s.usage.consents("cid:a")[0]!.pooled, undefined, "sharing alone does not pool");
   assert.equal(s.usage.setPooled("cid:a", APP, true).pooled, true);

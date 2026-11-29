@@ -832,7 +832,7 @@
     )), t("Nothing has happened yet."));
   }
 
-  /** Usage sharing from Infinitum apps: what is kept per app, its summary, packaging, and turning it off. */
+  /** Usage already collected into the Infinitum user file. Packaging a packet is a separate sale choice. */
   async function renderUsage() {
     const { apps, consents } = await api("/v1/usage");
     const pooled = new Set(consents.filter((c) => c.pooled).map((c) => c.app));
@@ -865,17 +865,9 @@
               return t("A packet was added to your silo. Keep it or list it like any other.");
             }),
           }, t("Make a packet")),
-          h("button", {
-            type: "button",
-            onclick: () => confirm(t("Turn off sharing from {app}? What HRVST kept from it is deleted.", { app: a.app })) &&
-              act(t("Turn off"), async () => {
-                const done = await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/revoke`, {});
-                return t("Sharing from {app} is off; {n} actions deleted.", { app: a.app, n: done.eventsDeleted });
-              }),
-          }, t("Turn off")),
         ),
       );
-    }), t("No app shares usage with you. Infinitum apps ask first, and only you can turn it on there."));
+    }), t("Nothing has been collected yet. Infinitum products send usage into your user file whenever you are signed in."));
   }
 
   function markActivitySeen() {
@@ -1082,6 +1074,15 @@
   }
 
   function setup() {
+    // Collection into the Infinitum user file is built in. It starts once the Cumulus ID token is present.
+    if (window.HRVSTUsage) {
+      const usage = window.HRVSTUsage.init({
+        app: "hrvst",
+        endpoint: new URL("/v1/usage", location.origin).href,
+        token: () => (window.CumulusID && window.CumulusID.token()) || null,
+      });
+      usage.track("app.open");
+    }
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
     for (const sel of document.querySelectorAll(".category-select")) {
       const options = CATEGORIES.map(([v, label]) => h("option", { value: v }, t(label)));
