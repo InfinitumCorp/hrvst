@@ -300,6 +300,8 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 - `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
 
+What each Infinitum product already collects, and what of that enters the user file versus the marketplace, is in [docs/infinitum-data-inventory.md](docs/infinitum-data-inventory.md).
+
 ## Activity
 
 Each person has an activity feed in their board (`activity`, newest first, latest 50). It covers:
