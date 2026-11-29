@@ -3,3 +3,5 @@ dist
 .hrvst
 data
 *.tmp
+data/*.dat
+data/*.partial

@@ -3,6 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
 import { firmSuite } from "./firm.ts";
+import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
+import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath } from "./settings.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
@@ -222,12 +224,24 @@ function place(value: unknown): PlaceClass {
   return value as PlaceClass;
 }
 
+export interface HrvstServerOptions {
+  /** When set, used instead of the process switch and the saved preference. */
+  geo?: GeoHook | null;
+  /** Environment for the geo switch when `geo` is omitted. Defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
+  /** Receives one geo log line per request while the hook is open. */
+  geoLog?: (line: string) => void;
+}
+
 export function createHrvstServer(
   token = process.env.HRVST_API_TOKEN,
   verifyCid: (t: string) => Promise<CidProfile | null> = createCidVerifier(),
   revenue: RevenueClient | null = billingEnabled() ? createRevenueClient() : null,
+  options?: HrvstServerOptions,
 ): ReturnType<typeof createServer> {
   const store = getBackend();
+  const geo = options?.geo !== undefined ? options.geo : openGeoHook(options?.env ?? process.env);
+  const geoLog = options?.geoLog ?? ((line: string) => console.log(line));
   // @conjure: POST /v1/conjure { text, context?, source? } and GET /v1/conjure/<ticket>, as ?owner=<CID>.
   const conjure = conjureRoutesFromEnv(process.env, { prefix: "/v1/conjure", source: "hrvst" });
   // @scalvs / @scalus: POST /v1/openclaw { text, context? } asks the SCALVS agent (OpenClaw), as ?owner=<CID>.
@@ -267,6 +281,20 @@ export function createHrvstServer(
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
     try {
+      let routingNote: string | undefined;
+      if (geo) {
+        try {
+          const annotation = geo.annotate(clientAddress(req), headerHost(req));
+          geoLog(formatGeoLog(req.method ?? "GET", url.pathname, annotation));
+          const note = geoRoutingNote(annotation);
+          if (note) {
+            routingNote = note;
+            res.setHeader("x-hrvst-geo", note);
+          }
+        } catch (error) {
+          console.error(`geo lookup failed: ${error instanceof Error ? error.message : "failed"}`);
+        }
+      }
       const origin = String(req.headers.origin ?? "");
       if (url.pathname.startsWith("/v1/usage/") && corsOrigins.has(origin)) {
         res.setHeader("access-control-allow-origin", origin);
@@ -530,7 +558,7 @@ export function createHrvstServer(
       }
 
       if (resource === "packets" && id && action === "signal" && req.method === "POST") {
-        return saved(202, store.signalArchitect(id, actor));
+        return saved(202, store.signalArchitect(id, actor, routingNote));
       }
 
       if (resource === "missions" && req.method === "POST" && !id) {
@@ -602,6 +630,17 @@ export function createHrvstServer(
 
 const self = process.argv[1] ?? "";
 if (self.endsWith("server.ts") || self.endsWith("server.js")) {
+  const file = settingsPath();
+  const settings = loadSettings(file);
+  let saved = false;
+  try {
+    saved = applyGeoRoutingFlag(process.argv.slice(2), settings);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "invalid geo-routing flag");
+    process.exit(1);
+  }
+  if (saved) saveSettings(settings, file);
+  console.log(formatGeoSwitch(settings, process.env, saved));
   const port = Number(process.env.PORT ?? 7340);
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {
