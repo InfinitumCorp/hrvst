@@ -30,7 +30,7 @@ test("nothing is sent until a Cumulus ID token is present", async () => {
   await settle();
   for (let i = 0; i < 30; i++) api.track!("connect");
   await settle();
-  assert.deepEqual(calls, []);
+  assert.equal(calls.length, 0);
   assert.equal(api.isEnabled!(), false);
   setToken("t-ada");
   for (let i = 0; i < 20; i++) api.track!("connect");
