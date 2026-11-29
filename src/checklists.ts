@@ -63,6 +63,8 @@ export const CHECKLISTS: Readonly<Partial<Record<Category, readonly FactField[]>
   environment: [
     { key: "kind", kind: "choice", options: ["noise", "smell", "smoke", "water", "light", "other"] },
     { key: "level", kind: "choice", options: ["low", "medium", "high"] },
+    // Measured by the phone's microphone on the device (only the number is sent); approximate.
+    { key: "loudnessDb", kind: "number", min: 20, max: 130, whole: true },
   ],
 };
 
