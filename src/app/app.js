@@ -658,6 +658,7 @@
         : mineAsBuyer ? chip(t("copy {i} of {n}", { i: m.batch.index, n: m.batch.size }))
         : m.status === "open" ? chip(t("{left} of {n} still open", { left: openLeft.get(m.batch.id) || 0, n: m.batch.size }))
         : chip(t("one of {n} copies", { n: m.batch.size }));
+      const seriesChip = m.series ? chip(t("round {i} of {n}", { i: m.series.index, n: m.series.size })) : null;
       if (m.status === "claimed" && mineAsClaimer) {
         const pick = h("select", { "aria-label": t("Packet to submit") }, usable.map((p) => h("option", { value: p.id }, `${p.placeLabel}: ${p.observation.slice(0, 40)}`)));
         const form = m.questions ? answerForm(m.questions) : null;
@@ -690,11 +691,31 @@
       return h("li", { class: "item" },
         h("p", {}, m.title),
         m.brief ? h("p", { class: "muted" }, m.brief) : null,
-        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), batchChip, ...missionAreaChips(m), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
+        h("div", { class: "meta" }, chip(t(m.status)), chip(placeName(m.placeClass)), chip(t("{n} credits", { n: m.rewardCredits })), batchChip, seriesChip, ...missionAreaChips(m), m.questions ? chip(t("{n} questions", { n: m.questions.length })) : null, m.deadline ? chip(t("due {when}", { when: when(m.deadline) })) : null, mineAsBuyer ? chip(t("you posted")) : null, mineAsClaimer ? chip(t("you claimed")) : null),
         preview,
         actions.length ? h("div", { class: "actions" }, actions) : null,
       );
     }), t("No missions right now."));
+  }
+
+  /** The buyer's repeating missions that are still running, each with a way to stop it. */
+  function renderRecurrences() {
+    const list = $("recurrences");
+    const active = (board.recurrences || []).filter((r) => r.status === "active");
+    list.hidden = !active.length;
+    list.replaceChildren(...active.map((r) => h("li", { class: "item" },
+      h("p", {}, r.template.title),
+      h("div", { class: "meta" },
+        chip(t("repeats every {d} days", { d: r.everyDays })),
+        chip(t("{posted} of {times} rounds posted", { posted: r.posted, times: r.times })),
+        r.nextAt ? chip(t("next round {when}", { when: when(r.nextAt) })) : null,
+        chip(t("{n} credits a round", { n: r.template.rewardCredits })),
+      ),
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        onclick: () => confirm(t("Stop repeating? Rounds already posted stay.")) && act(t("Stop repeating"), () => api(`/v1/recurrences/${r.id}/stop`, {})),
+      }, t("Stop repeating"))),
+    )));
   }
 
   /** Where a mission wants to be seen and, once the person shared where they are, how far that is. */
@@ -792,6 +813,8 @@
     look_again: "Time to look again at {title}. Add a follow-up from its packet in your silo.",
     follow_up_asked: "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.",
     follow_up_listed: "A follow-up to {title} that you asked for is on the market.",
+    recurring_posted: "The next round of your repeating mission “{title}” is posted.",
+    recurring_stopped: "Your repeating mission “{title}” stopped: the next round needs {n} credits. Top up and post it again to carry on.",
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
@@ -1023,6 +1046,7 @@
       if (navigator.onLine && readQueue().some((x) => !x.error)) flushQueue();
       renderSilo();
       renderMissions();
+      renderRecurrences();
       renderPurchases();
       renderCredits();
       renderActivity();
@@ -1153,6 +1177,7 @@
         const days = f.get("deadlineDays");
         const questions = parseQuestions(f.get("questions"));
         const copies = Number(f.get("copies") || 1);
+        const every = f.get("everyDays");
         const area = f.get("missionArea") ? await roughPosition() : null;
         await api("/v1/missions", {
           title: f.get("title"),
@@ -1162,6 +1187,7 @@
           ...(days ? { deadlineDays: Number(days) } : {}),
           ...(questions.length ? { questions } : {}),
           ...(copies > 1 ? { copies } : {}),
+          ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
           ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
         });
         ev.target.reset();

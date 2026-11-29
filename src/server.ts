@@ -238,11 +238,12 @@ export function createHrvstServer(
   const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
   // The web app: GET / and /app/*, signed in with Cumulus ID in the browser.
   const web = createWebApp();
-  // Once a minute: retire expired packets and lapse overdue missions; save only when something changed.
+  // Once a minute: retire expired packets, lapse overdue missions and post repeating missions that fell
+  // due; save only when something changed.
   const sweeper = setInterval(() => {
     try {
       const done = store.sweep();
-      if (done.packetsRetired || done.missionsLapsed || done.reminders) store.save();
+      if (done.packetsRetired || done.missionsLapsed || done.reminders || done.missionsPosted) store.save();
     } catch (error) {
       console.error("HRVST sweep failed:", error);
     }
@@ -546,11 +547,20 @@ export function createHrvstServer(
           ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
           ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
         };
+        const blank = (v: unknown) => v === undefined || v === null || v === "";
+        // A repeating mission comes back as { recurrence, mission }: the first occurrence is posted now.
+        if (!blank(body.everyDays) || !blank(body.times)) {
+          if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
+          const { recurrence, mission } = store.postRecurring(input, Number(body.everyDays), Number(body.times));
+          return saved(201, { recurrence, mission: store.missionFor(mission, actor) });
+        }
         // Several copies come back as { batch, missions }; one stays the mission itself, as before.
         if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
         const missions = store.postMissionBatch(input, copies);
         return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
       }
+
+      if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return saved(200, store.stopRecurring(id, actor));
 
       if (resource === "missions" && id && action === "submission" && req.method === "GET") return json(res, 200, store.submissionPreview(id, actor));
 
