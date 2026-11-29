@@ -101,3 +101,33 @@ test("architect signal requires an owner decision first", () => {
   assert.equal(signal.type, "fault");
   assert.match(signal.goal, /approval/);
 });
+
+test("restricted observations are not sold, and a military site is not tasked", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 500, "top up");
+  const home = store.capture({
+    owner: "cid:field",
+    note: "Kitchen window latch is loose and the room is visible.",
+    placeLabel: "Home",
+    placeClass: "home_interior",
+  });
+  const packet = store.refine(home.id, true).packet!;
+  assert.throws(() => store.decide(packet.id, "list", 40), /not sold/);
+  store.decide(packet.id, "keep");
+  packet.status = "listed";
+  assert.throws(() => store.license(packet.id, "cid:buyer"), /not sold/);
+  assert.equal(store.market().length, 0);
+
+  const mil = store.capture({
+    owner: "cid:field",
+    note: "The gate is closed.",
+    placeLabel: "Range",
+    placeClass: "military",
+  });
+  const military = store.refine(mil.id, true).packet!;
+  store.decide(military.id, "keep");
+  assert.throws(() => store.signalArchitect(military.id), /does not task military/);
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Street", brief: "", rewardCredits: 10, placeClass: "street" });
+  store.claimMission(mission.id, "cid:field");
+  assert.throws(() => store.submitMission(mission.id, military.id), /not sold/);
+});

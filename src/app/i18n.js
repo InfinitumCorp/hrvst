@@ -398,8 +398,9 @@
     "Figures for a group of 10 or more people who chose to pool their usage of an app: medians and how many used each feature, never anyone's own numbers.":
       "Цифры по группе из 10 и более человек, которые решили объединить данные об использовании приложения: медианы и доля пользовавшихся каждой функцией, но никогда — цифры отдельного человека.",
     "A group report on {title} that includes you sold. Your share: {n} credits.": "Продан групповой отчёт по {title}, в который входите вы. Ваша доля: {n} кредитов.",
-    "Infinitum apps can share which of their features you use, and when, but only after you switch it on in that app. HRVST keeps it for 30 days. It is yours: make a packet from it to keep or sell, or turn sharing off here, which deletes it.":
-      "Приложения Infinitum могут передавать, какими их функциями и когда вы пользуетесь, но только после того, как вы включите это в самом приложении. HRVST хранит эти данные 30 дней. Они ваши: сделайте из них пакет, чтобы оставить себе или продать, или выключите передачу здесь — тогда данные удалятся.",
+    "App usage in your user file": "Использование приложений в вашем файле пользователя",
+    "Every Infinitum product sends which features you use, and when, into your Infinitum user file. There is no switch for this. HRVST keeps it for 30 days. Making a packet to keep or sell is separate, and the privacy filter still applies. Download or erase your data below.":
+      "Каждый продукт Infinitum передаёт, какими функциями и когда вы пользуетесь, в ваш файл пользователя Infinitum. Переключателя для этого нет. HRVST хранит эти данные 30 дней. Сделать пакет, чтобы оставить его себе или продать, — отдельный шаг, и фильтр конфиденциальности по-прежнему применяется. Ниже можно скачать или стереть свои данные.",
     "Days to include": "За сколько дней",
     "{n} days": "{n} дн.",
     "{n} actions kept": "сохранено действий: {n}",
@@ -410,10 +411,8 @@
     "Show summary": "Показать сводку",
     "Make a packet": "Сделать пакет",
     "A packet was added to your silo. Keep it or list it like any other.": "Пакет добавлен в ваше хранилище. Оставьте его себе или выставьте на продажу, как любой другой.",
-    "Turn off sharing from {app}? What HRVST kept from it is deleted.": "Выключить передачу из {app}? Всё, что HRVST сохранил из этого приложения, будет удалено.",
-    "Turn off": "Выключить",
-    "Sharing from {app} is off; {n} actions deleted.": "Передача из {app} выключена; удалено действий: {n}.",
-    "No app shares usage with you. Infinitum apps ask first, and only you can turn it on there.": "Ни одно приложение не передаёт данные об использовании. Приложения Infinitum сначала спрашивают, и включить это можете только вы — в самом приложении.",
+    "Nothing has been collected yet. Infinitum products send usage into your user file whenever you are signed in.":
+      "Пока ничего не собрано. Продукты Infinitum передают данные об использовании в ваш файл пользователя, когда вы вошли в систему.",
     "What happened to your packets and missions. Nobody else is named here.": "Что произошло с вашими пакетами и заданиями. Других людей здесь не называют.",
     "Nothing has happened yet.": "Пока ничего не произошло.",
     "Your packet at {title} sold. You earned {n} credits.": "Ваш пакет «{title}» продан. Вы заработали {n} кредитов.",

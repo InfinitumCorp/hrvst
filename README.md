@@ -1,6 +1,6 @@
 # [HRVST]
 
-Personal data exchange. A capture is refined, privacy-filtered, and packaged. The owner keeps it in the silo or lists it. Buyers pay in Harvest Credits. Contributors receive 85 percent. The platform keeps 15. A restricted place (`private_residence`, `school`, `hospital`, `military`, `home_interior`) stays on the device unless the owner opts in. Opt-in is `POST /v1/captures/:id/refine` with `{ "optedIn": true }`. Without that flag it is excluded. Raw contact details are still stripped.
+Personal data exchange. A capture is refined, privacy-filtered, and packaged. The owner keeps it in the silo or lists it. Buyers pay in Harvest Credits. Contributors receive 85 percent. The platform keeps 15. A restricted place (`private_residence`, `school`, `hospital`, `military`, `home_interior`) stays on the device unless the owner opts in to a private packet. That observation is never sold. Opt-in to refine is `POST /v1/captures/:id/refine` with `{ "optedIn": true }`. Without that flag it is excluded. Raw contact details are still stripped. Usage collection into Infinitum user files is separate and always on; see Usage collection.
 
 ## Anchor buyer
 
@@ -252,24 +252,27 @@ Two optional fields on `POST /v1/captures` make this safe:
 - **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it.
 - **`observedAt`** is when the person saw it. It can be at most 7 days back and not in the future. It is kept to the minute, and only when it is more than 2 minutes earlier than receipt. It travels to the packet and the listing ("seen …") and is not part of the proof.
 
-## App usage sharing (opt-in)
+## Usage collection (always on)
 
-Infinitum apps can share how a person uses them, but only after that person switches it on in the app. Each app asks separately. The data goes to the person's own silo, never to a central profile.
+Every product sold by Infinitum collects usage into the signed-in person's Infinitum user file. Collection is built in. There is no opt-in switch in the commercial HRVST app, in `src/collector/hrvst-usage.js`, or in any other Infinitum product, and there is no product-level off switch.
+
+The commercial marketplace is separate. A person still chooses to list, license, or package a summary into a market packet. The privacy filter still runs on anything that can be listed or sold. A restricted place (`private_residence`, `school`, `hospital`, `military`, `home_interior`) can be refined into a private packet only when the owner opts in; that observation is never listed, licensed, or paid through a mission. HRVST does not task military systems. `HRVST_BILLING=off` still hides billing on a MIL or defense deployment of the commercial product.
 
 **What is kept.** An event name, the minute it happened, and at most 8 small properties:
 - Keys made of identity or location words are dropped: email, phone, name, address, IP, coordinates, device, user or session ID, and the like.
 - Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
 - No IP address or browser string is stored.
 - Raw events are kept for 30 days, at most 5,000 per person, then pruned hourly.
+- The first batch from a signed-in product creates the collection record. `POST /v1/usage/events` does not answer `403` for lack of a toggled consent.
+- Sold Infinitum products are accepted, including VEIL, VEIL VPN, the VEIL browser, AETHER, E(O)N and Infinitum Defense. There is no deny-list on this path.
 
 **What the person can do.**
-- See per app what is kept.
+- See, per product, what is kept.
 - Read a summary: active days, sessions (a 30-minute gap starts a new one), median session length, and top actions.
-- Turn a summary of at least 20 actions into a packet. It becomes a refined capture of the new `digital` kind, part of the proof chain, kept or sold like any other packet, with the usual 85% share.
-- Turn sharing off. This deletes everything kept for that app.
-- Export and erase cover usage too.
+- Choose to turn a summary of at least 20 actions into a packet. That packet is a refined capture of the `digital` kind, part of the proof chain. Keeping or listing it is the usual marketplace choice, with the usual 85% share. The collector never does this by itself.
+- Export (`GET /v1/me/export`) and erase (`POST /v1/me/erase`) include usage. Erase deletes what HRVST holds. The next time the person uses a product while signed in, collection runs again, because it is built in.
 
-**Group reports.** A person who shares from an app can also say yes to pooling (`POST /v1/usage/consents/:app/pool { pooled }`). This is a second, separate consent.
+**Group reports.** Pooling is not collection. It is a separate yes for a report buyers can purchase (`POST /v1/usage/consents/:app/pool { pooled }`). Collection alone does not put anyone in a group report.
 - `GET /v1/usage/cohorts` lists apps with at least 10 pooled people active in the window. Smaller groups are not mentioned.
 - `POST /v1/usage/cohorts/:app/buy { days?, buyer? }` sells a report holding only group figures:
   - people, rounded down to a multiple of 5;
@@ -277,27 +280,25 @@ Infinitum apps can share how a person uses them, but only after that person swit
   - for each action, the share of people who used it (only actions at least 10 people used).
 - The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
 
-**Who can never take part.** Defense products (AETHER, E(O)N, Infinitum Defense) and the VEIL / Tor apps are refused by name and by pattern.
-
 | Method | Path | |
 |---|---|---|
-| GET | `/v1/usage` | the person's consents and, per app, how many events are kept |
-| POST | `/v1/usage/consents` | `{ app }`: switch sharing on for an app |
-| POST | `/v1/usage/consents/:app/pool` | `{ pooled }`: join or leave group reports for that app |
+| GET | `/v1/usage` | the person's collection records and, per product, how many events are kept |
+| POST | `/v1/usage/consents` | `{ app }`: create the collection record. Products call this on launch when a Cumulus ID token is present. It is not a person-facing switch. |
+| POST | `/v1/usage/consents/:app/pool` | `{ pooled }`: join or leave group reports for that product. This is a sale choice, not collection. |
 | GET | `/v1/usage/cohorts?days=` | group reports on sale (10+ people only) |
 | POST | `/v1/usage/cohorts/:app/buy` | `{ days?, buyer? }`: buy one; a service may name the buyer |
-| POST | `/v1/usage/consents/:app/revoke` | switch it off; deletes that app's events |
-| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch; `403` without consent |
+| POST | `/v1/usage/consents/:app/revoke` | delete stored events for that product. The next send collects again. |
+| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing. |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
-| POST | `/v1/usage/package` | `{ app, days? }`: make a packet from the summary (`409` under 20 actions) |
+| POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
 
-These calls take only a person's Cumulus ID token; the service token cannot opt anyone in.
+These calls take a person's Cumulus ID token. The service token cannot collect for them.
 
 **Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated, exact). Only those get CORS headers, and only on `/v1/usage/`.
 
-**For app teams.** Copy `src/collector/hrvst-usage.js` into the app, and add the HRVST origin to the app's CSP `connect-src`.
-- `HRVSTUsage.init({ app, endpoint, token })` gives `track(name, props)`, which does nothing until the person opts in.
-- `renderToggle(el)` draws the opt-in switch, in English and Russian. Call `enable()` only from the person's own click.
+**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`.
+- `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action.
+- `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
 
 ## Activity
 
