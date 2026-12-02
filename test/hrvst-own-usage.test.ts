@@ -128,3 +128,31 @@ test("the page carries the usage endpoint and lets the page reach it", async () 
   assert.match(other.csp ?? "", /connect-src 'self' https:\/\/usage\.hrvst\.example;/);
   assert.doesNotMatch(other.html, /\{\{/);
 });
+
+/** Run app.js's reportNativeExits with a stand-in Capacitor bridge (or none). */
+async function nativeExits(capacitor: unknown) {
+  const errors: Array<{ kind: string; details: Record<string, unknown> }> = [];
+  const source = APP.slice(APP.indexOf("function appPlatform"), APP.indexOf("/**", APP.indexOf("function appPlatform")))
+    + APP.slice(APP.indexOf("function reportNativeExits"), APP.indexOf("function setup"));
+  const usage = { error: (kind: string, details: Record<string, unknown>) => errors.push({ kind, details }) };
+  const ctx: Record<string, unknown> = { usage, window: { Capacitor: capacitor } };
+  runInNewContext(`${source}; this.run = reportNativeExits;`, ctx);
+  (ctx.run as () => void)();
+  await new Promise((r) => setImmediate(r));
+  return JSON.parse(JSON.stringify(errors)) as typeof errors;
+}
+
+test("Android crashes and ANRs of earlier runs become error.app events; a browser sends none", async () => {
+  const exits = [{ kind: "crash", native: true, at: 1 }, { kind: "anr", native: false, at: 2 }, { kind: "other" }];
+  const android = { isNativePlatform: () => true, getPlatform: () => "android", Plugins: { HrvstExit: { pending: async () => ({ exits }) } } };
+  assert.deepEqual(await nativeExits(android), [
+    { kind: "crash", details: { fatal: true, code: "native" } },
+    { kind: "anr", details: { fatal: true, code: "java" } },
+  ]);
+  const bridgeOnly = { isNativePlatform: () => true, getPlatform: () => "android", nativePromise: async (p: string, m: string) => (p === "HrvstExit" && m === "pending" ? { exits: [exits[0]] } : {}) };
+  assert.equal((await nativeExits(bridgeOnly)).length, 1);
+  assert.deepEqual(await nativeExits(undefined), []);
+  assert.deepEqual(await nativeExits({ isNativePlatform: () => false }), []);
+  const failing = { isNativePlatform: () => true, getPlatform: () => "ios", nativePromise: async () => { throw new Error("not implemented"); } };
+  assert.deepEqual(await nativeExits(failing), [], "an app without the plugin is quiet");
+});

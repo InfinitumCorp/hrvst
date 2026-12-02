@@ -1135,6 +1135,24 @@
     for (const p of document.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
   }
 
+  /**
+   * In the Android app, crashes and ANRs of earlier runs (HrvstExitPlugin: kind and time only) become
+   * error.app events. A browser, or an app build without the plugin, does nothing.
+   */
+  function reportNativeExits() {
+    const cap = window.Capacitor;
+    if (!usage || !usage.error || !cap || appPlatform() === "web") return;
+    const call = cap.Plugins && cap.Plugins.HrvstExit && typeof cap.Plugins.HrvstExit.pending === "function"
+      ? () => cap.Plugins.HrvstExit.pending()
+      : typeof cap.nativePromise === "function" ? () => cap.nativePromise("HrvstExit", "pending", {}) : null;
+    if (!call) return;
+    Promise.resolve().then(call).then((r) => {
+      for (const exit of (r && Array.isArray(r.exits) ? r.exits : []).slice(0, 5)) {
+        if (exit && (exit.kind === "crash" || exit.kind === "anr")) usage.error(exit.kind, { fatal: true, code: exit.native ? "native" : "java" });
+      }
+    }).catch(() => {});
+  }
+
   function setup() {
     // Collection into the Infinitum user file is built in. It starts once the Cumulus ID token is present.
     // The endpoint is this server's /v1/usage unless the server sets HRVST_USAGE_ENDPOINT (the script's data-endpoint).
@@ -1150,6 +1168,7 @@
       usage.track("app.open", { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}) });
       // UTM tags and the referring site, when the page was opened from a link elsewhere.
       if (usage.campaign) usage.campaign();
+      reportNativeExits();
     }
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
     for (const sel of document.querySelectorAll(".category-select")) {
