@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HrvstError, privacyFilter } from "./domain.ts";
 
 /**
@@ -29,6 +30,10 @@ const EVENT_NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const PROP_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 const MAX_PROPS = 8;
 const MAX_PROP_TEXT = 80;
+/** An idempotency key a product picks for an event or a batch, so a retry is never stored twice. */
+const IDEMPOTENCY_KEY = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
+/** Keys remembered per person; the oldest are forgotten first (they also go with the retention period). */
+export const USAGE_KEYS_PER_PERSON = USAGE_EVENTS_PER_PERSON * 2;
 
 /**
  * Property keys made of any of these words are dropped: they would identify or locate a person.
@@ -98,6 +103,39 @@ export interface UsageOverview {
 export interface UsageState {
   consents: Record<string, UsageConsent[]>;
   events: Record<string, UsageEvent[]>;
+  /** Idempotency keys already taken, per person: "<app>|e:<key>" or "<app>|b:<key>" to the time it was seen (ms). */
+  keys?: Record<string, Record<string, number>>;
+}
+
+/** What a batch did: replays (a known batch key, or a known event key) are counted, never stored. */
+export interface UsageRecordResult {
+  accepted: number;
+  dropped: number;
+  /** Events skipped because their key was already taken. Present only when there were some. */
+  duplicates?: number;
+  /** True when the whole batch was a replay of a batch key already taken. */
+  duplicate?: true;
+}
+
+/**
+ * A checkpoint over a person's events for one app: a SHA-256 digest of the canonical event list
+ * (sorted by time, then name, then properties; property keys sorted), the count and the latest time.
+ * Replaying a batch leaves it unchanged; a new event changes it.
+ */
+export interface UsageCheckpoint {
+  app: string;
+  algorithm: "sha256";
+  events: number;
+  latestAt: string | null;
+  digest: string;
+}
+
+/** A product's idempotency key, or a 400 when it is not a short plain token. */
+export function checkIdempotencyKey(key: unknown): string {
+  if (typeof key !== "string" || !IDEMPOTENCY_KEY.test(key)) {
+    throw new HrvstError("an idempotency key must be 1 to 128 letters, digits, _ . : or -, starting with a letter or digit");
+  }
+  return key;
 }
 
 /**
@@ -138,6 +176,18 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
 export class UsageLedger {
   private consentsBy = new Map<string, Map<string, UsageConsent>>();
   private eventsBy = new Map<string, UsageEvent[]>();
+  private keysBy = new Map<string, Map<string, number>>();
+
+  private keyTaken(cid: string, slot: string): boolean {
+    return this.keysBy.get(cid)?.has(slot) ?? false;
+  }
+
+  private takeKey(cid: string, slot: string, now: number) {
+    const mine = this.keysBy.get(cid) ?? new Map<string, number>();
+    mine.set(slot, now);
+    while (mine.size > USAGE_KEYS_PER_PERSON) mine.delete(mine.keys().next().value!);
+    this.keysBy.set(cid, mine);
+  }
 
   consents(cid: string): UsageConsent[] {
     return [...(this.consentsBy.get(cid)?.values() ?? [])];
@@ -233,6 +283,11 @@ export class UsageLedger {
   /** Turning sharing off deletes everything kept for that app. */
   revoke(cid: string, app: string): { eventsDeleted: number } {
     this.consentsBy.get(cid)?.delete(app);
+    const keys = this.keysBy.get(cid);
+    if (keys) {
+      for (const slot of [...keys.keys()]) if (slot.startsWith(`${app}|`)) keys.delete(slot);
+      if (!keys.size) this.keysBy.delete(cid);
+    }
     const events = this.eventsBy.get(cid) ?? [];
     const kept = events.filter((e) => e.app !== app);
     if (kept.length) this.eventsBy.set(cid, kept);
@@ -244,26 +299,68 @@ export class UsageLedger {
    * Take a batch from a signed-in person's product. The collection record is created on the first
    * batch, so a product does not wait for a toggle. Events with a bad name are dropped. A time
    * more than 7 days old or more than 5 minutes ahead is replaced by now.
+   *
+   * Retries are safe. A batch may carry a `batchKey`: sending the same key again for the same app
+   * stores nothing and answers `{ accepted: 0, duplicate: true }`. Each event may carry its own `key`:
+   * an event whose key was already taken (in this batch or an earlier one) is counted in
+   * `duplicates` and not stored. Keys are remembered for the retention period.
    */
-  record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
+  record(cid: string, app: string, batch: unknown, now = Date.now(), batchKey?: unknown): UsageRecordResult {
     checkApp(app);
-    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    const batchSlot = batchKey === undefined || batchKey === null ? undefined : `${app}|b:${checkIdempotencyKey(batchKey)}`;
+    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    if (batchSlot && this.keyTaken(cid, batchSlot)) return { accepted: 0, dropped: 0, duplicate: true };
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
+    let duplicates = 0;
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      let eventSlot: string | undefined;
+      if (item.key !== undefined && item.key !== null) {
+        if (typeof item.key !== "string" || !IDEMPOTENCY_KEY.test(item.key)) continue;
+        eventSlot = `${app}|e:${item.key}`;
+        if (this.keyTaken(cid, eventSlot)) {
+          duplicates++;
+          continue;
+        }
+        this.takeKey(cid, eventSlot, now);
+      }
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
       const props = cleanProps(item.props);
       events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
       accepted++;
     }
+    if (batchSlot) this.takeKey(cid, batchSlot, now);
     if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
     if (events.length) this.eventsBy.set(cid, events);
-    return { accepted, dropped: batch.length - accepted };
+    return { accepted, dropped: batch.length - accepted - duplicates, ...(duplicates ? { duplicates } : {}) };
+  }
+
+  /** The SHA-256 checkpoint over this person's events for `app` (see UsageCheckpoint). */
+  checkpoint(cid: string, app: string): UsageCheckpoint {
+    checkApp(app);
+    const lines = this.events(cid, app)
+      .map((e) => {
+        const props = e.props ? Object.fromEntries(Object.entries(e.props).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : null;
+        return JSON.stringify([e.at, e.name, props]);
+      })
+      .sort();
+    const hash = createHash("sha256");
+    hash.update(`hrvst-usage-checkpoint/v1\n${app}\n${lines.length}\n`);
+    for (const line of lines) hash.update(`${line}\n`);
+    let latest = -Infinity;
+    for (const e of this.events(cid, app)) latest = Math.max(latest, Date.parse(e.at));
+    return {
+      app,
+      algorithm: "sha256",
+      events: lines.length,
+      latestAt: Number.isFinite(latest) ? new Date(latest).toISOString() : null,
+      digest: hash.digest("hex"),
+    };
   }
 
   /** Forget events older than the retention period. Returns how many went. */
@@ -275,6 +372,10 @@ export class UsageLedger {
       removed += events.length - kept.length;
       if (kept.length) this.eventsBy.set(cid, kept);
       else this.eventsBy.delete(cid);
+    }
+    for (const [cid, keys] of this.keysBy) {
+      for (const [slot, at] of keys) if (at < cutoff) keys.delete(slot);
+      if (!keys.size) this.keysBy.delete(cid);
     }
     return removed;
   }
@@ -347,6 +448,7 @@ export class UsageLedger {
     const events = this.events(cid).length;
     this.consentsBy.delete(cid);
     this.eventsBy.delete(cid);
+    this.keysBy.delete(cid);
     return { consents, events };
   }
 
@@ -354,6 +456,7 @@ export class UsageLedger {
     return {
       consents: Object.fromEntries([...this.consentsBy].map(([cid, m]) => [cid, [...m.values()]])),
       events: Object.fromEntries(this.eventsBy),
+      keys: Object.fromEntries([...this.keysBy].map(([cid, m]) => [cid, Object.fromEntries(m)])),
     };
   }
 
@@ -363,6 +466,7 @@ export class UsageLedger {
       ledger.consentsBy.set(cid, new Map(list.map((c) => [c.app, c])));
     }
     for (const [cid, list] of Object.entries(state?.events ?? {})) ledger.eventsBy.set(cid, list);
+    for (const [cid, keys] of Object.entries(state?.keys ?? {})) ledger.keysBy.set(cid, new Map(Object.entries(keys)));
     return ledger;
   }
 }

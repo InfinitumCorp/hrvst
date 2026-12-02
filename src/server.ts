@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { createCidVerifier, type CidProfile } from "./cid.ts";
+import { adminAddresses, createCidVerifier, isAdmin, type CidProfile } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -103,29 +103,43 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
   return parsed as Record<string, unknown>;
 }
 
-/** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
-type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
+/**
+ * Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves.
+ * An admin is a person whose verified Cumulus ID is the forever admin (william@cumuluscloud.app,
+ * see cid.ts) or an extra admin from HRVST_ADMINS; an admin may also act for a named owner.
+ */
+type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile; admin: boolean };
 
-async function caller(req: IncomingMessage, token: string | undefined, verifyCid: (t: string) => Promise<CidProfile | null>): Promise<Caller | null> {
+async function caller(
+  req: IncomingMessage,
+  token: string | undefined,
+  verifyCid: (t: string) => Promise<CidProfile | null>,
+  admins: Set<string>,
+): Promise<Caller | null> {
   if (!token) return { kind: "service" };
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
   const a = Buffer.from(header);
   const b = Buffer.from(token);
   if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
   const profile = header ? await verifyCid(header) : null;
-  return profile ? { kind: "person", profile } : null;
+  return profile ? { kind: "person", profile, admin: isAdmin(profile, admins) } : null;
 }
 
-/** The owner a call acts for: a person is always their own CID; a service names one. */
+/**
+ * The owner a call acts for: a person is always their own CID; a service names one. An admin names
+ * one like a service does, and is their own CID when they name nobody.
+ */
 function ownerFor(who: Caller, asked: unknown): string {
   if (who.kind === "service") return String(asked ?? "");
-  if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
+  const named = asked !== undefined && asked !== null && asked !== "";
+  if (named && who.admin) return String(asked);
+  if (named && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
   return who.profile.cid;
 }
 
-/** Some routes are for HRVST's own services (the Architect bridge, settlement), never for people. */
+/** Some routes are for HRVST's own services (the Architect bridge, settlement) and admins, never for other people. */
 function serviceOnly(who: Caller) {
-  if (who.kind !== "service") throw new HrvstError("this route is for services", 403);
+  if (who.kind !== "service" && !who.admin) throw new HrvstError("this route is for services", 403);
 }
 
 /** The CID a person acts as; undefined for a service, which may act for anyone. */
@@ -264,6 +278,8 @@ export function createHrvstServer(
   }, 60_000);
   sweeper.unref();
   const corsOrigins = usageOrigins();
+  // The forever admin is always in this set; HRVST_ADMINS may add more (cid.ts).
+  const admins = adminAddresses(options?.env ?? process.env);
   // Once an hour: forget usage events past their retention period.
   const pruner = setInterval(() => {
     try {
@@ -302,7 +318,7 @@ export function createHrvstServer(
         if (req.method === "OPTIONS") {
           res.writeHead(204, {
             "access-control-allow-methods": "GET, POST",
-            "access-control-allow-headers": "authorization, content-type",
+            "access-control-allow-headers": "authorization, content-type, idempotency-key",
             "access-control-max-age": "600",
           });
           return void res.end();
@@ -311,7 +327,7 @@ export function createHrvstServer(
       if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
       if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
-      const who = await caller(req, token, verifyCid);
+      const who = await caller(req, token, verifyCid, admins);
       if (!who) throw new HrvstError("sign in with Cumulus ID, or send the service token", 401);
       const [, resource, id, action] = parts;
       const actor = actorOf(who);
@@ -482,33 +498,46 @@ export function createHrvstServer(
         throw new HrvstError("not found", 404);
       }
       if (resource === "usage") {
-        if (!actor) throw new HrvstError("usage is collected for the person signed in with Cumulus ID", 403);
         const sub = id;
-        if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(actor));
+        const askedOwner = url.searchParams.get("owner") ?? undefined;
+        // The checkpoint: a SHA-256 digest over the person's events for one app, so a product can
+        // confirm its retries landed. A person reads their own; an admin or a service names ?owner=.
+        if (sub === "checkpoint" && !action && req.method === "GET") {
+          const owner = ownerFor(who, askedOwner);
+          if (!owner) throw new HrvstError("owner is required", 400);
+          return json(res, 200, store.usage.checkpoint(owner, checkApp(url.searchParams.get("app"))));
+        }
+        // Everything else is for a person (or an admin acting for one with ?owner=); a service cannot collect.
+        if (!actor) throw new HrvstError("usage is collected for the person signed in with Cumulus ID", 403);
+        const usageOwner = ownerFor(who, askedOwner);
+        if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(usageOwner));
         if (sub === "consents" && req.method === "POST" && !action) {
           const body = await readBody(req);
-          return saved(201, store.usage.grant(actor, checkApp(body.app)));
+          return saved(201, store.usage.grant(usageOwner, checkApp(body.app)));
         }
         if (sub === "consents" && action && parts[4] === "pool" && req.method === "POST") {
           const body = await readBody(req);
-          return saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
+          return saved(200, store.usage.setPooled(usageOwner, checkApp(action), body.pooled === true));
         }
         if (sub === "consents" && action && parts[4] === "revoke" && req.method === "POST") {
-          return saved(200, store.usage.revoke(actor, checkApp(action)));
+          return saved(200, store.usage.revoke(usageOwner, checkApp(action)));
         }
         if (sub === "events" && req.method === "POST") {
           const body = await readBody(req);
-          return saved(202, store.usage.record(actor, checkApp(body.app), body.events));
+          // A retry-safe batch: body.batchKey or the Idempotency-Key header; each event may carry its own key.
+          const header = req.headers["idempotency-key"];
+          const batchKey = body.batchKey ?? (typeof header === "string" && header ? header : undefined);
+          return saved(202, store.usage.record(usageOwner, checkApp(body.app), body.events, Date.now(), batchKey));
         }
         if (sub === "summary" && req.method === "GET") {
           const days = Number(url.searchParams.get("days") ?? 14);
-          return json(res, 200, store.usage.summarise(actor, checkApp(url.searchParams.get("app")), days));
+          return json(res, 200, store.usage.summarise(usageOwner, checkApp(url.searchParams.get("app")), days));
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);
           const days = body.days === undefined ? 14 : Number(body.days);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
-          return saved(201, store.packageUsage(actor, checkApp(body.app), days));
+          return saved(201, store.packageUsage(usageOwner, checkApp(body.app), days));
         }
         throw new HrvstError("not found", 404);
       }
