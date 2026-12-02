@@ -348,3 +348,16 @@ test("tenure: people by days between first and last event, small rows suppressed
   assert.deepEqual(buildReport("tenure", people.slice(0, 2), 14, 0), { suppressed: true });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("activation: people by days to first feature use or never, small rows suppressed", () => {
+  const e = (name: string, at: string): UsageEvent => ({ app: "hrvst", name, at, props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:fast${i}`, [e("app.open", "2026-12-01T09:00:00Z"), e("feature.use", "2026-12-01T09:05:00Z")]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:never${i}`, [e("app.open", "2026-12-01T09:00:00Z")]]);
+  people.push(["cid:late", [e("app.open", "2026-12-01T09:00:00Z"), e("feature.use", "2026-12-20T09:00:00Z")]]);
+  const r = buildReport("activation", people, 30, 0) as any;
+  assert.equal(r.people, 11);
+  assert.deepEqual(r.daysToFirstFeature.map((x: any) => x.key).sort(), ["0 days", "never"]);
+  assert.deepEqual(buildReport("activation", people.slice(0, 2), 30, 0), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
