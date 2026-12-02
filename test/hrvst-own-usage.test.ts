@@ -180,3 +180,21 @@ test("HRVST's own app sends catalogued screen.view, feature.use and app_version"
   assert.match(setup, /app_version: version/);
   assert.equal(validateEvent("app.open", { platform: "web", app_version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version })!.ok, true);
 });
+
+test("the Android app reports its own version, build and install source on app.open; a browser gets null", async () => {
+  const { validateEvent } = await import("../src/harvest-catalog.ts");
+  const info = async (capacitor: unknown) => {
+    const source = APP.slice(APP.indexOf("function appPlatform"), APP.indexOf("/**", APP.indexOf("function appPlatform")))
+      + APP.slice(APP.indexOf("function appInfo"), APP.indexOf("function setup"));
+    const ctx: Record<string, unknown> = { window: { Capacitor: capacitor }, setTimeout };
+    runInNewContext(`${source}; this.run = appInfo;`, ctx);
+    return (ctx.run as () => Promise<unknown>)();
+  };
+  const android = { isNativePlatform: () => true, getPlatform: () => "android", Plugins: { HrvstExit: { info: async () => ({ version: "0.2.0", build: "1", installSource: "sideload" }) } } };
+  assert.deepEqual(await info(android), { version: "0.2.0", build: "1", installSource: "sideload" });
+  assert.equal(await info(undefined), null);
+  assert.equal(await info({ isNativePlatform: () => true, getPlatform: () => "ios", nativePromise: async () => { throw new Error("no plugin"); } }), null);
+  assert.equal(validateEvent("app.open", { platform: "android", os: "android", app_version: "0.2.0", build: "1", install_source: "sideload" })!.ok, true);
+  const setup = APP.slice(APP.indexOf("function setup()"), APP.indexOf("$(\"capture-place\")"));
+  assert.match(setup, /open\.install_source = info\.installSource/);
+});

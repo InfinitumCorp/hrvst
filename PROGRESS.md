@@ -489,6 +489,12 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   on `app.open` (package.json version, written into the page as the collector script's `data-version`).
   No UI change. `test/hrvst-own-usage.test.ts` (+1).
 
+- **Android app version and install source.** `HrvstExitPlugin.info()` returns the installed app's
+  `versionName`, `versionCode` (as `build`) and install source (Google Play, RuStore, AppGallery, Galaxy Store,
+  GetApps, Amazon → `store`; package installer / adb / none → `sideload`; else `unknown`). The Android app's
+  `app.open` waits up to 1.5 s for it; a browser sends the page's version. `versionName` set to 0.2.0 to match.
+  JUnit `HrvstExitPluginTest` (install-source mapping) runs in `testDebugUnitTest`; `hrvst-own-usage` (+1).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

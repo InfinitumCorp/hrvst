@@ -4,6 +4,9 @@ import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.InstallSourceInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Build;
 
 import com.getcapacitor.JSArray;
@@ -56,6 +59,58 @@ public class HrvstExitPlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("exits", exits);
         call.resolve(result);
+    }
+
+    /**
+     * This app's own version, build number and how it was installed (store, sideload or unknown), for the
+     * app.open event's device/app-version telemetry. Nothing about the person or the phone's identity.
+     */
+    @PluginMethod
+    public void info(PluginCall call) {
+        JSObject result = new JSObject();
+        Context ctx = getContext();
+        PackageManager pm = ctx.getPackageManager();
+        try {
+            PackageInfo pkg = pm.getPackageInfo(ctx.getPackageName(), 0);
+            if (pkg.versionName != null) result.put("version", pkg.versionName);
+            long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P ? pkg.getLongVersionCode() : pkg.versionCode;
+            result.put("build", String.valueOf(code));
+        } catch (PackageManager.NameNotFoundException ignored) {
+            // our own package is always found; nothing to add if not
+        }
+        String installer = null;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                InstallSourceInfo source = pm.getInstallSourceInfo(ctx.getPackageName());
+                installer = source.getInstallingPackageName();
+            } else {
+                installer = pm.getInstallerPackageName(ctx.getPackageName());
+            }
+        } catch (Exception ignored) {
+            // unknown
+        }
+        result.put("installSource", installSourceOf(installer));
+        call.resolve(result);
+    }
+
+    /** The installing package, as the catalog's install_source: a known app store, a sideload, or unknown. */
+    static String installSourceOf(String installer) {
+        if (installer == null || installer.isEmpty()) return "sideload";
+        switch (installer) {
+            case "com.android.vending": // Google Play
+            case "ru.vk.store": // RuStore
+            case "com.huawei.appmarket": // AppGallery
+            case "com.sec.android.app.samsungapps": // Galaxy Store
+            case "com.xiaomi.mipicks": // GetApps
+            case "com.amazon.venezia": // Amazon Appstore
+                return "store";
+            case "com.android.packageinstaller":
+            case "com.google.android.packageinstaller":
+            case "com.android.shell": // adb install
+                return "sideload";
+            default:
+                return "unknown";
+        }
     }
 
     private static String kindOf(int reason) {

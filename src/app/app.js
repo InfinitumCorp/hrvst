@@ -1160,6 +1160,20 @@
     }).catch(() => {});
   }
 
+  /** The native app's own version info, or null in a browser, without the plugin, or after 1.5 s. */
+  function appInfo() {
+    const cap = window.Capacitor;
+    if (!cap || appPlatform() === "web") return Promise.resolve(null);
+    const call = cap.Plugins && cap.Plugins.HrvstExit && typeof cap.Plugins.HrvstExit.info === "function"
+      ? () => cap.Plugins.HrvstExit.info()
+      : typeof cap.nativePromise === "function" ? () => cap.nativePromise("HrvstExit", "info", {}) : null;
+    if (!call) return Promise.resolve(null);
+    return Promise.race([
+      Promise.resolve().then(call).catch(() => null),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+  }
+
   function setup() {
     // Collection into the Infinitum user file is built in. It starts once the Cumulus ID token is present.
     // The endpoint is this server's /v1/usage unless the server sets HRVST_USAGE_ENDPOINT (the script's data-endpoint).
@@ -1173,7 +1187,15 @@
         token: () => (window.CumulusID && window.CumulusID.token()) || null,
       });
       const platform = appPlatform();
-      usage.track("app.open", { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}), ...(version ? { app_version: version } : {}) });
+      const open = { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}), ...(version ? { app_version: version } : {}) };
+      // In the Android app, the installed app's own version, build and install source (HrvstExitPlugin.info),
+      // waited for at most 1.5 s; a browser or a build without the plugin sends the page's version.
+      appInfo().then((info) => {
+        if (info && typeof info.version === "string" && /^\d{1,4}(\.\d{1,4}){0,3}$/.test(info.version)) open.app_version = info.version;
+        if (info && typeof info.build === "string" && /^[A-Za-z0-9._-]{1,24}$/.test(info.build)) open.build = info.build;
+        if (info && ["store", "sideload", "unknown"].includes(info.installSource)) open.install_source = info.installSource;
+        usage.track("app.open", open);
+      });
       // UTM tags and the referring site, when the page was opened from a link elsewhere.
       if (usage.campaign) usage.campaign();
       reportNativeExits();
