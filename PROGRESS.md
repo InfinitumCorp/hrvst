@@ -233,6 +233,9 @@ not in this branch are older snapshots that would delete current work. Nothing t
   never 401); the image declares `VOLUME /data`; the data folder is fsynced after the rename (not on Windows).
 - **Waiting submissions.** A submission the buyer leaves for 3 days (contributor unpaid, reward held)
   now reminds the buyer once (`submission_waiting`, in English and Russian); a new submission can remind again.
+- **Activity fairness.** The feed store's 20,000-line cap was shared, so one busy account could push
+  everyone else's notices out; each person now keeps at most their latest 100.
+- **Fuzzed GET routes** too (2,592 requests with odd ids and queries): no 5xx.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
@@ -269,5 +272,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 254/254 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 255/255 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

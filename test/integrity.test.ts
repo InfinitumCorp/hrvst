@@ -299,3 +299,19 @@ test("a submission left waiting 3 days reminds the buyer once; a new submission 
   store.sweep(Date.now() + SUBMISSION_NUDGE_MS + 1000);
   assert.equal(nudges(), 2);
 });
+
+test("one busy account cannot push another person's activity out of the store", async () => {
+  const { ACTIVITY_PER_ACCOUNT } = await import("../src/domain.ts");
+  const store = new HrvstBackend();
+  store.credit("cid:busy", 1_000_000, "top up");
+  store.credit("cid:quiet", 100, "top up");
+  const quiet = store.postMission({ buyer: "cid:quiet", title: "Quiet one", brief: "", rewardCredits: 5, placeClass: "street" });
+  store.claimMission(quiet.id, "cid:field");
+  for (let i = 0; i < ACTIVITY_PER_ACCOUNT * 3; i++) {
+    const m = store.postMission({ buyer: "cid:busy", title: `Busy ${i}`, brief: "", rewardCredits: 5, placeClass: "street" });
+    store.claimMission(m.id, `cid:f${i}`);
+  }
+  assert.equal(store.activity.filter((a) => a.account === "cid:busy").length, ACTIVITY_PER_ACCOUNT);
+  assert.ok(store.activity.some((a) => a.account === "cid:quiet"), "the quiet account keeps its line");
+  assert.equal(store.activity.filter((a) => a.account === "cid:busy").at(-1)!.title, `Busy ${ACTIVITY_PER_ACCOUNT * 3 - 1}`, "the newest are kept");
+});

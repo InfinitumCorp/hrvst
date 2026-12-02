@@ -113,8 +113,10 @@ export interface MarketFilter {
 
 /** Stands in for another person's Cumulus ID in what one person sees. */
 export const ANONYMOUS = "anonymous";
-/** How many activity lines the store keeps in all; a person's board shows their latest 50. */
+/** How many activity lines the store keeps in all (and per person, below); a person's board shows their latest 50. */
 export const ACTIVITY_CAP = 20_000;
+/** And per person, so one very busy account cannot push everyone else's lines out. */
+export const ACTIVITY_PER_ACCOUNT = 100;
 /** Holds mission rewards between posting and acceptance. */
 export const ESCROW = "escrow";
 
@@ -541,6 +543,9 @@ export class HrvstBackend {
   /** Add a line to one person's activity feed. The oldest lines go once the feed store passes its cap. */
   private notify(account: string, kind: ActivityKind, title: string, extra: Pick<Activity, "packetId" | "missionId" | "credits"> = {}) {
     this.activity.push({ id: nid("act"), account, kind, at: iso(), title, ...extra });
+    let mine = 0;
+    for (const a of this.activity) if (a.account === account) mine++;
+    if (mine > ACTIVITY_PER_ACCOUNT) this.activity.splice(this.activity.findIndex((a) => a.account === account), 1);
     if (this.activity.length > ACTIVITY_CAP) this.activity.splice(0, this.activity.length - ACTIVITY_CAP);
   }
 
