@@ -329,6 +329,7 @@ Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets,
 
 ```bash
 npm test
+npm run smoke   # starts the real server on a free port, runs one sale, restarts it, checks it all came back
 HRVST_API_TOKEN=change-me HRVST_DATA_FILE=data/hrvst.json npm start
 ```
 

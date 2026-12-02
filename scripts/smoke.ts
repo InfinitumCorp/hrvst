@@ -1,0 +1,124 @@
+// End-to-end smoke test of the real server process: start it with a throwaway token and data file,
+// run one sale through the API, restart it, and check that everything came back.
+//   npm run smoke            (uses a free port and a temporary folder; leaves nothing behind)
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SERVER = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+const TOKEN = `smoke-${process.pid}-${Date.now()}`;
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as { port: number };
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+function check(condition: unknown, what: string): asserts condition {
+  if (!condition) throw new Error(`smoke failed: ${what}`);
+}
+
+async function start(port: number, dataFile: string): Promise<ChildProcess> {
+  const child = spawn(process.execPath, ["--experimental-strip-types", SERVER], {
+    env: { ...process.env, HRVST_API_TOKEN: TOKEN, HRVST_DATA_FILE: dataFile, PORT: String(port), HRVST_ALLOW_OPEN: "" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let log = "";
+  child.stdout!.on("data", (d) => (log += d));
+  child.stderr!.on("data", (d) => (log += d));
+  for (let i = 0; i < 80; i++) {
+    if (child.exitCode !== null) throw new Error(`server exited early:\n${log}`);
+    try {
+      if ((await fetch(`http://127.0.0.1:${port}/healthz`)).ok) return child;
+    } catch {
+      // not up yet
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  child.kill();
+  throw new Error(`server did not come up:\n${log}`);
+}
+
+async function stop(child: ChildProcess) {
+  if (child.exitCode !== null) return;
+  const done = new Promise((r) => child.once("exit", r));
+  child.kill("SIGTERM");
+  await done;
+}
+
+async function main() {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-smoke-"));
+  const dataFile = join(dir, "hrvst.json");
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const api = async (method: string, path: string, body?: unknown, auth = true) => {
+    const res = await fetch(`${base}${path}`, {
+      method,
+      headers: { ...(auth ? { authorization: `Bearer ${TOKEN}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    let data: any = text;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // CSV and HTML stay text
+    }
+    return { status: res.status, data };
+  };
+  let server = await start(port, dataFile);
+  try {
+    check((await api("GET", "/", undefined, false)).status === 200, "web app is served");
+    check((await api("GET", "/v1/board", undefined, false)).status === 401, "the API needs a token");
+    check((await api("POST", "/v1/credits", { account: "cid:smoke-buyer", credits: 200, reason: "smoke" })).status === 200, "top up");
+    const cap = await api("POST", "/v1/captures", {
+      owner: "cid:smoke-seller",
+      note: "Queue of 12 at till 3, call me on 8 912 345 67 89",
+      placeLabel: "Smoke shop",
+      placeClass: "retail",
+      category: "queue",
+      facts: { people: 12 },
+    });
+    check(cap.status === 201, `capture (${cap.status})`);
+    const refined = await api("POST", `/v1/captures/${cap.data.id}/refine`, {});
+    check(refined.status === 200 && /\[phone\]/.test(refined.data.packet.observation), "the phone number is filtered out");
+    check((await api("POST", `/v1/captures/${cap.data.id}/refine`, {})).status === 409, "a capture is refined once");
+    const packetId = refined.data.packet.id;
+    check((await api("POST", `/v1/packets/${packetId}/decide`, { action: "list", priceCredits: 50 })).status === 200, "list");
+    check((await api("GET", "/v1/market")).data.some((l: { id: string; owner?: string }) => l.id === packetId && !l.owner), "listed without its owner");
+    const grant = await api("POST", `/v1/packets/${packetId}/license`, { licensee: "cid:smoke-buyer" });
+    check(grant.status === 201, `license (${grant.status})`);
+
+    await stop(server);
+    server = await start(port, dataFile);
+
+    const delivery = await api("GET", `/v1/grants/${grant.data.id}`);
+    check(delivery.status === 200 && delivery.data.check === "verified", "the licence survives a restart, with a verified proof");
+    const csv = await api("GET", "/v1/grants/export.csv?licensee=cid:smoke-buyer");
+    check(csv.status === 200 && String(csv.data).includes("Smoke shop"), "purchases as CSV");
+    check((await api("GET", "/v1/proof")).data.ok === true, "the proof chain holds");
+    const board = await api("GET", "/v1/board");
+    const balances = board.data.balances as Record<string, number>;
+    const total = Object.values(balances).reduce((a, b) => a + b, 0);
+    check(total === 200, `credits conserved (total ${total})`);
+    check(balances["cid:smoke-seller"]! + balances.platform! === 50 && balances["cid:smoke-seller"]! >= 42, "the contributor got about 85%");
+    check(existsSync(dataFile), "the data file was written");
+    console.log(`HRVST smoke passed on port ${port}`);
+  } finally {
+    await stop(server);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exit(1);
+});
