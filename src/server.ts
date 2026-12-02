@@ -131,6 +131,31 @@ export function authClientKey(req: IncomingMessage, trustProxy = /^(1|true|on|ye
   return clientAddress(req) ?? "unknown";
 }
 
+/**
+ * Where Stripe may send a person back after Checkout or the billing portal. With HRVST_RETURN_ORIGINS
+ * (comma separated) or HRVST_RETURN_URL set, only those origins are accepted, so HRVST cannot be used to
+ * bounce someone to another site. With neither set, any http(s) address is accepted (development).
+ */
+export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.env): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new HrvstError("returnUrl is required");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
+  const allowed = new Set((env.HRVST_RETURN_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+  if (env.HRVST_RETURN_URL) {
+    try {
+      allowed.add(new URL(env.HRVST_RETURN_URL).origin);
+    } catch {
+      // A malformed HRVST_RETURN_URL adds nothing.
+    }
+  }
+  if (allowed.size && !allowed.has(url.origin)) throw new HrvstError("returnUrl must be on one of HRVST's own sites", 400);
+  return value;
+}
+
 /** A request for the @conjure, @scalvs and @search bridges; an oversized body is a 413, not a 500. */
 async function webRequest(req: IncomingMessage): Promise<Request> {
   try {
@@ -431,8 +456,7 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? "");
-          if (!/^https?:\/\//.test(returnUrl)) throw new HrvstError("returnUrl is required");
+          const returnUrl = checkReturnUrl(String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? ""));
           if (action === "checkout") {
             const planId = String(body.planId ?? "");
             if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));

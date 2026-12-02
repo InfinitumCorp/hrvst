@@ -126,7 +126,9 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     } catch {
       throw new RevenueError("billing is unreachable right now", 502);
     }
-    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } | string };
+    // Anything but a JSON object (null, a list, a number) is treated as an empty answer, never a crash.
+    const parsed: unknown = await res.json().catch(() => ({}));
+    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as { error?: { message?: string; code?: string } | string };
     if (!res.ok) {
       const err = typeof data.error === "object" ? data.error : { message: data.error };
       throw new RevenueError(err?.message || `billing request failed (${res.status})`, res.status >= 500 ? 502 : res.status, err?.code);
@@ -141,7 +143,7 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     },
     async entitlement(token) {
       const e = await call<{ products?: Entitlement[] }>("/v1/me/entitlements", token);
-      return e.products?.find((p) => p.product === PRODUCT) ?? null;
+      return (Array.isArray(e.products) ? e.products : []).find((p) => p && p.product === PRODUCT) ?? null;
     },
     checkout: (token, planId, returnUrl, quantity) =>
       call<{ url: string }>("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),
