@@ -529,6 +529,12 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Android gate (2 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` all BUILD SUCCESSFUL;
   debug APK installed on the connected device, launched, no `FATAL EXCEPTION` in logcat.
 
+### Fourteenth pass (2 Dec 2026, review)
+
+- Re-verified from a clean tree: `typecheck` clean, `npm test` 397/397. AdMob stays on Google TEST IDs (`mobile/admob.json`, `test: true`).
+- Reviewed open `origin/*` branches (`always-on-user-file-collection`, `hrvst-forever-admin-usage`, `hrvst-full-build`, and the old single-feature branches): all are earlier versions of work already on this branch; merging would remove newer code, so nothing was brought in.
+- No product code changed this pass, so the Android gate result from the thirteenth pass stands (nothing to rebuild).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
