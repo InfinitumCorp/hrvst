@@ -206,14 +206,32 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
   let text = raw;
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
-    [/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[email]", "email"],
+    // Email, including addresses in Cyrillic or other scripts (иван@почта.рф).
+    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
+    // Bank accounts: an IBAN (two letters, two check digits, up to 30 more), spaced in fours or not,
+    // that passes the mod-97 check. Before cards and plates, which would take pieces of it.
+    [/(?<![\p{L}\d])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![\p{L}\d])/gu, "[iban]", "bank-account", ibanValid],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    // Russian SNILS (pension number), written 123-456-789 01.
+    [/(?<!\d)\d{3}-\d{3}-\d{3}[ -]\d{2}(?!\d)/g, "[id]", "national-id"],
+    // Russian INN (taxpayer number): 10 or 12 digits whose check digits hold. Before phones.
+    [/(?<!\d)(?:\d{12}|\d{10})(?!\d)/g, "[id]", "national-id", innValid],
+    // Russian passport: series and number, 45 12 345678 or 4512 345678.
+    [/(?<![\d+])(?:\d{2} \d{2}|\d{4}) \d{6}(?!\d)/g, "[id]", "national-id"],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s-]*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, "[phone]", "phone"],
+    // Any other number written with a + country code (+44 20 7946 0958, +380 44 123 4567): 8 to 15 digits.
+    [/(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){1,6}(?!\d)/g, "[phone]", "phone", (m) => {
+      const n = m.replace(/\D/g, "").length;
+      return n >= 8 && n <= 15;
+    }],
     [/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}\b/g, "[phone]", "phone"],
     [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
+    // Social and messenger handles (@ivan_petrov on Telegram, X, Instagram). Infinitum's own @mentions
+    // (@conjure, @search, @scalvs...) name a product, not a person, and stay.
+    [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_@])/gu, "[handle]", "handle", (m) => !PRODUCT_MENTIONS.has(m.slice(1).toLowerCase())],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
@@ -237,6 +255,29 @@ export function isGtin(digits: string): boolean {
   let sum = 0;
   for (let i = digits.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(digits[i]) * w;
   return (10 - (sum % 10)) % 10 === Number(digits[digits.length - 1]);
+}
+
+/** @mentions that call an Infinitum product rather than name a person; the privacy filter leaves them. */
+const PRODUCT_MENTIONS = new Set(["conjure", "search", "scalvs", "scalus", "architect", "hrvst", "harvest", "openclaw"]);
+
+/** The IBAN check: move the first four characters to the end, letters become 10 to 35, and mod 97 is 1. */
+function ibanValid(match: string): boolean {
+  const iban = match.replace(/ /g, "");
+  if (iban.length < 15 || iban.length > 34) return false;
+  let rest = 0;
+  for (const ch of iban.slice(4) + iban.slice(0, 4)) {
+    const digits = /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55);
+    for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
+  }
+  return rest === 1;
+}
+
+/** The check digits of a Russian INN: one for an organisation's 10 digits, two for a person's 12. */
+function innValid(match: string): boolean {
+  const d = match.split("").map(Number);
+  const check = (weights: number[]) => (weights.reduce((sum, w, i) => sum + w * d[i]!, 0) % 11) % 10;
+  if (d.length === 10) return check([2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[9];
+  return check([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[10] && check([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[11];
 }
 
 /** The Luhn checksum that payment card numbers carry; random digit runs fail it nine times in ten. */

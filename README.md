@@ -109,10 +109,12 @@ Every note, text answer and text fact goes through the privacy filter before it 
 
 | What | Becomes |
 |---|---|
-| Email addresses | `[email]` |
+| Email addresses, including ones in Cyrillic (иван@почта.рф) | `[email]` |
+| Bank accounts: an IBAN that passes its mod-97 check | `[iban]` |
 | Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
-| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789 | `[phone]` |
-| US-style ID numbers | `[id]` |
+| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789, and any number with a + country code (+44 20 7946 0958) | `[phone]` |
+| ID numbers: Russian SNILS (112-233-445 95), INN with valid check digits, passport series and number (45 12 345678), US-style SSNs | `[id]` |
+| Messenger and social handles (@ivan_petrov); Infinitum's own @conjure, @search and @scalvs stay | `[handle]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
 
 Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed.

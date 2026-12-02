@@ -168,6 +168,19 @@ encoded the wrong behaviour) before fixing.
   replies read uncapped (1 MB cap), upstream error text shortened.
 - **@scalvs (OpenClaw)**: reply read uncapped (2 MB cap).
 
+### Privacy filter, wider (fifth pass, 2 Dec 2026)
+
+The filter missed personal data common in Russian and international notes. Now also removed:
+- **Emails in any script** (иван@почта.рф); the old rule was ASCII only.
+- **Phones with any + country code** (8 to 15 digits: +44, +49, +380, +375, +86...); only +7 and US
+  shapes were caught before.
+- **Russian ID numbers**: SNILS (123-456-789 01), INN (10 or 12 digits, check digits verified, so
+  ordinary numbers stay), passport series and number.
+- **IBANs** (mod-97 verified), whole, instead of a stray `[plate]` and the digits left behind.
+- **Handles** (@ivan_petrov). Infinitum product mentions (@conjure, @search, @scalvs...) stay.
+
+`test/privacy-intl.test.ts` (6 tests), including counts, prices, times and addresses that must stay.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
