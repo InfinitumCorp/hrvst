@@ -413,7 +413,23 @@ export function devices(people: People, min: number) {
   };
 }
 
-export const REPORTS = ["overview", "funnel", "retention", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices"] as const;
+/** Real time: people and events in the last 5, 15 and 60 minutes, and what the last hour's people did. */
+export function live(people: People, now: number, min: number) {
+  const windows = [5, 15, 60].map((m) => {
+    const from = now - m * 60_000;
+    let who = 0;
+    let events = 0;
+    for (const [, list] of people) {
+      const n = list.filter((e) => t(e) >= from && t(e) <= now + 60_000).length;
+      if (n) { who++; events += n; }
+    }
+    return who >= min ? { minutes: m, people: who, events } : { minutes: m, people: 0, events: 0, suppressed: true };
+  });
+  const hour: People = people.map(([cid, list]) => [cid, list.filter((e) => t(e) >= now - 60 * 60_000)]);
+  return { windows, topEvents: peopleBy(hour, (e) => e.name.replace(/:v\d{1,3}$/, ""), min).slice(0, 15).map(({ key, people: p, events }) => ({ name: key, people: p, events })) };
+}
+
+export const REPORTS = ["overview", "live", "funnel", "retention", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices"] as const;
 export type ReportName = (typeof REPORTS)[number];
 
 export interface ReportParams {
@@ -426,6 +442,7 @@ export interface ReportParams {
 export function buildReport(name: string, people: People, days: number, now: number, params: ReportParams = {}, min = REPORT_MIN_PEOPLE): unknown {
   switch (name) {
     case "overview": return overview(people, min);
+    case "live": return live(people, now, min);
     case "funnel": {
       const within = params.withinMinutes ?? 24 * 60;
       if (!Number.isInteger(within) || within < 1 || within > 30 * 24 * 60) throw new HrvstError("within must be 1 to 43200 minutes");

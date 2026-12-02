@@ -331,7 +331,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 | Method | Path | What |
 |---|---|---|
 | GET | `/v1/harvest` | the report names and the apps with collected events |
-| GET | `/v1/harvest/:report?app=&days=` | `overview`, `funnel` (`steps=a,b[key=value],…&within=` minutes), `retention`, `paths` (`start=`), `features`, `experiments`, `errors`, `performance`, `search`, `navigation`, `attribution`, `devices` |
+| GET | `/v1/harvest/:report?app=&days=` | `overview`, `live` (last 5, 15, 60 minutes), `funnel` (`steps=a,b[key=value],…&within=` minutes), `retention`, `paths` (`start=`), `features`, `experiments`, `errors`, `performance`, `search`, `navigation`, `attribution`, `devices` |
 | GET | `/v1/harvest/:report.csv?app=&days=` | the same report as CSV |
 | GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
 | GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |

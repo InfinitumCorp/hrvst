@@ -101,6 +101,9 @@ test("reports aggregate over people and never show a row smaller than the minimu
   assert.deepEqual(all.attribution.source, [{ value: "newsletter", people: 6 }]);
   assert.deepEqual(all.devices.appVersion, [{ value: "1.2.0", people: 6 }]);
   assert.ok(all.paths.transitions.length > 0);
+  assert.deepEqual(all.live.windows[0], { minutes: 5, people: 0, events: 0, suppressed: true });
+  assert.equal(all.live.windows[2].people, 7);
+  assert.ok(all.live.topEvents.some((e: any) => e.name === "app.open" && e.people === 7));
   assert.throws(() => buildReport("nope", people, 14, now), /unknown report/);
   assert.throws(() => buildReport("funnel", people, 14, now, { steps: "a,b", withinMinutes: 0 }), /within/);
   // Fewer people than the minimum: suppressed, not shown.
