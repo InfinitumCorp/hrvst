@@ -327,7 +327,9 @@ test("a routing note is appended only as a geo annotation", () => {
   assert.ok(packet);
   store.decide(packet.id, "keep");
   const plain = store.signalArchitect(packet.id);
+  store.markDelivered(plain.id);
   const noted = store.signalArchitect(packet.id, undefined, "country US; categories google");
+  store.markDelivered(noted.id);
   const injected = store.signalArchitect(packet.id, undefined, "country US\ninjected");
   assert.equal(noted.goal, `${plain.goal} Geo routing: country US; categories google.`);
   assert.equal(injected.goal, plain.goal);

@@ -1320,6 +1320,9 @@ export class HrvstBackend {
     if (restrictedSalePlace(packet) === "military" || this.captures.get(packet.captureId)?.placeClass === "military") {
       throw new HrvstError("HRVST does not task military systems", 403);
     }
+    if (this.signals.some((sig) => sig.packetId === packet.id && !sig.delivered)) {
+      throw new HrvstError("this packet is already waiting to go to Architect", 409);
+    }
     let goal = `Field observation ${packet.id} at ${packet.placeLabel}: ${packet.observation}. Prepare a service request and stop for approval before any irreversible step.`;
     if (
       routingNote &&
@@ -1430,11 +1433,17 @@ export class HrvstBackend {
     const licensed = this.grants.some((g) => g.packetId === packet.id);
     if (!licensed) {
       packet.observation = "";
+      packet.placeLabel = "deleted";
       delete packet.area;
       delete packet.photo;
       delete packet.facts;
+      delete packet.tags;
     }
     delete packet.remindAt;
+    // A fault report carries the observation in its words. One not yet handed to Architect is withdrawn;
+    // HRVST's copy of one already handed over keeps only which packet it was about.
+    this.signals = this.signals.filter((sig) => sig.packetId !== packet.id || sig.delivered);
+    for (const sig of this.signals) if (sig.packetId === packet.id) sig.goal = `Field observation ${packet.id}: erased by its owner.`;
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
   }

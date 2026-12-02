@@ -225,3 +225,29 @@ test("a packet the buyer already holds cannot be sent to their mission, so they 
   store.claimMission(m3.id, "cid:field");
   assert.equal(store.submitMission(m3.id, other.id, "cid:field").status, "submitted");
 });
+
+test("deleting a packet withdraws its waiting fault report and wipes the words from one already handed over", () => {
+  const store = new HrvstBackend();
+  const a = keptPacket(store, "cid:a", "Gas smell at the corner of Lenina 5.");
+  const b = keptPacket(store, "cid:a", "Loose railing on the footbridge.");
+  store.signalArchitect(a.id, "cid:a");
+  const sent = store.signalArchitect(b.id, "cid:a");
+  store.markDelivered(sent.id, "score-1");
+  store.decide(a.id, "delete", undefined, "cid:a");
+  store.decide(b.id, "delete", undefined, "cid:a");
+  assert.equal(store.signals.length, 1);
+  assert.equal(store.signals[0]!.id, sent.id);
+  assert.doesNotMatch(store.signals[0]!.goal, /railing/);
+  assert.equal(a.placeLabel, "deleted");
+  assert.equal(JSON.stringify(store.snapshot()).includes("Lenina"), false);
+  assert.equal(store.verifyChain().ok, true);
+});
+
+test("a packet already waiting to go to Architect is not queued twice", () => {
+  const store = new HrvstBackend();
+  const p = keptPacket(store, "cid:a");
+  const first = store.signalArchitect(p.id, "cid:a");
+  assert.throws(() => store.signalArchitect(p.id, "cid:a"), (e: Error & { status?: number }) => e.status === 409);
+  store.markDelivered(first.id);
+  assert.ok(store.signalArchitect(p.id, "cid:a"));
+});

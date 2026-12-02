@@ -23,10 +23,10 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/packets/:id/license` | `{ licensee }` |
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
-| POST | `/v1/packets/:id/signal` | queue an Architect fault |
+| POST | `/v1/packets/:id/signal` | queue an Architect fault (one waiting per packet; `409` while one is) |
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed missions without a submission at a time (`409` past that) |
-| POST | `/v1/missions/:id/submit` | `{ packetId }` |
+| POST | `/v1/missions/:id/submit` | `{ packetId }`; not a packet the buyer already holds or has waiting on another of their missions (`409`) |
 | GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation comes with the licence that accepting creates |
 | POST | `/v1/missions/:id/accept` | pays the claimer from escrow |
 | POST | `/v1/missions/:id/cancel` | buyer withdraws an open mission, or one claimed over 7 days ago with no submission; the reward comes back |
@@ -61,7 +61,7 @@ A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: a
 
 ## Your data
 
-- **Delete a packet** (`decide` with `delete`): the capture's note and the packet's observation are wiped; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them. A mission still waiting on that packet reopens with its reward held, and the buyer is told it was given back.
+- **Delete a packet** (`decide` with `delete`): the capture's note and the packet's observation are wiped; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them. A mission still waiting on that packet reopens with its reward held, and the buyer is told it was given back. A fault report for it that has not gone to Architect yet is withdrawn; HRVST's copy of one already handed over keeps only the packet id. A packet that expired can still be deleted.
 - **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON.
 - **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets, cancels the missions you posted that nobody has claimed (reward refunded), and gives back missions you claimed. Licences already sold, your credit balance and the ledger stay.
 
