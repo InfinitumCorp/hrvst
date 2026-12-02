@@ -4,6 +4,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
+import { createServer as createHttpServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkDataFile, listBackups } from "../src/backup.ts";
@@ -11,6 +12,21 @@ import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("../src/server.ts", import.meta.url));
 const TOKEN = `smoke-${process.pid}-${Date.now()}`;
+/** A person's Cumulus ID token, accepted by the stand-in issuer below. */
+const PERSON_TOKEN = `person-${process.pid}-${Date.now()}`;
+const PERSON = "cid:smoke-person";
+
+/** A stand-in Cumulus ID issuer on this machine (http is allowed for localhost only). */
+function startIssuer(): Promise<{ server: Server; url: string }> {
+  const server = createHttpServer((req, res) => {
+    const ok = req.url === "/api/id/userinfo" && req.headers.authorization === `Bearer ${PERSON_TOKEN}`;
+    res.writeHead(ok ? 200 : 401, { "content-type": "application/json" });
+    res.end(JSON.stringify(ok ? { cid: PERSON, username: "smoke" } : { error: "unknown token" }));
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+    resolve({ server, url: `http://127.0.0.1:${(server.address() as { port: number }).port}` });
+  }));
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -27,9 +43,11 @@ function check(condition: unknown, what: string): asserts condition {
   if (!condition) throw new Error(`smoke failed: ${what}`);
 }
 
+let issuerUrl = "";
+
 async function start(port: number, dataFile: string): Promise<ChildProcess> {
   const child = spawn(process.execPath, ["--experimental-strip-types", SERVER], {
-    env: { ...process.env, HRVST_API_TOKEN: TOKEN, HRVST_DATA_FILE: dataFile, PORT: String(port), HRVST_ALLOW_OPEN: "", HRVST_BACKUP_DIR: join(dirname(dataFile), "backups") },
+    env: { ...process.env, CID_ISSUER: issuerUrl, HRVST_USAGE_ENDPOINT: "", HRVST_API_TOKEN: TOKEN, HRVST_DATA_FILE: dataFile, PORT: String(port), HRVST_ALLOW_OPEN: "", HRVST_BACKUP_DIR: join(dirname(dataFile), "backups") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -60,10 +78,13 @@ async function main() {
   const dataFile = join(dir, "hrvst.json");
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const api = async (method: string, path: string, body?: unknown, auth = true) => {
+  const issuer = await startIssuer();
+  issuerUrl = issuer.url;
+  const api = async (method: string, path: string, body?: unknown, auth: boolean | string = true) => {
+    const bearer = auth === true ? TOKEN : auth;
     const res = await fetch(`${base}${path}`, {
       method,
-      headers: { ...(auth ? { authorization: `Bearer ${TOKEN}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { ...(bearer ? { authorization: `Bearer ${bearer}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const text = await res.text();
@@ -98,6 +119,20 @@ async function main() {
     const grant = await api("POST", `/v1/packets/${packetId}/license`, { licensee: "cid:smoke-buyer" });
     check(grant.status === 201, `license (${grant.status})`);
 
+    // Usage collection: HRVST's own app (app "hrvst") and another product send events as a signed-in person.
+    const page = await api("GET", "/", undefined, false);
+    check(/hrvst-usage\.js" data-endpoint=""/.test(String(page.data)), "the page embeds the collector");
+    const collector = await api("GET", "/app/hrvst-usage.js", undefined, false);
+    check(collector.status === 200 && String(collector.data).includes("HRVSTUsage"), "the collector is served");
+    const sent = await api("POST", "/v1/usage/events", {
+      app: "hrvst",
+      events: [{ name: "app.open", props: { platform: "web" } }, { name: "tab.market" }, { name: "do.captures", props: { ok: true, status: 201, firstname: "Ada" } }],
+    }, PERSON_TOKEN);
+    check(sent.status === 202 && sent.data.accepted === 3, `usage events accepted (${sent.status})`);
+    check((await api("POST", "/v1/usage/events", { app: "veil", events: [{ name: "connect" }] }, PERSON_TOKEN)).status === 202, "another product collects too");
+    check((await api("POST", "/v1/usage/events", { app: "hrvst", events: [{ name: "x" }] })).status === 403, "a service cannot collect for a person");
+    check((await api("POST", "/v1/usage/events", { app: "hrvst", events: [] }, "not-a-person")).status === 401, "an unknown token is refused");
+
     await stop(server);
     server = await start(port, dataFile);
 
@@ -119,9 +154,24 @@ async function main() {
     const report = checkDataFile(join(dir, "backups", backups[1]!, "hrvst.json"));
     check(report.ok && report.grants === 1, `the backup checks clean (${report.problems.join("; ")})`);
     check(checkDataFile(dataFile).ok, "the data file checks clean");
+
+    const overview = await api("GET", "/v1/usage", undefined, PERSON_TOKEN);
+    const own = overview.data.apps?.find((a: { app: string }) => a.app === "hrvst");
+    check(own && own.events === 3, "usage survives a restart");
+    const exported = await api("GET", "/v1/me/export", undefined, PERSON_TOKEN);
+    const events = exported.data.usage?.events as Array<{ name: string; props?: Record<string, unknown> }>;
+    check(events?.length === 4, "usage is in the person's export");
+    check(!events.some((e) => e.props && "firstname" in e.props), "identity keys were dropped");
+    const summary = await api("GET", "/v1/usage/summary?app=hrvst&days=7", undefined, PERSON_TOKEN);
+    check(summary.status === 200 && summary.data.events === 3, "usage summary");
+    const erased = await api("POST", "/v1/me/erase", { confirm: "erase" }, PERSON_TOKEN);
+    check(erased.status === 200, `erase (${erased.status})`);
+    const after = await api("GET", "/v1/usage", undefined, PERSON_TOKEN);
+    check(after.data.apps?.length === 0 && after.data.consents?.length === 0, "erase removes all usage");
     console.log(`HRVST smoke passed on port ${port}`);
   } finally {
     await stop(server);
+    await new Promise((r) => issuer.server.close(r));
     rmSync(dir, { recursive: true, force: true });
   }
 }
