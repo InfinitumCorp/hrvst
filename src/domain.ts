@@ -1026,8 +1026,9 @@ export class HrvstBackend {
       if (recurrence.status !== "active" || !recurrence.nextAt || Date.parse(recurrence.nextAt) > now) continue;
       const { template } = recurrence;
       // A sweep that ran late posts one occurrence, not a backlog; the next is a full gap away.
-      let next = Date.parse(recurrence.nextAt) + recurrence.everyDays * DAY_MS;
-      if (next <= now) next = now + recurrence.everyDays * DAY_MS;
+      // Posted more than an hour late: the next round is a full gap from now, so this one keeps its whole window.
+      const due = Date.parse(recurrence.nextAt);
+      const next = (now - due > 60 * 60_000 ? now : due) + recurrence.everyDays * DAY_MS;
       let mission: Mission;
       try {
         mission = this.postMission({ buyer: recurrence.buyer, ...template }, now);
@@ -1220,9 +1221,11 @@ export class HrvstBackend {
       throw new HrvstError("licensee already holds this packet", 409);
     }
     for (const m of this.missions.values()) {
-      if (m.buyer === licensee && m.status === "submitted" && m.packetId === packet.id) {
+      if (m.buyer !== licensee) continue;
+      if (m.status === "submitted" && m.packetId === packet.id) {
         throw new HrvstError("this packet was sent for one of your missions; accept or turn it down there", 409);
       }
+      if (m.rejectedPackets?.includes(packet.id)) throw new HrvstError("you turned this packet down for one of your missions", 409);
     }
     if (new Date(packet.expiresAt).getTime() < Date.now()) {
       packet.status = "retired";
@@ -1459,21 +1462,21 @@ export class HrvstBackend {
   missionFor(mission: Mission, cid?: string): Mission {
     if (cid === undefined) return mission;
     const hide = (who: string) => (who === cid ? who : ANONYMOUS);
-    const { answers, packetId, rejectedPackets, ...rest } = mission;
+    const { answers, packetId, rejectedPackets: _rejected, ...rest } = mission;
     // Answers are part of what the buyer pays for: the claimer sees their own, the buyer only after accepting.
     const seesAnswers = answers && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
     // Which packet was sent is part of it too: with the id a buyer could buy a listed packet cheaply in the
     // market and then turn the submission down. The claimer sees their own; the buyer after accepting.
     const seesPacket = packetId && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
-    // Turned-down packets are the buyer's business; anyone else could tie them to market listings.
-    const seesRejected = rejectedPackets && mission.buyer === cid;
-    return {
+    // Turned-down packet ids stay with HRVST: anyone else could tie them to market listings, and the buyer
+    // could buy the one they just turned down for its listing price. The preview carries the count.
+    // (A service sees the whole mission above.)
+        return {
       ...rest,
       buyer: hide(mission.buyer),
       ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}),
       ...(seesAnswers ? { answers } : {}),
       ...(seesPacket ? { packetId } : {}),
-      ...(seesRejected ? { rejectedPackets } : {}),
     };
   }
 
@@ -1634,11 +1637,14 @@ export class HrvstBackend {
     const ids = new Set(packets.map((p) => p.id));
     for (const sale of this.summarySales) {
       if (sale.buyer !== buyer || sale.category !== category) continue;
-      let differ = 0;
-      for (const id of sale.packets) if (!ids.has(id)) differ++;
+      // Counted overall and per field (only packets that answered it), since a field's figures could be
+      // subtracted even when other packets pad the overall difference.
       const before = new Set(sale.packets);
-      for (const id of ids) if (!before.has(id)) differ++;
-      if (differ > 0 && differ < SUMMARY_MIN_PACKETS) {
+      const changed = [...sale.packets.filter((id) => !ids.has(id)), ...[...ids].filter((id) => !before.has(id))]
+        .map((id) => this.packets.get(id)).filter((p): p is Packet => Boolean(p));
+      const counts = [changed.length, ...(CHECKLISTS[category] ?? []).map((f) => changed.filter((p) => p.facts?.[f.key] !== undefined).length)];
+      const differ = counts.find((n) => n > 0 && n < SUMMARY_MIN_PACKETS);
+      if (differ !== undefined) {
         throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet(s); widen or narrow the search so at least ${SUMMARY_MIN_PACKETS} differ`, 409);
       }
     }
@@ -1756,6 +1762,8 @@ export class HrvstBackend {
       }
     }
     this.activity = this.activity.filter((a) => a.account !== cid);
+    this.summarySales = this.summarySales.filter((s) => s.buyer !== cid);
+    this.cohortSales = this.cohortSales.filter((s) => s.buyer !== cid);
     this.usage.erase(cid);
     return { captures, packets, missionsCancelled, missionsReleased };
   }
@@ -1794,15 +1802,15 @@ export class HrvstBackend {
     return this.chainWalk.report;
   }
 
-  /**
-   * The last walk of the chain, kept until a packet is made or erased. Collecting a licence would
-   * otherwise walk every packet. verifyChain() always walks afresh and refreshes this.
-   */
   /** The last walk of the proof chain, redone only after a packet is made or erased. */
   chainReport(): ChainReport {
     return this.cachedChain().report;
   }
 
+  /**
+   * The last walk of the chain, kept until a packet is made or erased. Collecting a licence would
+   * otherwise walk every packet. verifyChain() always walks afresh and refreshes this.
+   */
   private chainWalk?: { report: ChainReport; sealed: Set<string> };
   private cachedChain(): { report: ChainReport; sealed: Set<string> } {
     return (this.chainWalk ??= this.walkChain());

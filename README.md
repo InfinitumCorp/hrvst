@@ -27,7 +27,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed missions without a submission at a time (`409` past that) |
 | POST | `/v1/missions/:id/submit` | `{ packetId }`; not a packet the buyer already holds or has waiting on another of their missions (`409`) |
-| GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation, and which packet it is, come with the licence that accepting creates. Until then the buyer cannot license that packet from the market either (`409`), and turned-down packet ids are shown to the buyer only |
+| GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation, and which packet it is, come with the licence that accepting creates. Until then the buyer cannot license that packet from the market either (`409`), and turned-down packet ids are shown to nobody (the preview counts them); a buyer cannot license a packet they turned down |
 | POST | `/v1/missions/:id/accept` | pays the claimer from escrow |
 | POST | `/v1/missions/:id/cancel` | buyer withdraws an open mission, or one claimed over 7 days ago with no submission; the reward comes back |
 | POST | `/v1/missions/:id/release` | claimer gives the mission back |
@@ -144,9 +144,9 @@ A capture or follow-up sends the answers as `facts: { field: value }`.
 
 A buyer can buy figures over many listed packets instead of reading them one by one, for example the median queue at supermarkets near them this week. A summary covers one category with a checklist and takes the same search parameters as the market (`q`, `tag`, `minSeverity`, `near` and `within`, `barcode`).
 - **Offer.** `GET /v1/summaries?category=queue&...` is free. It says how many packets and people it would cover, how many answered each field, and the price, with no figures.
-- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max (the lowest and highest values at least two people reached, so a lone outlier never shows); yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
+- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max (each person counts once, by the median of their answers, and the lowest and highest person are left out, so no one person's extreme shows; min and max never cross the median); yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
 - **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times, or by fewer than 3 people, shows only its count.
-- **No subtracting.** A buyer cannot buy a summary whose packets differ from one they bought in the last 30 days by 1 to 4 packets (`409`); the difference would give those packets' answers. The same pool again, or one that differs by 5 or more, is fine. The newest 500 packets count, never the buyer's own.
+- **No subtracting.** A buyer cannot buy a summary whose packets differ from one they bought in the last 30 days by 1 to 4 packets, overall or among the packets that answered any one field (`409`); the difference would give those packets' answers. Erasing an account drops the sale records that name it. The same pool again, or one that differs by 5 or more, is fine. The newest 500 packets count, never the buyer's own.
 - **Payment.** The price is 4 credits per packet. After the platform fee (15%), all the rest goes to the packets' owners, an equal share per packet (credits left over from the split go to some of them, never to the platform) and an Activity line, without learning who bought.
 
 ### Purchases as CSV
@@ -181,7 +181,7 @@ Without `copies`, or with `copies: 1`, the endpoint answers with the single miss
 A buyer can ask for the same observation again and again, for example the queue at one supermarket every week for 8 weeks. Send `everyDays` (1 to 30) and `times` (2 to 12) with `POST /v1/missions`. The answer is `{ recurrence, mission }`, and the first round is posted straight away.
 
 - The sweep posts each later round when it falls due. Each round is an ordinary mission with its own held reward, for one person at a time, and is marked `series: { id, index, size }`.
-- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one.
+- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one. A round the sweep posts more than an hour late keeps its whole window, and the next round is a full gap after it.
 - The buyer pays only for rounds that were actually posted, and at most one reward per round is held at a time.
 - If the buyer cannot cover a round when it falls due, the repeating mission stops and the buyer hears how much was needed (`recurring_stopped`). Each posted round shows up in their Activity (`recurring_posted`).
 - A sweep that ran late posts one round, not a backlog.
@@ -340,7 +340,7 @@ Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets,
 
 ### Backups and checking a data file
 
-Set `HRVST_BACKUP_DIR` (with `HRVST_DATA_FILE`) and the server copies the data file and its photos into a new folder there at start and every `HRVST_BACKUP_HOURS` (1 to 168, default 6), keeping the newest `HRVST_BACKUP_KEEP` (default 28, a week at the default interval). Each backup, `hrvst-<UTC time>/`, is itself a complete data file location: to restore, stop the server and copy its contents back over the data file and `<data file>.photos/` (or point `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked where the disk allows it. A backup is built under a `.partial` name and renamed when complete. Backups hold personal data too: keep them on the same encrypted disk, and note that something erased stays in backups until they age out (at most `HOURS × KEEP`). Off unless the folder is set.
+Set `HRVST_BACKUP_DIR` (with `HRVST_DATA_FILE`) and the server copies the data file and its photos into a new folder there at start and every `HRVST_BACKUP_HOURS` (1 to 168, default 6), keeping the newest `HRVST_BACKUP_KEEP` (default 28, a week at the default interval). Each backup, `hrvst-<UTC time>/`, is itself a complete data file location: to restore, stop the server and copy its contents back over the data file and `<data file>.photos/` (or point `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked where the disk allows it. A backup is built under a `.partial` name and renamed when complete. Backups hold personal data too: keep them on the same encrypted disk, and note that something erased stays in backups until they age out, so `HOURS × KEEP` may cover at most 30 days (the server refuses to start otherwise). Off unless the folder is set.
 
 - `npm run check -- <data file>` reads a data file (or a backup) without changing anything, and exits non-zero if a photo it names is missing, the proof chain does not hold, or the credits do not add up.
 - `npm run backup -- <data file> <backup dir> [keep]` takes one backup, for example from a cron job on a host where the server runs without `HRVST_BACKUP_DIR`.

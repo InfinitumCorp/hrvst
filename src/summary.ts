@@ -20,9 +20,12 @@ export interface FieldSummary {
    */
   answered: number;
   median?: number;
-  /** The lowest value at least two people reached (their answer or one below it), so no lone outlier shows. */
+  /**
+   * A low figure that is never one person's extreme: each person counts once (their own median), and
+   * the lowest person is left out. Never above the median.
+   */
   min?: number;
-  /** The highest value at least two people reached. */
+  /** The same from the top: the second-highest person's median, never below the median. */
   max?: number;
   /** yesno: the share that said yes, 0 to 1, two decimals. */
   yesShare?: number;
@@ -50,17 +53,14 @@ function median(values: number[]): number {
 }
 
 /**
- * Walking from the lowest value up (dir 1) or the highest down (dir -1), the first value by which two
- * different people have answered: an extreme only one person gave never shows.
+ * One value per person (the median of their answers), then the second-lowest and second-highest of
+ * those: the extremes a single person gave never show. Needs at least 3 people (the field minimum).
  */
-function reachedByTwo(answers: Array<{ owner: string; value: number }>, dir: 1 | -1): number {
-  const sorted = [...answers].sort((a, b) => dir * (a.value - b.value));
-  const owners = new Set<string>();
-  for (const a of sorted) {
-    owners.add(a.owner);
-    if (owners.size >= 2) return a.value;
-  }
-  return sorted[sorted.length - 1]!.value;
+function trimmedRange(answers: Array<{ owner: string; value: number }>): { low: number; high: number } {
+  const byOwner = new Map<string, number[]>();
+  for (const a of answers) byOwner.set(a.owner, [...(byOwner.get(a.owner) ?? []), a.value]);
+  const people = [...byOwner.values()].map((v) => median(v)).sort((a, b) => a - b);
+  return { low: people[1] ?? people[0]!, high: people[people.length - 2] ?? people[people.length - 1]! };
 }
 
 export function summarise(category: Category, packets: Packet[]): FactSummary {
@@ -79,7 +79,9 @@ export function summarise(category: Category, packets: Packet[]): FactSummary {
       if (values.length < SUMMARY_MIN_PACKETS || new Set(answers.map((a) => a.owner)).size < SUMMARY_MIN_PEOPLE) return out;
       if (f.kind === "number") {
         const nums = answers as Array<{ owner: string; value: number }>;
-        return { ...out, median: median(nums.map((a) => a.value)), min: reachedByTwo(nums, 1), max: reachedByTwo(nums, -1) };
+        const mid = median(nums.map((a) => a.value));
+        const perPerson = trimmedRange(nums);
+        return { ...out, median: mid, min: Math.min(perPerson.low, mid), max: Math.max(perPerson.high, mid) };
       }
       if (f.kind === "yesno") return { ...out, yesShare: Math.round((values.filter((v) => v === true).length / values.length) * 100) / 100 };
       const options: Record<string, number> = {};

@@ -124,3 +124,12 @@ test("the command line checks a data file and makes a backup", () => withDir((di
   assert.equal(run("check", join(dir, "bad.json")).status, 1);
   assert.equal(run("nonsense").status, 2);
 }));
+
+test("backups sort same-second counters as numbers, and cannot keep erased data past 30 days", () => withDir((dir) => {
+  const file = join(dir, "hrvst.json");
+  sample(file);
+  const at = new Date("2026-12-02T10:00:00Z");
+  for (let i = 0; i < 11; i++) backupDataFile(file, join(dir, "b"), 3, at);
+  assert.deepEqual(listBackups(join(dir, "b")), ["hrvst-20261202T100000Z-9", "hrvst-20261202T100000Z-10", "hrvst-20261202T100000Z-11"]);
+  assert.throws(() => backupSchedule({ HRVST_BACKUP_DIR: "/b", HRVST_BACKUP_HOURS: "24", HRVST_BACKUP_KEEP: "31" }), /at most 720/);
+}));

@@ -282,6 +282,14 @@ collection work is already in via #44; the rest are older work-in-progress snaps
   token that expired while the page was open now ends the session like a 401 (the capture is kept first).
   "Download as CSV" ends the session on 401 and shows the server's message. "deleted" place labels and the
   category in "summary sold" are shown in the page's language. Checked live with Playwright.
+- **Review of this pass's own changes** (code-review, medium) found eight issues, all fixed: a buyer could
+  reject a submission, read its id from `rejectedPackets` and buy it cheaply (ids now shown to nobody, and
+  licensing a packet you turned down is refused); summary min could exceed the median (now per-person
+  medians, second-lowest/second-highest, clamped around the median); differencing was counted over whole
+  packets, not per field (now both); backups could keep erased data for months (`HOURS × KEEP` ≤ 30 days);
+  same-second backup counters sorted as text and were reused after pruning; a late recurring round could
+  be cut short (a late post now restarts the schedule from now); erase now drops sale records naming the
+  person; two misplaced doc comments.
 - Measured at 20,000 packets / 30,000 ledger lines: a person's board 2–3 ms, market 26 ms, export 5 ms
   (no photos), full serialise 110 ms (one per group commit).
 
@@ -318,5 +326,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 288/288 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 292/292 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

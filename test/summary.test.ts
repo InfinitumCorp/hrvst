@@ -19,8 +19,9 @@ test("summarise: medians, ranges and counts; figures only for fields enough pack
   const sum = summarise("queue", ps);
   assert.deepEqual([sum.packets, sum.contributors], [5, 3]);
   const people = sum.fields.find((f) => f.key === "people")!;
-  // p0 answered 3 and 5, p1 9 and 7, p2 14: the extremes only one person reached (3, 5; 14) never show.
-  assert.deepEqual([people.answered, people.median, people.min, people.max], [5, 7, 7, 9]);
+  // Per person p0 4, p1 8, p2 14: the lowest and highest person are left out (8, 8), then kept on the
+  // right side of the median (7), so neither 3 nor 14 shows.
+  assert.deepEqual([people.answered, people.median, people.min, people.max], [5, 7, 7, 8]);
   const wait = sum.fields.find((f) => f.key === "waitMinutes")!;
   assert.deepEqual(wait, { key: "waitMinutes", kind: "number", answered: 2 }, "two answers: no figures");
 

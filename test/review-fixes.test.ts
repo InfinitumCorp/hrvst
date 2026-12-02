@@ -10,7 +10,11 @@ test("a repeating mission posted late still lapses before the next round: one re
   const t0 = Date.now();
   const { recurrence } = s.postRecurring({ buyer: "cid:buyer", title: "Queue", brief: "", rewardCredits: 10, placeClass: "retail" }, 7, 4, t0);
   s.sweep(t0 + 10 * DAY);
+  // Posted three days late: the next round is a full gap from then, and this one keeps its whole week.
   s.sweep(t0 + 14 * DAY + 60_000);
+  assert.equal(recurrence.missionIds.length, 2);
+  assert.equal(s.missions.get(recurrence.missionIds[1]!)!.status, "open");
+  s.sweep(t0 + 17 * DAY + 60_000);
   const rounds = recurrence.missionIds.map((id) => s.missions.get(id)!);
   assert.equal(rounds.length, 3);
   assert.deepEqual(rounds.map((m) => m.status), ["cancelled", "cancelled", "open"]);
@@ -82,4 +86,33 @@ test("asking for a follow-up is answered when the owner follows up a later packe
   s.decide(c.id, "list", 20);
   assert.ok(s.snapshotFor("cid:buyer").activity.some((x) => x.kind === "follow_up_listed"));
   assert.equal(s.grants.find((g) => g.id === grant.id)!.followUpAskedAt, undefined);
+});
+
+test("summary min and max stay in order around the median when one person gave many answers", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 1000, "top up");
+  for (const n of [1, 2, 3, 4, 5]) queue(s, "cid:a", { people: n });
+  queue(s, "cid:b", { people: 100 });
+  queue(s, "cid:c", { people: 100 });
+  const f = s.buySummary({ category: "queue" }, "cid:buyer").summary.fields.find((x) => x.key === "people")!;
+  assert.ok(f.min! <= f.median! && f.median! <= f.max!, JSON.stringify(f));
+});
+
+test("padding with packets that do not answer a field does not let two summaries be subtracted", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < 6; i++) queue(s, `cid:c${i}`, { people: 2 + i, waitMinutes: 3 + i }, ["base"]);
+  s.buySummary({ category: "queue", tag: "base" }, "cid:buyer");
+  for (let i = 0; i < 4; i++) queue(s, `cid:pad${i}`, { people: 3 });
+  queue(s, "cid:target", { people: 4, waitMinutes: 40 });
+  assert.throws(() => s.buySummary({ category: "queue" }, "cid:buyer"), /differs from one you bought recently by only 1/);
+});
+
+test("erasing an account drops the sale records that name it", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 1000, "top up");
+  for (let i = 0; i < 5; i++) queue(s, `cid:c${i}`, { people: 2 + i });
+  s.buySummary({ category: "queue" }, "cid:buyer");
+  s.eraseAccount("cid:buyer");
+  assert.equal(s.summarySales.length, 0);
 });

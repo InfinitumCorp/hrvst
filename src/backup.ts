@@ -24,7 +24,16 @@ function stamp(now: Date): string {
 /** The finished backups in `dir`, oldest first. */
 export function listBackups(dir: string): string[] {
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((name) => STAMP.test(name)).sort();
+  // By time, then by the same-second counter as a number (so -10 comes after -2).
+  const order = (name: string) => {
+    const m = /^hrvst-(\d{8}T\d{6}Z)(?:-(\d+))?$/.exec(name)!;
+    return [m[1]!, Number(m[2] ?? 1)] as const;
+  };
+  return readdirSync(dir).filter((name) => STAMP.test(name)).sort((a, b) => {
+    const [ta, na] = order(a);
+    const [tb, nb] = order(b);
+    return ta < tb ? -1 : ta > tb ? 1 : na - nb;
+  });
 }
 
 /**
@@ -37,8 +46,14 @@ export function backupDataFile(file: string, dir: string, keep: number, now = ne
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   // Leftovers from a backup cut short.
   for (const name of readdirSync(dir)) if (name.endsWith(".partial")) rmSync(join(dir, name), { recursive: true, force: true });
-  let name = `${BACKUP_PREFIX}${stamp(now)}`;
-  for (let n = 2; existsSync(join(dir, name)); n++) name = `${BACKUP_PREFIX}${stamp(now)}-${n}`;
+  // Several in one second get a counter one past the highest used, so later always sorts after earlier.
+  const base = `${BACKUP_PREFIX}${stamp(now)}`;
+  let last = 0;
+  for (const other of listBackups(dir)) {
+    if (other === base) last = Math.max(last, 1);
+    else if (other.startsWith(`${base}-`)) last = Math.max(last, Number(other.slice(base.length + 1)));
+  }
+  const name = last ? `${base}-${last + 1}` : base;
   const part = join(dir, `${name}.partial`);
   mkdirSync(part, { mode: 0o700 });
   const target = join(part, basename(file));

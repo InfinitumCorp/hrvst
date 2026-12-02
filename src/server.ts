@@ -912,16 +912,24 @@ export function createHrvstServer(
  */
 export type StartupCheck = { ok: true; warn?: string } | { ok: false; error: string };
 
-/** Without HRVST_DATA_FILE everything lives in memory (with demo data) and is gone on restart. */
 /**
  * Backups: HRVST_BACKUP_DIR turns them on (with a data file), every HRVST_BACKUP_HOURS (1 to 168,
- * default 6), keeping the newest HRVST_BACKUP_KEEP (1 to 1000, default 28). Off without a folder.
+ * default 6), keeping the newest HRVST_BACKUP_KEEP (default 28). Off without a folder. Erased data stays
+ * in backups until they age out, so hours × keep may cover at most BACKUP_MAX_DAYS.
  */
+export const BACKUP_MAX_DAYS = 30;
 export function backupSchedule(env: NodeJS.ProcessEnv = process.env): { dir: string; hours: number; keep: number } | null {
   const dir = env.HRVST_BACKUP_DIR?.trim();
   if (!dir) return null;
-  return { dir, hours: envInt(env, "HRVST_BACKUP_HOURS", 6, 1, 168), keep: envInt(env, "HRVST_BACKUP_KEEP", 28, 1, 1000) };
+  const hours = envInt(env, "HRVST_BACKUP_HOURS", 6, 1, 168);
+  const keep = envInt(env, "HRVST_BACKUP_KEEP", 28, 1, 1000);
+  if (hours * keep > BACKUP_MAX_DAYS * 24) {
+    throw new Error(`HRVST_BACKUP_HOURS × HRVST_BACKUP_KEEP covers ${hours * keep} hours; at most ${BACKUP_MAX_DAYS * 24}, since erased data stays in backups that long`);
+  }
+  return { dir, hours, keep };
 }
+
+/** Without HRVST_DATA_FILE everything lives in memory (with demo data) and is gone on restart. */
 
 export function startupStorageWarning(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if ((env.HRVST_DATA_FILE ?? "").trim()) return undefined;

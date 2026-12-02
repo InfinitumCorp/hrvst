@@ -57,10 +57,12 @@ test("a packet that expires while its submission waits reopens the mission; it c
   assert.equal(store.verifyLedger().ok, true);
 });
 
-test("turned-down packets are shown to the buyer only", () => {
+test("turned-down packet ids are shown to nobody, and the buyer cannot buy the one they turned down", () => {
   const { store, mission, packet } = setup();
   store.rejectMission(mission.id, "cid:buyer");
-  assert.deepEqual(mine(store, "cid:buyer", mission.id).rejectedPackets, [packet.id]);
+  assert.equal(mine(store, "cid:buyer", mission.id).rejectedPackets, undefined);
+  assert.throws(() => store.license(packet.id, "cid:buyer"), /turned this packet down/);
+  assert.equal(store.balance("cid:alice"), 0);
   assert.equal(mine(store, "cid:bob", mission.id).rejectedPackets, undefined);
   assert.equal(mine(store, "cid:alice", mission.id).rejectedPackets, undefined);
 });
