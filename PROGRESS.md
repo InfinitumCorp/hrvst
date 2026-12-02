@@ -368,6 +368,11 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
   `500` (or drops the connection if a reply was already under way) for anything that still escapes.
   `test/request-target.test.ts` sends raw malformed targets and checks the server still answers.
 
+- **API fuzz.** `test/api-fuzz.test.ts` sends 1,500 seeded random requests (type-confused JSON, broken JSON,
+  odd strings, real and made-up ids, random query filters) to every route as the service and as two people,
+  and fails on any `5xx` or if the server stops answering. 9,000 requests over three seeds: no `5xx`
+  (`HRVST_FUZZ_SEED`, `HRVST_FUZZ_RUNS` and `HRVST_FUZZ_VERBOSE` widen a run).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
