@@ -363,7 +363,23 @@ function nearFilter(params: URLSearchParams, num: (name: string, min: number, ma
  * HRVST_USAGE_ORIGINS (comma separated, exact) get CORS headers, and only on /v1/usage/ paths.
  */
 export function usageOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  return new Set((env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+  const out = new Set<string>();
+  for (const raw of (env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim()).filter(Boolean)) {
+    // Compared as the browser sends Origin: lower-case host, default port dropped, IDN as punycode.
+    let u: URL;
+    try {
+      u = new URL(raw);
+    } catch {
+      throw new Error(`HRVST_USAGE_ORIGINS: "${raw.slice(0, 80)}" is not an origin such as https://veil.example`);
+    }
+    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+    if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error(`HRVST_USAGE_ORIGINS: ${u.origin} must use https`);
+    if (u.username || u.password || u.search || u.hash || (u.pathname !== "/" && u.pathname !== "")) {
+      throw new Error(`HRVST_USAGE_ORIGINS: "${raw.slice(0, 80)}" must be an origin only, with no path, query or user name`);
+    }
+    out.add(u.origin);
+  }
+  return out;
 }
 
 /** thread=<packet id>: every listed packet in that line of observations. */
@@ -1022,6 +1038,7 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     if (billingEnabled() && process.env.REVENUE_URL) checkRevenueUrl(process.env.REVENUE_URL);
     if (process.env.CID_ISSUER) checkSecureBase(process.env.CID_ISSUER, "CID_ISSUER");
     checkUsageEndpoint(process.env.HRVST_USAGE_ENDPOINT);
+    usageOrigins(process.env);
   } catch (error) {
     console.error(`HRVST refused to start: ${error instanceof Error ? error.message : "bad setting"}`);
     process.exit(1);

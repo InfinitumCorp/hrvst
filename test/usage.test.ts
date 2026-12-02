@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { checkApp, cleanProps, UsageLedger, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
-import { createHrvstServer } from "../src/server.ts";
+import { createHrvstServer, usageOrigins } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -101,6 +101,19 @@ test("one busy app cannot push another app's usage out of the user file", () => 
   }
   assert.equal(v.events("cid:bo", "a-app").length, USAGE_EVENTS_PER_PERSON / 2);
   assert.equal(v.events("cid:bo", "b-app").length, USAGE_EVENTS_PER_PERSON / 2);
+});
+
+test("HRVST_USAGE_ORIGINS entries are compared as origins and bad ones are refused", () => {
+  assert.deepEqual([...usageOrigins({ HRVST_USAGE_ORIGINS: " https://Notes.CumulusCloud.app/ , https://veil.example:443,http://localhost:5173 " })], [
+    "https://notes.cumuluscloud.app",
+    "https://veil.example",
+    "http://localhost:5173",
+  ]);
+  assert.deepEqual([...usageOrigins({ HRVST_USAGE_ORIGINS: "https://почта.рф" })], ["https://xn--80a1acny.xn--p1ai"]);
+  assert.equal(usageOrigins({}).size, 0);
+  for (const bad of ["*", "null", "veil.example", "http://veil.example", "https://veil.example/app", "https://a:b@veil.example", "https://veil.example/?x=1", "ftp://veil.example"]) {
+    assert.throws(() => usageOrigins({ HRVST_USAGE_ORIGINS: bad }), /HRVST_USAGE_ORIGINS/, bad);
+  }
 });
 
 test("old events are pruned after 30 days", () => {
