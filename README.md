@@ -331,6 +331,22 @@ npm test
 HRVST_API_TOKEN=change-me HRVST_DATA_FILE=data/hrvst.json npm start
 ```
 
+The server refuses to start without `HRVST_API_TOKEN`: unset, every anonymous request would be
+treated as a full-privilege service and the whole board exposed. For local development only,
+`HRVST_ALLOW_OPEN=1` starts it without a token (with a warning). There is no build step — the
+server runs TypeScript directly on Node's native type stripping (needs Node >= 22.18) and has no
+runtime dependencies.
+
+A container image is provided. Supply the token at run time and mount a volume for the data file:
+
+```bash
+docker build -t hrvst .
+docker run -p 7340:7340 \
+  -e HRVST_API_TOKEN=change-me \
+  -e HRVST_DATA_FILE=/data/hrvst.json \
+  -v hrvst-data:/data hrvst
+```
+
 ## Geo routing
 
 Geo routing is off unless the saved preference and `INFINITUM_GEO_ENABLED` are both on. Captures, the privacy filter, licenses, and missions are unchanged while it is off.

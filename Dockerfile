@@ -15,6 +15,10 @@ COPY tsconfig.json geo.lock.json ./
 COPY src ./src
 COPY scripts ./scripts
 
+# A place for the data file to live on a mounted volume, writable by the run-as user.
+# A named volume mounted here inherits this ownership, so HRVST_DATA_FILE=/data/... works.
+RUN mkdir -p /data && chown node:node /data
+
 # Run as the unprivileged user the base image ships.
 USER node
 
