@@ -29,6 +29,15 @@ test("catalog: versioned names, typed props, reject and drop rules", () => {
   assert.equal(typeof catalog().find((e) => e.name === "screen.view")!.props.route!.pattern, "string");
 });
 
+test("app.open language: primary subtag only, shown in the devices report", () => {
+  assert.deepEqual(validateEvent("app.open", { platform: "web", language: "ru" }), { ok: true, props: { platform: "web", language: "ru" } });
+  assert.equal(validateEvent("app.open", { platform: "web", language: "ru-RU" })!.ok, false, "a region is not accepted");
+  const e = (language: string): UsageEvent => ({ app: "hrvst", name: "app.open", at: "2026-12-02T09:00:00Z", props: { platform: "web", language } } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = Array.from({ length: 6 }, (_, i) => [`cid:p${i}`, [e(i < 5 ? "en" : "ru")]]);
+  const r = buildReport("devices", people, 14, 0) as any;
+  assert.deepEqual(r.language, [{ value: "en", people: 5 }]);
+});
+
 test("ledger: catalogued events are validated on ingest and counted per app", () => {
   const u = new UsageLedger();
   const r = u.record("cid:a", "hrvst", [

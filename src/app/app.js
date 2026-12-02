@@ -1190,6 +1190,9 @@
       });
       const platform = appPlatform();
       const open = { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}), ...(version ? { app_version: version } : {}) };
+      // Primary language only (en, ru): the interface language, never a region.
+      const lang = String(navigator.language || "").split("-")[0].toLowerCase();
+      if (/^[a-z]{2,3}$/.test(lang)) open.language = lang;
       // In the Android app, the installed app's own version, build and install source (HrvstExitPlugin.info),
       // waited for at most 1.5 s; a browser or a build without the plugin sends the page's version.
       appInfo().then((info) => {

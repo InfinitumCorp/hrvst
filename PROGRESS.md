@@ -580,6 +580,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Breadth report.** New `breadth` report (also in the export): people by number of different event names (version suffix ignored) in the window (1, 2-3, 4-7, 8+), rows under the minimum left out. Test in `test/harvest.test.ts`. 405/405.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched, process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Twenty-fourth pass (3 Dec 2026)
+
+- **Interface language in device telemetry.** `app.open` takes an optional `language` (primary subtag only, e.g. `en`, `ru`; a region is rejected so it says nothing about where a person is). HRVST's own app sends it from the browser language; the `devices` report counts it. Test in `test/harvest.test.ts`. 406/406.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -616,5 +621,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 396/396 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 406/406 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

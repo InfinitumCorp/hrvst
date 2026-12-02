@@ -33,6 +33,8 @@ const ROUTE = /^\/?[a-z0-9_.:-]+(\/[a-z0-9_.:-]+)*\/?$|^\/$/;
 const VERSION = /^\d{1,4}(\.\d{1,4}){0,3}(-[a-z0-9.]{1,16})?$/;
 const BUILD = /^[A-Za-z0-9._-]{1,24}$/;
 const HOST = /^(?=.{1,80}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/;
+/** Primary language subtag only (en, ru): never a region, so it says nothing about where a person is. */
+const LANG = /^[a-z]{2,3}$/;
 const TAG = /^[A-Za-z0-9 _.+-]{1,60}$/;
 
 const PLATFORMS = ["web", "android", "ios", "desktop"] as const;
@@ -49,7 +51,7 @@ const ENTRIES: CatalogEntry[] = [
     props: {
       platform: { type: "string", enum: PLATFORMS }, os: { type: "string", enum: OSES }, app_version: appVersion,
       build: { type: "string", pattern: BUILD }, install_source: { type: "string", enum: INSTALL },
-      cold: { type: "boolean" },
+      cold: { type: "boolean" }, language: { type: "string", pattern: LANG },
     },
     required: ["platform"],
   },

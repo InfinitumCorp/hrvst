@@ -775,6 +775,7 @@ export function devices(people: People, min: number) {
     appVersion: latestBy(folded, "app.open", "app_version", min),
     build: latestBy(folded, "app.open", "build", min),
     install: latestBy(folded, "app.open", "install_source", min),
+    language: latestBy(folded, "app.open", "language", min),
   };
 }
 
