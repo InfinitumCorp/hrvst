@@ -32,6 +32,7 @@ export declare function parseSearchMention(text: unknown): { query: string } | n
 export declare function hasSearchMention(text: unknown): boolean;
 export declare function decodeEntities(s: string): string;
 export declare function isPublicUrl(url: string): boolean;
+export declare function resolvesPublic(hostname: string): Promise<boolean>;
 export declare function extractText(html: string): { title: string; description: string; text: string };
 export interface RobotsRules { group: "specific" | "global" | "none"; allow: string[]; disallow: string[] }
 /** robots.txt rules for our agent(s), following Google's open-source parser (google/robotstxt, Apache-2.0). */
