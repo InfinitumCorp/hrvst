@@ -429,6 +429,29 @@ No mobile target and no AdMob ids existed in the repo, so:
   person's usage requests fail later. Only well-formed consents and events load now (props re-filtered).
 - Tests: `test/hrvst-own-usage.test.ts` (6), `test/usage.test.ts` (+3).
 
+### Eleventh pass: harvest layer — catalog, reports, collector helpers, rollups, native crashes (2 Dec 2026)
+
+- **Event catalog** (`src/harvest-catalog.ts`, `GET /v1/usage/catalog`): typed, versioned schemas for
+  `app.open`, `screen.view`, `search.submit`/`search.click`, `feature.use`, `exp.exposure`/`exp.convert`,
+  `error.app`, `perf.timing`, `campaign.touch`. Reserved namespaces must match a schema; invalid events are
+  dropped and counted by reason in the batch reply. Free text goes through the privacy filter.
+- **Reports** (`src/harvest.ts`, `GET /v1/harvest/:report[.csv]`, service only): overview, funnel, retention,
+  paths, features, experiments, errors (crash-free share), performance (p50/p75/p95, good share), search
+  (zero-result share, click-through, common queries), navigation, attribution, devices. Every row ≥ 5 people.
+  Ingest counters per app (`/v1/harvest/ingest`). A person's own journeys (`/v1/usage/journeys`).
+- **Collector** (`src/collector/hrvst-usage.js`): random `eid` per event (server dedup on retry), typed
+  helpers, automatic errors / rejections / web vitals (`auto: false` to opt a product out of the automatic
+  part, not out of collection), error cap of 20 per page, routes cleaned of ids and queries on the page,
+  error text only as a hash. Every helper's output is checked against the server catalog in tests.
+- **HRVST's own app**: `app.open` with `os` on Android/iOS, `campaign.touch`, submitted market searches with
+  result counts, and Android crashes/ANRs of earlier runs (`HrvstExitPlugin`, ApplicationExitInfo, Android 11+,
+  kind and time only; first launch only marks where to start). `assembleDebug` builds. iOS crash capture not
+  added (needs a Mac to build; no third-party crash SDK).
+- **Daily rollups** (`src/harvest-daily.ts`, `/v1/harvest/daily`): people, events, sessions and events by name
+  per app and UTC day, no person ids, days under 5 people suppressed, names under 5 people left out; recent
+  days recomputed while raw events exist (late events, erasures), kept 400 days; rolled up hourly before the prune.
+- Tests: `harvest` (6), `collector-harvest` (3), `harvest-daily` (4), `hrvst-own-usage` (+1).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -465,5 +488,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 364/364 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 378/378 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

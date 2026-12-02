@@ -307,6 +307,8 @@ The commercial marketplace is separate. A person still chooses to list, license,
 | POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing (a refused batch creates nothing). A number prop with 5 or more digits, or more than 2 decimals, is dropped like text that could be a phone or a coordinate. |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
 | POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
+| GET | `/v1/usage/journeys?app=&days=` | the person's own sessions for one app (30-minute gap), step by step, latest 100 |
+| GET | `/v1/usage/catalog` | the event catalog: typed, versioned schemas for the standard harvest events |
 
 These calls take a person's Cumulus ID token. The service token cannot collect for them.
 
@@ -317,6 +319,23 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 **For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`.
 - `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action. A batch that fails (offline, server busy, signed out) goes back in the queue (at most 100 waiting) and is tried again after 30 seconds; a batch the server calls malformed is dropped.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
+
+- Typed helpers for the event catalog: `screen(route)`, `search(query, results, scope)` (on submit, never per keystroke), `searchClick(position)`, `feature(name)`, `exposure(experiment, variant)`, `convert(experiment, goal)`, `error(kind, { message, source, line, route, fatal })` (the message is sent only as an 8-hex hash), `timing(metric, value, route)`, `campaign()` (UTM tags and the referring host). Routes lose ids and queries on the page. Every event carries a random `eid`, so a batch sent twice is stored once.
+- Errors, unhandled rejections and web vitals (FCP, LCP, CLS, INP, TTFB, load) are captured automatically; `auto: false` turns that off for a product that reports them itself. An error loop sends at most 20 per page. Nothing reads keystrokes, the clipboard or form values.
+
+**Event catalog.** Names in the reserved namespaces `app.` `screen.` `search.` `feature.` `exp.` `error.` `perf.` `campaign.` must match a catalog schema (`src/harvest-catalog.ts`, `GET /v1/usage/catalog`); a versioned name is `search.submit:v2`. Unknown props are stripped; a wrong type, an out-of-range value, a missing required prop, an unknown event or version drops the event, and the batch reply counts it under `rejected` by reason. Free-text values (queries, UTM tags) go through the privacy filter and are dropped when anything personal is found.
+
+**Harvest reports (service token).** Aggregates over one app's people, never a list of people; every row covers at least 5 people and smaller rows are left out.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/v1/harvest` | the report names and the apps with collected events |
+| GET | `/v1/harvest/:report?app=&days=` | `overview`, `funnel` (`steps=a,b[key=value],…&within=` minutes), `retention`, `paths` (`start=`), `features`, `experiments`, `errors`, `performance`, `search`, `navigation`, `attribution`, `devices` |
+| GET | `/v1/harvest/:report.csv?app=&days=` | the same report as CSV |
+| GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
+| GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |
+
+In the Android app, crashes and ANRs of earlier runs (Android 11+, `HrvstExitPlugin`) are sent once as `error.app` with their kind only.
 
 What each Infinitum product already collects, and what of that enters the user file versus the marketplace, is in [docs/infinitum-data-inventory.md](docs/infinitum-data-inventory.md).
 
