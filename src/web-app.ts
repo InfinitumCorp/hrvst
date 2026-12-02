@@ -5,6 +5,7 @@ import type { ServerResponse } from "node:http";
 const DIR = new URL("./app/", import.meta.url);
 const ASSETS: Record<string, string> = {
   "app.js": "text/javascript; charset=utf-8",
+  "ads.js": "text/javascript; charset=utf-8",
   "cumulus-id.js": "text/javascript; charset=utf-8",
   "i18n.js": "text/javascript; charset=utf-8",
   "hrvst-usage.js": "text/javascript; charset=utf-8",

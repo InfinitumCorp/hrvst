@@ -61,6 +61,10 @@ The app is in Russian and English. It follows the browser's languages (Russian i
 
 The page loads only its own files (`src/app/`) under `script-src 'self'; style-src 'self'; connect-src 'self'`, builds every element with `textContent`, and keeps the token in the tab's `sessionStorage`. No analytics: HRVST is excluded from Amplitude.
 
+## Android and iOS apps
+
+`mobile/` is a Capacitor shell that loads the HRVST web app from the server (`HRVST_MOBILE_URL`, set at `cap sync`), with Google AdMob: a bottom banner and an occasional interstitial after a finished action, behind Google's consent form. **The AdMob ids in `mobile/admob.json` are Google's TEST ids** until HRVST's own replace them; `npm run admob -- check` keeps the manifest, Info.plist and `src/app/ads.js` in step. In a browser `ads.js` does nothing and the CSP is unchanged. See `mobile/README.md`.
+
 ## Expiry
 
 A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject, and if it has waited 3 days the buyer is reminded once in their activity. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission; a mission still waiting on it reopens with its reward held.

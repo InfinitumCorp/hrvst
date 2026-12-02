@@ -440,6 +440,8 @@
       return;
     }
     await load();
+    // In the Android and iOS apps, a finished action is a natural break for an ad (ads.js); in a browser this does nothing.
+    if (window.HRVSTAds) window.HRVSTAds.breakpoint();
   }
 
   let me = null;

@@ -1,0 +1,14 @@
+{
+  "_comment": "TEST IDs ONLY. These are Google's official AdMob sample IDs (https://developers.google.com/admob/android/test-ads, https://developers.google.com/admob/ios/test-ads). They serve test ads and earn nothing. Replace every value with HRVST's own production IDs from the AdMob console before a store release, set \"test\" to false, then run `npm run apply` in mobile/. Never reuse another product's ad units.",
+  "test": true,
+  "android": {
+    "appId": "ca-app-pub-3940256099942544~3347511713",
+    "banner": "ca-app-pub-3940256099942544/6300978111",
+    "interstitial": "ca-app-pub-3940256099942544/1033173712"
+  },
+  "ios": {
+    "appId": "ca-app-pub-3940256099942544~1458002511",
+    "banner": "ca-app-pub-3940256099942544/2934735716",
+    "interstitial": "ca-app-pub-3940256099942544/4411468910"
+  }
+}
