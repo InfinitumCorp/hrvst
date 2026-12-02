@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HrvstError, privacyFilter } from "./domain.ts";
 import { validateEvent } from "./harvest-catalog.ts";
 import { dailyReport, loadDaily, rollupAll, type DailyState } from "./harvest-daily.ts";
@@ -163,11 +164,22 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
 export const USAGE_DEDUP_WINDOW = 2_000;
 const EVENT_ID = /^[A-Za-z0-9_-]{8,40}$/;
 
+/** See UsageLedger.checkpoint. */
+export interface UsageCheckpoint {
+  app: string;
+  algorithm: "sha256";
+  events: number;
+  latestAt: string | null;
+  digest: string;
+}
+
 export interface RecordResult {
   accepted: number;
   dropped: number;
   /** Events already received under the same client event id (a retried batch). */
   duplicates?: number;
+  /** The whole batch was a resend under a batch key already taken; nothing was stored. */
+  duplicate?: true;
   /** Why catalogued events were refused, by reason (`missing_results`, `bad_platform`, `unknown_version`, ...). */
   rejected?: Record<string, number>;
 }
@@ -186,9 +198,9 @@ export class UsageLedger {
   }
 
   /** Whether this client event id was already taken for the person; remembers it if not. */
-  private seen(cid: string, app: string, eid: unknown): boolean {
+  private seen(cid: string, app: string, eid: unknown, kind = ""): boolean {
     if (typeof eid !== "string" || !EVENT_ID.test(eid)) return false;
-    const key = `${app}/${eid}`;
+    const key = `${app}/${kind}${eid}`;
     const mine = this.seenBy.get(cid) ?? { ids: new Set<string>(), order: [] };
     this.seenBy.set(cid, mine);
     if (mine.ids.has(key)) return true;
@@ -307,12 +319,19 @@ export class UsageLedger {
    * batch, so a product does not wait for a toggle. Events with a bad name are dropped. A time
    * more than 7 days old or more than 5 minutes ahead is replaced by now.
    */
-  record(cid: string, app: string, batch: unknown, now = Date.now()): RecordResult {
+  record(cid: string, app: string, batch: unknown, now = Date.now(), batchKey?: unknown): RecordResult {
     checkApp(app);
     // Checked before the record is made, so a refused batch leaves nothing behind.
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    if (batchKey !== undefined && batchKey !== null && (typeof batchKey !== "string" || !EVENT_ID.test(batchKey))) {
+      throw new HrvstError("a batch key (Idempotency-Key) must be 8 to 40 letters, digits, _ or -");
+    }
     if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    // A whole batch resent under the same key (a retry after a lost reply) is stored once.
+    if (typeof batchKey === "string" && this.seen(cid, app, batchKey, "batch:")) {
+      return { accepted: 0, dropped: 0, duplicates: batch.length, duplicate: true };
+    }
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
     let duplicates = 0;
@@ -455,6 +474,30 @@ export class UsageLedger {
         lastAt: events.reduce<string | null>((max, e) => (max === null || e.at > max ? e.at : max), null),
       })),
     };
+  }
+
+  /**
+   * A checkpoint over a person's events for one app: a SHA-256 digest of the canonical event list
+   * (time, name, props with sorted keys; lines sorted), the count and the latest time. A product
+   * compares it before and after a retry to confirm the retry landed once. Resending a batch leaves it
+   * unchanged; a new event changes it.
+   */
+  checkpoint(cid: string, app: string): UsageCheckpoint {
+    checkApp(app);
+    const mine = this.events(cid, app);
+    const lines = mine
+      .map((e) => JSON.stringify([e.at, e.name, e.props ? Object.fromEntries(Object.entries(e.props).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : null]))
+      .sort();
+    const hash = createHash("sha256");
+    hash.update(`hrvst-usage-checkpoint/v1
+${app}
+${lines.length}
+`);
+    for (const line of lines) hash.update(`${line}
+`);
+    let latest = -Infinity;
+    for (const e of mine) latest = Math.max(latest, Date.parse(e.at));
+    return { app, algorithm: "sha256", events: lines.length, latestAt: Number.isFinite(latest) ? new Date(latest).toISOString() : null, digest: hash.digest("hex") };
   }
 
   /**

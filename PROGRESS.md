@@ -452,6 +452,22 @@ No mobile target and no AdMob ids existed in the repo, so:
   days recomputed while raw events exist (late events, erasures), kept 400 days; rolled up hourly before the prune.
 - Tests: `harvest` (6), `collector-harvest` (3), `harvest-daily` (4), `hrvst-own-usage` (+1).
 
+### Twelfth pass: forever admin and retry-safe batches (2 Dec 2026, new 12-hour window)
+
+Brought in the finished work of `origin/feat/hrvst-forever-admin-usage` (its two commits were based on an
+older `usage.ts`, so ported by hand rather than merged), with one tightening:
+- **Forever admin from env.** `INFINITUM_ADMIN_EMAILS` (shared across products) and `HRVST_ADMINS` name admins
+  by Cumulus ID email; none when unset, and no identity in source. An admin may name another owner (`?owner=`)
+  and call service-only routes. Unlike the branch, only the issuer-verified `email` matches: a username is
+  chosen by the person, so `username = <admin address>` made anyone an admin there. Collection stays the
+  signed-in person's own: neither a service nor an admin can write into another person's usage.
+- **Retry-safe batches.** `POST /v1/usage/events` takes an `Idempotency-Key` header (or `batchKey`): a resent
+  batch answers `{ duplicate: true }` and stores nothing (on top of the per-event `eid` dedup). CORS allows the header.
+- **Checkpoint.** `GET /v1/usage/checkpoint?app=` gives a SHA-256 over the person's events for one app (count,
+  latest time), unchanged by a replay; a service or admin reads one with `?owner=`.
+- `test/forever-admin.test.ts` (3). Android gate: `cap sync`, `assembleDebug`, `testDebugUnitTest`, `lintDebug`
+  pass; the debug APK installed on the TECNO KM4, launched and stayed up with no `FATAL EXCEPTION`, then uninstalled.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -488,5 +504,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 378/378 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 383/383 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

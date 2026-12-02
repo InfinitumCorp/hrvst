@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { CidUnavailableError, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
+import { CidUnavailableError, adminAddresses, isAdmin, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
@@ -242,29 +242,40 @@ export function reportCsv(report: unknown): string {
   return toCsv(header, rows);
 }
 
-/** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
-type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
+/**
+ * Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. An
+ * admin is a person whose issuer-verified email is in the env allow-list (cid.ts adminAddresses): they
+ * may name another owner and call service-only routes.
+ */
+type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile; admin: boolean };
 
-async function caller(req: IncomingMessage, token: string | undefined, verifyCid: (t: string) => Promise<CidProfile | null>): Promise<Caller | null> {
+async function caller(
+  req: IncomingMessage,
+  token: string | undefined,
+  verifyCid: (t: string) => Promise<CidProfile | null>,
+  admins: Set<string> = new Set(),
+): Promise<Caller | null> {
   if (!token) return { kind: "service" };
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
   const a = Buffer.from(header);
   const b = Buffer.from(token);
   if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
   const profile = header ? await verifyCid(header) : null;
-  return profile ? { kind: "person", profile } : null;
+  return profile ? { kind: "person", profile, admin: isAdmin(profile, admins) } : null;
 }
 
-/** The owner a call acts for: a person is always their own CID; a service names one. */
+/** The owner a call acts for: a person is always their own CID; a service names one; an admin may name one. */
 function ownerFor(who: Caller, asked: unknown): string {
   if (who.kind === "service") return String(asked ?? "");
-  if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
+  const named = asked !== undefined && asked !== null && asked !== "";
+  if (named && who.admin) return String(asked);
+  if (named && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
   return who.profile.cid;
 }
 
-/** Some routes are for HRVST's own services (the Architect bridge, settlement), never for people. */
+/** Some routes are for HRVST's own services (the Architect bridge, settlement) and admins, never for other people. */
 function serviceOnly(who: Caller) {
-  if (who.kind !== "service") throw new HrvstError("this route is for services", 403);
+  if (who.kind !== "service" && !who.admin) throw new HrvstError("this route is for services", 403);
 }
 
 /** The CID a person acts as; undefined for a service, which may act for anyone. */
@@ -459,6 +470,8 @@ export function createHrvstServer(
   const store = getBackend();
   const geo = options?.geo !== undefined ? options.geo : openGeoHook(options?.env ?? process.env);
   const geoLog = options?.geoLog ?? ((line: string) => console.log(line));
+  // Forever admins, from env only (INFINITUM_ADMIN_EMAILS, HRVST_ADMINS); none when unset.
+  const admins = adminAddresses(options?.env ?? process.env);
   // @conjure: POST /v1/conjure { text, context?, source? } and GET /v1/conjure/<ticket>, as ?owner=<CID>.
   const conjure = conjureRoutesFromEnv(process.env, { prefix: "/v1/conjure", source: "hrvst" });
   // @scalvs / @scalus: POST /v1/openclaw { text, context? } asks the SCALVS agent (OpenClaw), as ?owner=<CID>.
@@ -587,7 +600,7 @@ export function createHrvstServer(
         if (req.method === "OPTIONS") {
           res.writeHead(204, {
             "access-control-allow-methods": "GET, POST",
-            "access-control-allow-headers": "authorization, content-type",
+            "access-control-allow-headers": "authorization, content-type, idempotency-key",
             "access-control-max-age": "600",
           });
           return void res.end();
@@ -613,7 +626,7 @@ export function createHrvstServer(
           res.setHeader("retry-after", "30");
           throw new HrvstError("Cumulus ID cannot be reached right now; try again shortly", 503);
         });
-      });
+      }, admins);
       if (who) callerKind = who.kind;
       if (!who) {
         // A request with no token at all asked the issuer nothing, so it does not count.
@@ -839,8 +852,16 @@ export function createHrvstServer(
         throw new HrvstError("not found", 404);
       }
       if (resource === "usage") {
-        if (!actor) throw new HrvstError("usage is collected for the person signed in with Cumulus ID", 403);
         const sub = id;
+        // A checkpoint (SHA-256 over one app's events) so a product can confirm a retry landed once.
+        // A person reads their own; a service or an admin names ?owner=.
+        if (sub === "checkpoint" && !action && req.method === "GET") {
+          const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined);
+          if (!owner) throw new HrvstError("owner is required", 400);
+          return json(res, 200, store.usage.checkpoint(owner, checkApp(url.searchParams.get("app"))));
+        }
+        // Collection is always the signed-in person's own: a service (or an admin) cannot write into another file.
+        if (!actor) throw new HrvstError("usage is collected for the person signed in with Cumulus ID", 403);
         if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(actor));
         if (sub === "consents" && req.method === "POST" && !action) {
           const body = await readBody(req);
@@ -855,7 +876,10 @@ export function createHrvstServer(
         }
         if (sub === "events" && req.method === "POST") {
           const body = await readBody(req);
-          return await saved(202, store.usage.record(actor, checkApp(body.app), body.events));
+          // A retry-safe batch: the Idempotency-Key header (or body.batchKey) stores a resent batch once.
+          const header = req.headers["idempotency-key"];
+          const batchKey = body.batchKey ?? (typeof header === "string" && header ? header : undefined);
+          return await saved(202, store.usage.record(actor, checkApp(body.app), body.events, Date.now(), batchKey));
         }
         // A person's own journeys: their sessions for one app, step by step.
         // Experiment assignment: a stable variant for this person, recorded as exp.exposure in their user file.

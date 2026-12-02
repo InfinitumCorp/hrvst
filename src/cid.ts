@@ -116,3 +116,31 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
   verify.known = (token: string) => accepted.get(token) !== undefined;
   return verify;
 }
+
+/**
+ * Admins for every Infinitum product ("forever admin": may act for any owner and call service-only
+ * routes). No admin identity is written in source: the allow-list comes from the deployment's env,
+ *   INFINITUM_ADMIN_EMAILS  shared across Infinitum products (comma separated)
+ *   HRVST_ADMINS            HRVST-only extras (comma separated)
+ * With neither set there are no admins. Only the issuer-verified `email` is matched: a username is
+ * chosen by the person and could be made to look like an admin's address.
+ */
+export const ADMIN_ENV_VARS = ["INFINITUM_ADMIN_EMAILS", "HRVST_ADMINS"] as const;
+
+/** The admin addresses named in env, lowercased; entries that are not an address are ignored. */
+export function adminAddresses(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const out = new Set<string>();
+  for (const name of ADMIN_ENV_VARS) {
+    for (const raw of (env[name] ?? "").split(",")) {
+      const address = raw.trim().toLowerCase();
+      if (address.length <= 254 && /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(address)) out.add(address);
+    }
+  }
+  return out;
+}
+
+/** True when the verified profile's email is in `admins` (case ignored). */
+export function isAdmin(profile: CidProfile | null | undefined, admins: Set<string>): boolean {
+  if (!profile || admins.size === 0 || typeof profile.email !== "string") return false;
+  return admins.has(profile.email.trim().toLowerCase());
+}
