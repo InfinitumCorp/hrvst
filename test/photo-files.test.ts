@@ -85,3 +85,20 @@ test("a data file naming a photo id with a path in it is refused", () => withFil
   writeFileSync(file, JSON.stringify({ ...s.toJSON(), photoFiles: [{ captureId: "../../etc/passwd", type: "image/png" }] }));
   assert.throws(() => openBackend(file), /bad photo id/);
 }));
+
+test("on open, temp files and photo files the data file no longer names are removed", () => withFile((file) => {
+  const s = openBackend(file);
+  const kept = s.capture({ owner: "cid:a", note: "Cracked step.", placeLabel: "Stairs", placeClass: "street" });
+  s.addPhoto(kept.id, photo(1), true, "cid:a");
+  s.save();
+  // A crash after the data file stopped naming a photo, but before the photo file went; and mid-save.
+  writeFileSync(join(photoDir(file), "cap_0000-orphan"), Buffer.alloc(16, 9));
+  writeFileSync(join(photoDir(file), `${kept.id}.4242.tmp`), Buffer.alloc(16, 9));
+  writeFileSync(`${file}.4242.tmp`, "{");
+  writeFileSync(`${file}.notes`, "someone else's file");
+  const back = openBackend(file);
+  assert.deepEqual(readdirSync(photoDir(file)), [kept.id]);
+  assert.equal(existsSync(`${file}.4242.tmp`), false);
+  assert.equal(existsSync(`${file}.notes`), true, "only HRVST's own temp files go");
+  assert.deepEqual(back.photoOfCapture(kept.id, "cid:a").bytes, Buffer.alloc(2048, 1));
+}));

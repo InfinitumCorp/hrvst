@@ -9,8 +9,8 @@ import {
   type UsageState,
   type UsageSummary,
 } from "./usage.ts";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { StrippedPhoto } from "./photo.ts";
 import {
   CONTRIBUTOR_SHARE_BPS,
@@ -1870,11 +1870,30 @@ let backend: HrvstBackend | null = null;
  * Open the store. With a data file it is loaded from disk and survives restarts; a new file starts empty
  * unless `seedDemo` is set. Without a data file the store lives in memory with the demo seed.
  */
+/**
+ * Remove what a save cut short left behind: temp files beside the data file, and photo files the data
+ * file no longer names (a photo removed or erased just before a crash must not stay on disk).
+ */
+function tidyOnDisk(file: string, state: StoredState) {
+  const dir = dirname(file);
+  const prefix = `${basename(file)}.`;
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(prefix) && /^\d+\.tmp$/.test(name.slice(prefix.length))) rmSync(join(dir, name), { force: true });
+  }
+  const photos = photoDir(file);
+  if (!existsSync(photos)) return;
+  const named = new Set((state.photoFiles ?? []).map((p) => p.captureId));
+  for (const name of readdirSync(photos)) {
+    if (!named.has(name)) rmSync(join(photos, name), { force: true });
+  }
+}
+
 export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
   if (file && existsSync(file)) {
     const state = JSON.parse(readFileSync(file, "utf8")) as StoredState;
     const store = HrvstBackend.fromJSON(HrvstBackend.readPhotoFiles(file, state));
     store.notePhotosOnDisk(file, state);
+    tidyOnDisk(file, state);
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);
