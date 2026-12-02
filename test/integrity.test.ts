@@ -140,3 +140,26 @@ test("one person can hold at most 10 claimed missions without a submission", asy
   store.claimMission(last.id, "cid:hog");
   assert.equal(last.claimer, "cid:hog");
 });
+
+test("one person keeps at most CAPTURE_LIMIT captures; deleting frees room; the count survives a reload", async () => {
+  const { CAPTURE_LIMIT } = await import("../src/domain.ts");
+  const store = new HrvstBackend();
+  const ids: string[] = [];
+  for (let i = 0; i < CAPTURE_LIMIT; i++) ids.push(store.capture({ owner: "cid:busy", note: `n${i}`, placeLabel: "p", placeClass: "street" }).id);
+  assert.throws(() => store.capture({ owner: "cid:busy", note: "one more", placeLabel: "p", placeClass: "street" }), (e: Error & { status?: number }) => e.status === 409);
+  // Others are not affected.
+  store.capture({ owner: "cid:calm", note: "fine", placeLabel: "p", placeClass: "street" });
+  // An import row past the limit comes back as a row error, not a failure of the whole import.
+  const result = store.importCaptures("cid:busy", [{ note: "imported", placeLabel: "p", placeClass: "street", mediaKind: "note" }]);
+  assert.equal(result.imported, 0);
+  assert.match(result.errors[0]!.error, /at most/);
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(store.toJSON())));
+  assert.throws(() => reloaded.capture({ owner: "cid:busy", note: "still full", placeLabel: "p", placeClass: "street" }), /at most/);
+  // Deleting through a packet frees one place.
+  const { packet } = store.refine(ids[0]!, false, "cid:busy");
+  store.decide(packet!.id, "delete", undefined, "cid:busy");
+  store.capture({ owner: "cid:busy", note: "room again", placeLabel: "p", placeClass: "street" });
+  // Erasing the account frees them all.
+  store.eraseAccount("cid:busy");
+  store.capture({ owner: "cid:busy", note: "fresh start", placeLabel: "p", placeClass: "street" });
+});

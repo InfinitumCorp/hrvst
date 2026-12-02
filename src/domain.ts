@@ -169,6 +169,12 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far back a capture sent late may say it was seen. */
 export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/**
+ * How many captures one person may keep (deleted ones do not count). It keeps one account from filling
+ * the store, which is written whole on every change.
+ */
+export const CAPTURE_LIMIT = 5000;
+
 /** How many photos one person can keep on captures at a time. */
 export const PHOTO_LIMIT = 50;
 
@@ -455,6 +461,8 @@ export class HrvstBackend {
   photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
   private chainTip: string | null = null;
+  /** Captures each person keeps that are not deleted, for CAPTURE_LIMIT. */
+  private liveCaptures = new Map<string, number>();
 
   constructor() {
     this.credit("platform", 0, "open");
@@ -490,6 +498,8 @@ export class HrvstBackend {
     if (!input.owner.trim() || !note) throw new HrvstError("owner and note are required");
     const owner = account(input.owner, "owner");
     if (note.length > 2000) throw new HrvstError("note is too long");
+    const live = this.liveCaptures.get(owner) ?? 0;
+    if (live >= CAPTURE_LIMIT) throw new HrvstError(`at most ${CAPTURE_LIMIT} captures per person; delete some first`, 409);
     const capture: Capture = {
       id: nid("cap"),
       owner,
@@ -508,6 +518,7 @@ export class HrvstBackend {
       capture.area = coarseArea(input.area.lat, input.area.lon);
     }
     this.captures.set(capture.id, capture);
+    this.liveCaptures.set(owner, live + 1);
     return capture;
   }
 
@@ -1366,6 +1377,7 @@ export class HrvstBackend {
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
   private eraseCapture(capture: Capture, keepPhoto = false) {
+    if (capture.status !== "deleted") this.liveCaptures.set(capture.owner, Math.max(0, (this.liveCaptures.get(capture.owner) ?? 1) - 1));
     capture.status = "deleted";
     capture.note = "";
     capture.placeLabel = "deleted";
@@ -1593,6 +1605,7 @@ export class HrvstBackend {
     const store = new HrvstBackend();
     store.balances = new Map(Object.entries(state.balances));
     store.captures = new Map(state.captures.map((c) => [c.id, c]));
+    for (const c of store.captures.values()) if (c.status !== "deleted") store.liveCaptures.set(c.owner, (store.liveCaptures.get(c.owner) ?? 0) + 1);
     store.packets = new Map(state.packets.map((p) => [p.id, p]));
     store.missions = new Map(state.missions.map((m) => [m.id, m]));
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
