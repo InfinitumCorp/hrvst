@@ -26,3 +26,10 @@ test("an oversized OpenClaw reply is dropped as an empty answer", async () => {
   const claw = createOpenClaw({ url: "https://claw.example", token: "t", fetch: async () => new Response(huge, { status: 200 }) });
   await assert.rejects(claw.ask("hi"), (e: unknown) => (e as { status: number }).status === 502);
 });
+
+test("Conjure refusing the product key is a 502, never a 401 that would sign the person out", async () => {
+  for (const status of [401, 403]) {
+    const conjure = createConjure({ url: "https://conjure.example", key: "k", fetch: async () => new Response(JSON.stringify({ error: "bad key" }), { status }) });
+    await assert.rejects(conjure.health(), (e: unknown) => e instanceof ConjureApiError && (e as { status: number }).status === 502);
+  }
+});

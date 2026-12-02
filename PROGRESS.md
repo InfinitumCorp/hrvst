@@ -209,7 +209,7 @@ not in this branch are older snapshots that would delete current work. Nothing t
   check return "not accepted": HRVST answered `401`, counted a failed sign-in, and the web app ended the
   session. Now `503` with `Retry-After: 30`, not counted; the web app treats 502/503/504 like being
   offline, so a capture made then is queued and resent.
-- **Billing 401.** A 401 from the revenue Worker was passed on, which makes a product end the session; now `502`.
+- **Billing and @conjure 401.** A 401 from the revenue Worker, or from Conjure refusing the product key, was passed on, which makes a product end the session; now `502`.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (6).
 
@@ -246,5 +246,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 246/246 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 247/247 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

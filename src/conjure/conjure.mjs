@@ -122,6 +122,8 @@ export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, t
     }
     let data;
     try { data = text ? JSON.parse(text) : null; } catch { data = { error: text.slice(0, 300) }; }
+    // Conjure refusing the product key is the product's setup, not the person's sign-in: never a 401 to them.
+    if (res.status === 401 || res.status === 403) throw new ConjureApiError("Conjure refused this product's key", 502, data);
     if (!res.ok) throw new ConjureApiError(String(data?.error || `Conjure API ${res.status}`).slice(0, 300), res.status, data);
     return data;
   }
