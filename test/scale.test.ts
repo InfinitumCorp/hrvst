@@ -66,6 +66,9 @@ test("writes that arrive together share one save, and every one of them is on di
   store.file = join(dir, "hrvst.json");
   store.save = function (this: HrvstBackend, ...args: Parameters<HrvstBackend["save"]>) {
     saves++;
+    // A slow disk: requests that arrive meanwhile must wait for, and share, the next save.
+    const until = Date.now() + 40;
+    while (Date.now() < until);
     return save.apply(this, args);
   };
   try {
@@ -78,7 +81,7 @@ test("writes that arrive together share one save, and every one of them is on di
         })));
       assert.deepEqual(replies.map((r) => r.status), Array(20).fill(201));
       const ids = await Promise.all(replies.map(async (r) => ((await r.json()) as { id: string }).id));
-      assert.ok(saves >= 1 && saves < 20, `expected shared saves, got ${saves}`);
+      assert.ok(saves >= 1 && saves <= 10, `expected shared saves, got ${saves}`);
       const onDisk = JSON.parse(readFileSync(store.file!, "utf8")) as { captures: Array<{ id: string }> };
       const saved = new Set(onDisk.captures.map((c) => c.id));
       for (const id of ids) assert.ok(saved.has(id), `capture ${id} is on disk`);
