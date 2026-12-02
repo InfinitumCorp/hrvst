@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { privacyFilter } from "../src/domain.ts";
+import { HrvstBackend, privacyFilter } from "../src/domain.ts";
 
 test("email addresses in Cyrillic and other scripts are removed", () => {
   for (const email of ["иван@почта.рф", "Мария.Петрова@пример.рус", "ivan.petrov@yandex.ru"]) {
@@ -59,4 +59,19 @@ test("ordinary counts, prices, times and sizes still stay as written", () => {
     assert.equal(out.text, note, note);
     assert.deepEqual(out.redactions, [], note);
   }
+});
+
+test("the place label goes through the privacy filter too, since the market shows it to anyone", () => {
+  const store = new HrvstBackend();
+  const cap = store.capture({ owner: "cid:a", note: "Entry door does not lock.", placeLabel: "Ivan's door, call +7 916 123-45-67, ivan@mail.ru", placeClass: "street" });
+  const packet = store.refine(cap.id).packet!;
+  store.decide(packet.id, "list", 10);
+  const label = store.market()[0]!.placeLabel;
+  assert.doesNotMatch(label, /916|ivan@/);
+  assert.match(label, /\[phone\]/);
+  assert.equal(packet.placeLabel, label);
+  assert.ok(cap.redactions.includes("phone") || cap.redactions.some((r) => /phone/.test(r)));
+  // An ordinary label stays as written.
+  const plain = store.capture({ owner: "cid:a", note: "Queue of twelve people.", placeLabel: "Pyaterochka, Tverskaya 12", placeClass: "retail" });
+  assert.equal(store.refine(plain.id).packet!.placeLabel, "Pyaterochka, Tverskaya 12");
 });

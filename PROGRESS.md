@@ -212,6 +212,9 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - **Billing and @conjure 401.** A 401 from the revenue Worker, or from Conjure refusing the product key, was passed on, which makes a product end the session; now `502`.
 - **Leftovers after a crash.** On open, HRVST's own `<file>.<pid>.tmp` files and photo files the data
   file no longer names (a photo removed or erased just before a crash) are deleted.
+- **Place labels went to the market unfiltered.** Refine filtered the note but copied the place label
+  as typed, and the market shows it to anyone ("Ivan's door, call +7 916…"). The label now goes through
+  the same privacy filter; ordinary labels stay as written.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (6).
 
@@ -248,5 +251,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 248/248 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 249/249 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

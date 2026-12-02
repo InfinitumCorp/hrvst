@@ -109,6 +109,8 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 
 ## Privacy filter
 
+Refine runs the filter over the note and the place label (the market shows labels to anyone), as well as checklist text and mission answers.
+
 Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
 
 | What | Becomes |

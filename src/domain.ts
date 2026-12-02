@@ -759,8 +759,11 @@ export class HrvstBackend {
       return { capture };
     }
     const filtered = privacyFilter(capture.note);
+    // The place label is shown in the market to anyone, so it is filtered like the note.
+    const label = privacyFilter(capture.placeLabel);
     capture.note = filtered.text;
-    capture.redactions = filtered.redactions;
+    capture.placeLabel = label.text.trim() || "unspecified";
+    capture.redactions = [...new Set([...filtered.redactions, ...label.redactions])];
     capture.status = "refined";
     const packet = this.packagePacket(capture);
     if (RESTRICTED.has(capture.placeClass)) packet.permittedUses = [`restricted:${capture.placeClass}`];
