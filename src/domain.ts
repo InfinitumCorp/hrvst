@@ -1228,7 +1228,8 @@ export class HrvstBackend {
       if (m.rejectedPackets?.includes(packet.id)) throw new HrvstError("you turned this packet down for one of your missions", 409);
     }
     if (new Date(packet.expiresAt).getTime() < Date.now()) {
-      packet.status = "retired";
+      // Expired since the last sweep: retire it properly here (the sweep skips retired packets).
+      this.expirePacket(packet);
       throw new HrvstError("packet has expired", 409);
     }
     const price = packet.priceCredits;
@@ -1252,6 +1253,18 @@ export class HrvstBackend {
     return grant;
   }
 
+  /** Retire an expired packet: its owner hears, and a mission still waiting on it reopens (reward held). */
+  private expirePacket(packet: Packet) {
+    if (packet.status === "listed" || packet.status === "private") this.notify(packet.owner, "packet_expired", packet.placeLabel, { packetId: packet.id });
+    packet.status = "retired";
+    for (const mission of this.missions.values()) {
+      if (mission.status !== "submitted" || mission.packetId !== packet.id) continue;
+      this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+      if (mission.claimer) this.notify(mission.claimer, "submission_rejected", mission.title, { missionId: mission.id, packetId: packet.id });
+      this.reopen(mission);
+    }
+  }
+
   /**
    * Tidy up what time has run out on: a packet past its expiry is retired (its owner keeps the text,
    * but it can no longer be sold or used for a mission), and an open or claimed mission past its deadline
@@ -1270,16 +1283,8 @@ export class HrvstBackend {
         }
       }
       if (packet.status !== "retired" && new Date(packet.expiresAt).getTime() < now) {
-        if (packet.status === "listed" || packet.status === "private") this.notify(packet.owner, "packet_expired", packet.placeLabel, { packetId: packet.id });
-        packet.status = "retired";
+        this.expirePacket(packet);
         packetsRetired++;
-        // An expired packet cannot be used for a mission: one still waiting on it reopens, reward held.
-        for (const mission of this.missions.values()) {
-          if (mission.status !== "submitted" || mission.packetId !== packet.id) continue;
-          this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
-          if (mission.claimer) this.notify(mission.claimer, "submission_rejected", mission.title, { missionId: mission.id, packetId: packet.id });
-          this.reopen(mission);
-        }
       }
     }
     for (const mission of this.missions.values()) {
