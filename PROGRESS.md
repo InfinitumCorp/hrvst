@@ -271,6 +271,17 @@ collection work is already in via #44; the rest are older work-in-progress snaps
   checks every resolved address in the socket's own `lookup` (and IP literals before connecting), so a name
   that turns private between the check and the fetch is refused. Workers keep the platform fetch.
   `search.mjs` is vendored from infinitum-nexus; the same change should go upstream. `test/search-pinned.test.ts` (4).
+- **Second review round (domain).** A late sweep left two rounds of a repeating mission open (deadline now
+  capped at the next round); a summary field could be one person's 5 answers (now needs 3 people per field);
+  min/max showed a lone outlier (now the extremes two people reached); two summaries differing by 1-4 packets
+  could be subtracted (refused for 30 days per buyer and category); a follow-up request went unanswered when
+  the owner followed up a later packet in the history; `eraseAccount` under-counted captures.
+  `test/review-fixes.test.ts` (5).
+- **Web client (review, no visual change).** A 401 or 429 while sending waiting captures marked every one
+  with an error, so none went out after signing in again; now the flush stops and they wait unmarked. A
+  token that expired while the page was open now ends the session like a 401 (the capture is kept first).
+  "Download as CSV" ends the session on 401 and shows the server's message. "deleted" place labels and the
+  category in "summary sold" are shown in the page's language. Checked live with Playwright.
 - Measured at 20,000 packets / 30,000 ledger lines: a person's board 2–3 ms, market 26 ms, export 5 ms
   (no photos), full serialise 110 ms (one per group commit).
 
@@ -307,5 +318,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 279/279 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 288/288 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

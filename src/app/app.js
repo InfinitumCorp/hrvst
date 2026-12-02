@@ -31,6 +31,8 @@
     ["other", "Other"],
   ];
   const categoryName = (c) => t((CATEGORIES.find(([v]) => v === c) || [c, c])[1]);
+  /** A place label; the server writes "deleted" over an erased one, which is shown in the page's language. */
+  const labelOf = (x) => ((x.status === "deleted" || x.status === "retired") && x.placeLabel === "deleted" ? t("deleted") : x.placeLabel);
   /** Category, urgency and tags as chips; nothing for an unstructured packet. */
   const detailChips = (d) => [
     d.category && d.category !== "other" ? chip(categoryName(d.category)) : null,
@@ -303,23 +305,30 @@
     el.className = isError ? "status error" : "status";
   }
 
+  /** The session is over: keep what must be kept, sign out, and say so. The error is marked `signedOut`. */
+  function signedOut(beforeSignOut) {
+    if (beforeSignOut) beforeSignOut();
+    if (window.CumulusID) window.CumulusID.signOut();
+    const err = new Error(t("Your sign-in ended. Please sign in again."));
+    err.signedOut = true;
+    throw err;
+  }
+
   /** beforeSignOut, when given, runs before a 401 ends the session (so a capture can be kept first). */
   async function api(path, body, method, beforeSignOut) {
     const token = window.CumulusID && window.CumulusID.token();
-    if (!token) throw new Error(t("Please sign in again."));
+    // The token ran out while the page was open: end the session the same way a 401 does.
+    if (!token) return signedOut(beforeSignOut);
     const res = await fetch(path, {
       method: method || (body === undefined ? "GET" : "POST"),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) {
-      if (beforeSignOut) beforeSignOut();
-      window.CumulusID.signOut();
-      throw new Error(t("Your sign-in ended. Please sign in again."));
-    }
+    if (res.status === 401) return signedOut(beforeSignOut);
     if (!res.ok) {
       const err = new Error(data.error || t("Request failed ({status})", { status: res.status }));
+      err.status = res.status;
       // The server or sign-in is briefly unreachable: like being offline, a capture waits and is sent later.
       if (res.status === 502 || res.status === 503 || res.status === 504) err.unavailable = true;
       throw err;
@@ -475,7 +484,7 @@
       const canRefine = c.status === "captured" || c.status === "excluded";
       return h("li", { class: "item" },
         h("p", {}, c.note),
-        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.observedAt ? chip(t("seen {when}", { when: when(c.observedAt) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
+        h("div", { class: "meta" }, chip(t(c.status)), chip(labelOf(c)), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.observedAt ? chip(t("seen {when}", { when: when(c.observedAt) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
         c.excludedReason ? h("p", { class: "muted" }, c.excludedReason) : null,
         capturePhoto(c, restricted),
         canRefine ? h("div", { class: "actions" },
@@ -498,7 +507,7 @@
       }, t("Delete"));
       return h("li", { class: "item" },
         h("p", {}, p.observation),
-        h("div", { class: "meta" }, chip(t(p.status)), chip(p.placeLabel), ...detailChips(p), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
+        h("div", { class: "meta" }, chip(t(p.status)), chip(labelOf(p)), ...detailChips(p), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
         live ? h("div", { class: "actions" },
           p.status !== "private" ? h("button", { type: "button", onclick: () => act(t("Keep"), () => api(`/v1/packets/${p.id}/decide`, { action: "keep" })) }, t("Keep private")) : null,
           price,
@@ -844,7 +853,7 @@
     badge.textContent = String(fresh);
     badge.hidden = !fresh;
     fill($("activity"), items.map((a) => h("li", { class: a.at > last ? "item fresh" : "item" },
-      h("p", {}, t(ACTIVITY[a.kind] || a.kind, { title: a.title, n: a.credits ?? 0 })),
+      h("p", {}, t(ACTIVITY[a.kind] || a.kind, { title: a.kind === "summary_sold" ? categoryName(a.title) : a.title, n: a.credits ?? 0 })),
       h("div", { class: "meta" }, when(a.at)),
     )), t("Nothing has happened yet."));
   }
@@ -1020,7 +1029,9 @@
           sent++;
           writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
         } catch (e) {
-          if (offline(e)) break;
+          // Not the capture's fault: offline, signed out, or over the rate limit. It waits, unmarked, and
+          // goes out by itself next time; only a real refusal is recorded against it.
+          if (offline(e) || e.signedOut || e.status === 429) break;
           writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
         }
       }
@@ -1247,9 +1258,10 @@
 
     $("purchases-csv").addEventListener("click", () => act(t("Download"), async () => {
       const token = window.CumulusID && window.CumulusID.token();
-      if (!token) throw new Error(t("Please sign in again."));
+      if (!token) return signedOut();
       const res = await fetch("/v1/grants/export.csv", { headers: { authorization: `Bearer ${token}` } });
-      if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
+      if (res.status === 401) return signedOut();
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || t("Request failed ({status})", { status: res.status }));
       const url = URL.createObjectURL(await res.blob());
       const link = h("a", { href: url, download: "hrvst-purchases.csv" });
       document.body.append(link);
