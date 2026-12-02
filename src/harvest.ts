@@ -23,8 +23,18 @@ export interface Session {
   steps: string[];
 }
 
-const t = (e: UsageEvent) => Date.parse(e.at);
-const sorted = (events: UsageEvent[]) => [...events].sort((a, b) => t(a) - t(b));
+// Reports read each event's time many times (sorting, sessions, windows); parse it once per event object.
+const parsed = new WeakMap<UsageEvent, number>();
+const t = (e: UsageEvent): number => {
+  let ms = parsed.get(e);
+  if (ms === undefined) parsed.set(e, (ms = Date.parse(e.at)));
+  return ms;
+};
+// Lists usually arrive in time order already: then the list itself is used (callers never change it).
+const sorted = (events: UsageEvent[]): readonly UsageEvent[] => {
+  for (let i = 1; i < events.length; i++) if (t(events[i - 1]!) > t(events[i]!)) return [...events].sort((a, b) => t(a) - t(b));
+  return events;
+};
 
 /** The step a journey shows for an event: screens by route, everything else by name. */
 export function stepOf(e: UsageEvent): string {
@@ -485,24 +495,32 @@ export function navigation(people: People, min: number) {
 /** Where people came from: first touch per person (UTM source/medium/campaign, referrer, install source). */
 export function attribution(people: People, min: number) {
   const isTouch = ofName("campaign.touch");
-  const firstOf = (list: UsageEvent[], key: string): string | null => {
-    for (const e of sorted(list)) if (isTouch(e) && typeof e.props?.[key] === "string") return String(e.props[key]);
-    return null;
-  };
-  const by = (key: string) => {
-    const counts = new Map<string, number>();
-    for (const [, list] of people) {
-      const v = firstOf(list, key);
-      if (v !== null) counts.set(v, (counts.get(v) ?? 0) + 1);
+  const KEYS = ["utm_source", "utm_medium", "utm_campaign", "referrer_host", "install_source"] as const;
+  const counts = Object.fromEntries(KEYS.map((k) => [k, new Map<string, number>()])) as Record<(typeof KEYS)[number], Map<string, number>>;
+  // Each person's first value of each key, from one pass over their touches in time order.
+  for (const [, list] of people) {
+    const first: Partial<Record<(typeof KEYS)[number], string>> = {};
+    let left = KEYS.length;
+    for (const e of sorted(list)) {
+      if (!isTouch(e)) continue;
+      for (const k of KEYS) {
+        if (first[k] === undefined && typeof e.props?.[k] === "string") {
+          first[k] = String(e.props[k]);
+          left--;
+        }
+      }
+      if (!left) break;
     }
-    return [...counts].filter(([, n]) => n >= min).map(([value, n]) => ({ value, people: n })).sort((a, b) => b.people - a.people || a.value.localeCompare(b.value));
-  };
+    for (const k of KEYS) if (first[k] !== undefined) counts[k].set(first[k]!, (counts[k].get(first[k]!) ?? 0) + 1);
+  }
+  const rows = (k: (typeof KEYS)[number]) =>
+    [...counts[k]].filter(([, n]) => n >= min).map(([value, n]) => ({ value, people: n })).sort((a, b) => b.people - a.people || a.value.localeCompare(b.value));
   return {
-    source: by("utm_source"),
-    medium: by("utm_medium"),
-    campaign: by("utm_campaign"),
-    referrer: by("referrer_host"),
-    install: by("install_source"),
+    source: rows("utm_source"),
+    medium: rows("utm_medium"),
+    campaign: rows("utm_campaign"),
+    referrer: rows("referrer_host"),
+    install: rows("install_source"),
   };
 }
 

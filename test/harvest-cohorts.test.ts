@@ -64,3 +64,37 @@ test("sessions: length, depth, frequency, entry/exit and stickiness, with no row
   assert.deepEqual(buildReport("sessions", people.slice(0, 4), 30, NOW), { suppressed: true });
   assert.ok(reportCsv(r).startsWith("section,key,people"));
 });
+
+test("over HTTP: reports are cached for 30 s, live is not, and an erase empties the cache", async () => {
+  const { createHrvstServer } = await import("../src/server.ts");
+  const { createCidVerifier } = await import("../src/cid.ts");
+  const verify = createCidVerifier("https://id.example", async (_url, init) => {
+    const token = String(new Headers(init?.headers).get("authorization")).replace(/^Bearer /, "");
+    const cid = token.startsWith("t-") ? `cid:${token.slice(2)}` : "";
+    return new Response(JSON.stringify(cid ? { cid } : {}), { status: cid ? 200 : 401 });
+  });
+  const server = createHrvstServer("svc", verify, null, { geo: null, env: {} });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  const call = (path: string, token: string, body?: unknown) =>
+    fetch(`${base}${path}`, { method: body === undefined ? "GET" : "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const APP = "cache-app";
+  const send = (who: string) => call("/v1/usage/events", `t-${who}`, { app: APP, events: [{ name: "feature.use", props: { feature: "export" } }] });
+  try {
+    for (let i = 0; i < 5; i++) assert.equal((await send(`c${i}`)).status, 202);
+    const first = await (await call(`/v1/harvest/features?app=${APP}`, "svc")).json();
+    assert.equal(first.data[0].people, 5);
+    assert.equal((await send("c5")).status, 202);
+    const cached = await (await call(`/v1/harvest/features?app=${APP}`, "svc")).json();
+    assert.equal(cached.generatedAt, first.generatedAt);
+    assert.equal(cached.data[0].people, 5, "answered from cache");
+    const live1 = await (await call(`/v1/harvest/live?app=${APP}`, "svc")).json();
+    assert.equal(live1.data.windows[0].people, 6, "live is always fresh");
+    assert.equal((await send("c6")).status, 202);
+    assert.equal((await call("/v1/me/erase", "t-c6", { confirm: "erase" })).status, 200);
+    const after = await (await call(`/v1/harvest/features?app=${APP}`, "svc")).json();
+    assert.equal(after.data[0].people, 6, "rebuilt after the erase: c0-c5, without c6");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

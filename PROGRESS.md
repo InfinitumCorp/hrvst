@@ -495,6 +495,13 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   `app.open` waits up to 1.5 s for it; a browser sends the page's version. `versionName` set to 0.2.0 to match.
   JUnit `HrvstExitPluginTest` (install-source mapping) runs in `testDebugUnitTest`; `hrvst-own-usage` (+1).
 
+- **Report speed.** Measured with 2,000 people × 250 events (500k): overview 1.4 s, attribution 2.0 s, paths
+  1.3 s, live 0.8 s, each blocking the one thread. Each event's time is now parsed once (`WeakMap`), lists
+  already in time order are not copied and re-sorted, and attribution finds every first touch in one pass:
+  attribution 0.35 s, live 0.37 s, funnel 0.16 s, sessions 0.22 s (warm). Reports are also answered from a
+  30 s cache (`live` never), cleared on any erase or revoke so an erased person's events leave no cached
+  aggregate. `test/harvest-cohorts.test.ts` (+1).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

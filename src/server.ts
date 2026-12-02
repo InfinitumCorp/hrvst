@@ -247,6 +247,9 @@ export function reportCsv(report: unknown): string {
  * admin is a person whose issuer-verified email is in the env allow-list (cid.ts adminAddresses): they
  * may name another owner and call service-only routes.
  */
+/** How long a harvest report is answered from cache. */
+const REPORT_CACHE_MS = 30_000;
+
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile; admin: boolean };
 
 async function caller(
@@ -470,6 +473,7 @@ export function createHrvstServer(
   const store = getBackend();
   const geo = options?.geo !== undefined ? options.geo : openGeoHook(options?.env ?? process.env);
   const geoLog = options?.geoLog ?? ((line: string) => console.log(line));
+  const reportCache = new Map<string, { at: number; report: unknown }>();
   // Forever admins, from env only (INFINITUM_ADMIN_EMAILS, HRVST_ADMINS); none when unset.
   const admins = adminAddresses(options?.env ?? process.env);
   // @conjure: POST /v1/conjure { text, context?, source? } and GET /v1/conjure/<ticket>, as ?owner=<CID>.
@@ -706,6 +710,7 @@ export function createHrvstServer(
         if (body.confirm !== "erase") throw new HrvstError('send { "confirm": "erase" } to erase your data');
         const owner = ownerFor(who, body.owner);
         if (!owner) throw new HrvstError("owner is required");
+        reportCache.clear(); // an erased person leaves no trace in a cached report either
         return await saved(200, store.eraseAccount(owner));
       }
 
@@ -828,13 +833,23 @@ export function createHrvstServer(
         const days = Number(url.searchParams.get("days") ?? 14);
         if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
         const within = url.searchParams.get("within");
-        const now = Date.now();
-        const report = buildReport(name, store.usage.peopleEvents(app, days, now), days, now, {
+        const params = {
           steps: url.searchParams.get("steps"),
           ...(within !== null ? { withinMinutes: Number(within) } : {}),
           start: url.searchParams.get("start"),
           by: url.searchParams.get("by"),
-        });
+        };
+        // A report reads every person's events for the app (hundreds of ms at scale, on the one thread), so
+        // the same report is answered from a 30-second cache; `live` is always fresh.
+        const cacheKey = JSON.stringify([name, app, days, params]);
+        const hit = name === "live" ? undefined : reportCache.get(cacheKey);
+        const now = hit && hit.at > Date.now() - REPORT_CACHE_MS ? hit.at : Date.now();
+        const report = hit && hit.at === now ? hit.report : buildReport(name, store.usage.peopleEvents(app, days, now), days, now, params);
+        if (name !== "live" && !(hit && hit.at === now)) {
+          reportCache.delete(cacheKey);
+          reportCache.set(cacheKey, { at: now, report });
+          if (reportCache.size > 200) reportCache.delete(reportCache.keys().next().value!);
+        }
         if (csv) {
           res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-${name}.csv"` });
           return res.end(reportCsv(report));
@@ -873,6 +888,7 @@ export function createHrvstServer(
           return await saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
         }
         if (sub === "consents" && action && parts[4] === "revoke" && req.method === "POST") {
+          reportCache.clear();
           return await saved(200, store.usage.revoke(actor, checkApp(action)));
         }
         if (sub === "events" && req.method === "POST") {
