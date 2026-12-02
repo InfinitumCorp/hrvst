@@ -137,6 +137,31 @@ encoded the wrong behaviour) before fixing.
   only listed packets (it revealed private follow-ups).
 - **Settings.** Mistyped `HRVST_RATE_*` / `PORT` stop the server instead of silently disabling a limit.
 
+### Web client and runtime (third pass)
+
+- **Cyrillic profiles.** `cumulus-id.js` decoded the returned profile byte by byte, garbling Cyrillic
+  names and emails in the sign-in label. Now UTF-8; `test/cumulus-id-client.test.ts` runs the
+  script in a `vm` stand-in for the browser tab (fails on the old code).
+- **Duplicate captures.** A double tap (or a tap while the position was being found) sent two
+  captures with different device ids. One `clientRef` now belongs to a filled-in form until sent.
+- **Lost capture on 401.** The session ended before the capture was kept; it is queued first now.
+- **Queue flush** re-reads each item, so one discarded mid-flush is not sent.
+- **Headers already sent.** An error after a reply began (a broken-off bridge answer) made the
+  error handler write again, throwing outside the handler: an unhandled rejection that stops Node.
+  The connection is now destroyed instead.
+- **Timeouts.** `headersTimeout` 20 s, `requestTimeout` 60 s (Node's defaults are 60 s / 300 s).
+- **`npm run smoke`** (`scripts/smoke.ts`): real server process on a free port, one sale, restart,
+  delivery verified, CSV, proof, credit conservation. Runs in CI after `npm test`.
+
+### Known limits (not changed)
+
+- **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
+  protocol (shared with the other Infinitum products' button). Fixing it needs the issuer to end
+  sessions by POST or cookie; left for the issuer side rather than inventing an endpoint here.
+- **Single-file store.** Every change rewrites the whole JSON data file (photos are now separate).
+  Fine for one node and modest volume; past that it needs a database or a journal. One process
+  per data file.
+
 ## Audit notes (reviewed, no change needed)
 
 Checked the highest-risk paths; all sound:
@@ -161,5 +186,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 216/216 · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 219/219 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

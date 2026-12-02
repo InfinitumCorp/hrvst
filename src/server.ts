@@ -366,7 +366,7 @@ export function createHrvstServer(
     envInt(process.env, "HRVST_RATE_READS", 300),
     envInt(process.env, "HRVST_RATE_WRITES", 60),
   );
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
     try {
@@ -720,12 +720,19 @@ export function createHrvstServer(
 
       throw new HrvstError("not found", 404);
     } catch (error) {
+      if (!(error instanceof HrvstError)) console.error(`HRVST ${req.method} ${url.pathname} failed:`, error);
+      // Part of a reply already went out (a bridge answer that broke off): nothing more can be said on
+      // this connection, and writing again would throw outside this handler and stop the server.
+      if (res.headersSent) return void res.destroy();
       if (error instanceof HrvstError) return json(res, error.status, { error: error.message });
       // Never send internal details (paths, stack traces) to the caller.
-      console.error(`HRVST ${req.method} ${url.pathname} failed:`, error);
       json(res, 500, { error: "internal error" });
     }
   });
+  // A client that is slow to send its headers or body does not hold a connection for minutes.
+  server.headersTimeout = 20_000;
+  server.requestTimeout = 60_000;
+  return server;
 }
 
 /**

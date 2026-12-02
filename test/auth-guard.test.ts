@@ -130,3 +130,9 @@ test("an oversized body to a bridge route is a 413, not an internal error", asyn
     server.close();
   }
 });
+
+test("slow clients are cut off: headers within 20 s, the whole request within 60 s", () => {
+  const server = createHrvstServer("svc", async () => null, null, { geo: null });
+  assert.equal(server.headersTimeout, 20_000);
+  assert.equal(server.requestTimeout, 60_000);
+});
