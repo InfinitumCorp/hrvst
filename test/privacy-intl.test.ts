@@ -75,3 +75,12 @@ test("the place label goes through the privacy filter too, since the market show
   const plain = store.capture({ owner: "cid:a", note: "Queue of twelve people.", placeLabel: "Pyaterochka, Tverskaya 12", placeClass: "retail" });
   assert.equal(store.refine(plain.id).packet!.placeLabel, "Pyaterochka, Tverskaya 12");
 });
+
+test("the filter stays linear on long words with no @ (the email pattern was quadratic)", () => {
+  privacyFilter("warm up");
+  const long = "я".repeat(20_000);
+  const started = performance.now();
+  privacyFilter(long);
+  assert.ok(performance.now() - started < 400, `took ${(performance.now() - started).toFixed(0)} ms`);
+  assert.equal(privacyFilter("пишите иван.петров@почта.рф или a.b+c@mail.example.com").text, "пишите [email] или [email]");
+});

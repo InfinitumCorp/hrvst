@@ -211,8 +211,9 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
   let text = raw;
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
-    // Email, including addresses in Cyrillic or other scripts (иван@почта.рф).
-    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
+    // Email, including addresses in Cyrillic or other scripts (иван@почта.рф). Matched only from the start
+    // of a run of address characters: the same matches, but linear instead of quadratic on long words.
+    [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
     // Bank accounts: an IBAN (two letters, two check digits, up to 30 more), spaced in fours or not,
     // that passes the mod-97 check. Before cards and plates, which would take pieces of it.
     [/(?<![\p{L}\d])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![\p{L}\d])/gu, "[iban]", "bank-account", ibanValid],
