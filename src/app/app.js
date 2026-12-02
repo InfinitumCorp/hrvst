@@ -616,7 +616,13 @@
       params.set("within", String(f.get("within") || "5"));
     }
     const query = params.toString();
-    const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
+    // The market answers in pages of up to 500; read them all (to a sane cap) so nothing is left out.
+    const listings = [];
+    for (let page = 0; page < 20; page++) {
+      const more = await api(`/v1/market?${query ? `${query}&` : ""}limit=500&offset=${listings.length}`);
+      listings.push(...more);
+      if (more.length < 500) break;
+    }
     if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));

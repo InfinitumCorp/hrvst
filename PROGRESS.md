@@ -225,6 +225,12 @@ not in this branch are older snapshots that would delete current work. Nothing t
   shows only Delete and deleting it works; its place label shows `[phone]`; a second fault report
   shows the 409 message; a capture made during a simulated 503 is queued with the session kept, and
   is sent on the next load.
+- **Review of this pass's own changes** (code-review, medium) found six issues, all fixed:
+  the web app read only the market's first page (it now reads every page of 500, up to 10,000, with no
+  visual change); `eraseAccount` left faults on sold-then-expired packets and deleted the photo a buyer
+  paid for; the Architect bridge aborted its run when a fault was withdrawn mid-run (a 404 now skips it);
+  "issuer unavailable" answers bypassed the per-client failed-sign-in budget (now counted: 503, then 429,
+  never 401); the image declares `VOLUME /data`; the data folder is fsynced after the rename (not on Windows).
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
@@ -261,5 +267,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 252/252 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 253/253 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

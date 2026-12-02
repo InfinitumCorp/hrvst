@@ -49,6 +49,8 @@ export async function deliverPending(opts: {
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify(runId ? { architectScoreId: runId } : {}),
     });
+    // 404: the owner deleted the packet meanwhile and the fault was withdrawn; carry on with the rest.
+    if (marked.status === 404) continue;
     if (!marked.ok) throw new Error(`hrvst mark ${signal.id}: ${marked.status}`);
     done.push(signal.id);
   }

@@ -18,6 +18,8 @@ COPY scripts ./scripts
 # A place for the data file to live on a mounted volume, writable by the run-as user.
 # A named volume mounted here inherits this ownership, so HRVST_DATA_FILE=/data/... works.
 RUN mkdir -p /data && chown node:node /data
+# Without -v, Docker still keeps /data in a volume of its own, so a redeploy of the container keeps it.
+VOLUME /data
 
 # Run as the unprivileged user the base image ships.
 USER node

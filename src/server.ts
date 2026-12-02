@@ -451,6 +451,8 @@ export function createHrvstServer(
           // The issuer is down: "try again", never "sign in again", and not a failed sign-in.
           if (!(error instanceof CidUnavailableError)) throw error;
           console.error(`HRVST: ${error.message}`);
+          // Still counted per client, so a flood of tokens the issuer chokes on is held back too.
+          authGuard.fail(clientKey);
           res.setHeader("retry-after", "30");
           throw new HrvstError("Cumulus ID cannot be reached right now; try again shortly", 503);
         });

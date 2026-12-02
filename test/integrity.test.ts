@@ -259,3 +259,21 @@ test("a number question takes a number or numeric text, not true or a list", asy
   assert.deepEqual(answersFor(qs, { q1: " 7 " }), { q1: 7 });
   for (const bad of [true, [], {}, "seven"]) assert.throws(() => answersFor(qs, { q1: bad }), /answer with a number/);
 });
+
+test("erasing an account withdraws faults on its sold, expired packets and keeps the photo the buyer paid for", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const cap = store.capture({ owner: "cid:a", note: "Collapsed fence along the canal.", placeLabel: "Canal", placeClass: "street" });
+  store.addPhoto(cap.id, { type: "image/png", bytes: Buffer.alloc(64, 3), width: 8, height: 8, removed: [] }, true, "cid:a");
+  const packet = store.refine(cap.id).packet!;
+  store.decide(packet.id, "list", 40, "cid:a");
+  store.signalArchitect(packet.id, "cid:a");
+  const grant = store.license(packet.id, "cid:buyer");
+  store.sweep(Date.parse(packet.expiresAt) + 1000);
+  assert.equal(packet.status, "retired");
+  store.eraseAccount("cid:a");
+  assert.equal(store.signals.length, 0, "the waiting fault is withdrawn");
+  assert.deepEqual(store.photoOfGrant(grant.id, "cid:buyer").bytes, Buffer.alloc(64, 3), "the buyer keeps the photo");
+  assert.ok(store.delivery(grant.id, "cid:buyer").packet.observation, "and the text they paid for");
+  assert.equal(store.captures.get(cap.id)!.note, "");
+});

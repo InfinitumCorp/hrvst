@@ -143,12 +143,17 @@ test("over HTTP: an issuer that is down is a 503 to try again, not a 401 that en
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   try {
+    const statuses: number[] = [];
     for (let i = 0; i < 4; i++) {
       const res = await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer cid-token" } });
-      assert.equal(res.status, 503, "never counted as a failed sign-in, so never 429");
-      assert.equal(res.headers.get("retry-after"), "30");
-      assert.match((await res.json()).error, /try again/);
+      statuses.push(res.status);
+      if (res.status === 503) {
+        assert.equal(res.headers.get("retry-after"), "30");
+        assert.match((await res.json()).error, /try again/);
+      }
     }
+    // Never a 401 (which ends the session); past the per-client budget, a 429 instead of more issuer calls.
+    assert.deepEqual(statuses, [503, 503, 429, 429]);
     assert.equal((await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer svc" } })).status, 200, "services are unaffected");
   } finally {
     delete process.env.HRVST_RATE_AUTH_FAILS;

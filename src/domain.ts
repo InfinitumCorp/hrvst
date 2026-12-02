@@ -1471,12 +1471,18 @@ export class HrvstBackend {
       delete packet.tags;
     }
     delete packet.remindAt;
-    // A fault report carries the observation in its words. One not yet handed to Architect is withdrawn;
-    // HRVST's copy of one already handed over keeps only which packet it was about.
-    this.signals = this.signals.filter((sig) => sig.packetId !== packet.id || sig.delivered);
-    for (const sig of this.signals) if (sig.packetId === packet.id) sig.goal = `Field observation ${packet.id}: erased by its owner.`;
+    this.withdrawSignals(packet);
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
+  }
+
+  /**
+   * A fault report carries the observation in its words. One not yet handed to Architect is withdrawn;
+   * HRVST's copy of one already handed over keeps only which packet it was about.
+   */
+  private withdrawSignals(packet: Packet) {
+    this.signals = this.signals.filter((sig) => sig.packetId !== packet.id || sig.delivered);
+    for (const sig of this.signals) if (sig.packetId === packet.id) sig.goal = `Field observation ${packet.id}: erased by its owner.`;
   }
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
@@ -1641,15 +1647,25 @@ export class HrvstBackend {
     let packets = 0;
     let missionsCancelled = 0;
     let missionsReleased = 0;
+    const licensedCaptures = new Set<string>();
     for (const packet of this.packets.values()) {
+      if (packet.owner !== cid) continue;
       const licensed = this.grants.some((g) => g.packetId === packet.id);
-      if (packet.owner !== cid || (packet.status === "retired" && (!packet.observation || licensed))) continue;
+      if (licensed) licensedCaptures.add(packet.captureId);
+      if (packet.status === "retired" && (!packet.observation || licensed)) {
+        // Already erased, or expired after a sale: its text stays for the buyer, but no fault report
+        // may still carry it to Architect.
+        this.withdrawSignals(packet);
+        delete packet.remindAt;
+        continue;
+      }
       this.erasePacket(packet);
       packets++;
     }
     for (const capture of this.captures.values()) {
       if (capture.owner !== cid || (capture.status === "deleted" && !capture.note)) continue;
-      this.eraseCapture(capture);
+      // A photo a buyer paid for stays for them, as when a single packet is deleted.
+      this.eraseCapture(capture, licensedCaptures.has(capture.id));
       captures++;
     }
     for (const recurrence of this.recurrences.values()) {
@@ -1788,6 +1804,7 @@ export class HrvstBackend {
     const tmp = `${file}.${process.pid}.tmp`;
     writeDurable(tmp, JSON.stringify({ ...state, photoFiles }));
     renameSync(tmp, file);
+    syncDir(dirname(file));
     for (const captureId of [...written]) {
       if (this.photos.has(captureId)) continue;
       rmSync(join(dir, captureId), { force: true });
@@ -1858,6 +1875,17 @@ function writeDurable(path: string, data: string | Buffer) {
     const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
     let off = 0;
     while (off < bytes.length) off += writeSync(fd, bytes, off, bytes.length - off);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Make a rename in `dir` itself survive a power cut. Windows cannot open a folder for this; NTFS journals it. */
+function syncDir(dir: string) {
+  if (process.platform === "win32") return;
+  const fd = openSync(dir, "r");
+  try {
     fsyncSync(fd);
   } finally {
     closeSync(fd);
