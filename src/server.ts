@@ -18,7 +18,7 @@ import { searchRoutesFromEnv } from "./search/search.mjs";
 import { CidUnavailableError, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
-import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
+import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { backupDataFile } from "./backup.ts";
 
 const PLACES = new Set<PlaceClass>([
@@ -996,6 +996,7 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     for (const name of ["HRVST_RATE_READS", "HRVST_RATE_WRITES", "HRVST_RATE_AUTH_FAILS"]) envInt(process.env, name, 0);
     const backups = backupSchedule(process.env);
     if (backups && !process.env.HRVST_DATA_FILE) throw new Error("HRVST_BACKUP_DIR needs HRVST_DATA_FILE");
+    if (billingEnabled() && process.env.REVENUE_URL) checkRevenueUrl(process.env.REVENUE_URL);
   } catch (error) {
     console.error(`HRVST refused to start: ${error instanceof Error ? error.message : "bad setting"}`);
     process.exit(1);

@@ -73,3 +73,22 @@ test("starting without HRVST_DATA_FILE warns that the board lives in memory only
   assert.match(startupStorageWarning({} as NodeJS.ProcessEnv) ?? "", /in memory/);
   assert.equal(startupStorageWarning({ HRVST_DATA_FILE: "/data/hrvst.json" } as NodeJS.ProcessEnv), undefined);
 });
+
+test("REVENUE_URL must be https, since every billing call carries the person's sign-in token", async () => {
+  const { checkRevenueUrl, createRevenueClient } = await import("../src/billing.ts");
+  assert.equal(checkRevenueUrl("https://rev.example/base/"), "https://rev.example/base");
+  assert.equal(checkRevenueUrl("http://localhost:8787"), "http://localhost:8787");
+  assert.throws(() => checkRevenueUrl("http://rev.example"), /https/);
+  assert.throws(() => checkRevenueUrl("https://u:p@rev.example"), /user name/);
+  assert.throws(() => checkRevenueUrl("rev.example"), /valid URL/);
+  assert.throws(() => createRevenueClient("http://rev.example"), /https/);
+
+  const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+  const run = spawnSync(process.execPath, ["--experimental-strip-types", server], {
+    env: { ...process.env, HRVST_API_TOKEN: "svc", REVENUE_URL: "http://rev.example", PORT: "0" },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /REVENUE_URL must use https/);
+});

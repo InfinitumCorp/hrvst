@@ -108,8 +108,25 @@ export interface RevenueClient {
   becomeBusiness(token: string, name?: string): Promise<unknown>;
 }
 
+/**
+ * REVENUE_URL as a base. Every call carries the person's Cumulus ID token, so it must be https (plain
+ * http only on this machine, for development) and carry no credentials of its own.
+ */
+export function checkRevenueUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error("REVENUE_URL is not a valid URL");
+  }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error("REVENUE_URL must use https");
+  if (u.username || u.password) throw new Error("REVENUE_URL must not contain a user name or password");
+  return u.origin + u.pathname.replace(/\/+$/, "");
+}
+
 export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
-  const root = base.replace(/\/+$/, "");
+  const root = checkRevenueUrl(base);
   async function call<T>(path: string, token: string | null, body?: Record<string, unknown>): Promise<T> {
     let res: Response;
     try {
