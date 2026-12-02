@@ -94,7 +94,23 @@ test("over HTTP: reports are cached for 30 s, live is not, and an erase empties 
     assert.equal((await call("/v1/me/erase", "t-c6", { confirm: "erase" })).status, 200);
     const after = await (await call(`/v1/harvest/features?app=${APP}`, "svc")).json();
     assert.equal(after.data[0].people, 6, "rebuilt after the erase: c0-c5, without c6");
+    const bundle = await call(`/v1/harvest/export?app=${APP}`, "svc");
+    assert.equal(bundle.status, 200);
+    assert.match(bundle.headers.get("content-disposition")!, /hrvst-cache-app-export\.json/);
+    assert.equal((await bundle.json()).reports.features[0].people, 6);
+    assert.equal((await call(`/v1/harvest/export.csv?app=${APP}`, "svc")).status, 400);
+    assert.equal((await call(`/v1/harvest/export?app=${APP}`, "t-c0")).status, 403);
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("the export bundles every report (funnel only with steps), with the same 5-person rule", async () => {
+  const { exportReports } = await import("../src/harvest.ts");
+  const people = group("e", 10, 6, "newsletter", "android");
+  const all = exportReports(people, 30, NOW);
+  assert.deepEqual(Object.keys(all), REPORTS.filter((r) => r !== "funnel"));
+  const withFunnel = exportReports(people, 30, NOW, { steps: "campaign.touch,feature.use" }) as Record<string, any>;
+  assert.equal(withFunnel.funnel.entered, 10);
+  assert.deepEqual(exportReports(people.slice(0, 3), 30, NOW).overview, { suppressed: true, people: 0, events: 0, sessions: 0, medianSessionMinutes: 0, medianEventsPerPerson: 0, topEvents: [] });
 });

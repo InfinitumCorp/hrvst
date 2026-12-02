@@ -502,6 +502,10 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   30 s cache (`live` never), cleared on any erase or revoke so an erased person's events leave no cached
   aggregate. `test/harvest-cohorts.test.ts` (+1).
 
+- **Harvest export bundle.** `GET /v1/harvest/export?app=&days=` (service/admin): every report for the app in
+  one JSON download, for a dashboard or a nightly export job; the funnel is included when `steps=` is given.
+  `test/harvest-cohorts.test.ts` (+1).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

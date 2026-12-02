@@ -335,6 +335,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 | GET | `/v1/harvest/:report?app=&days=` | `overview`, `live` (last 5, 15, 60 minutes), `funnel` (`steps=a,b[key=value],…&within=` minutes), `retention`, `cohorts` (weekly, `by=utm_source|utm_medium|utm_campaign|referrer_host|install_source|platform|os|app_version`), `sessions` (length, depth, frequency, entry/exit, stickiness), `paths` (`start=`), `features`, `experiments`, `errors`, `performance`, `search`, `navigation`, `attribution`, `devices` |
 | GET | `/v1/harvest/:report.csv?app=&days=` | the same report as CSV |
 | GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
+| GET | `/v1/harvest/export?app=&days=` | every report for the app in one JSON file (the funnel too when `steps=` is given), same 5-person rule |
 | GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |
 
 In the Android app, crashes and ANRs of earlier runs (Android 11+, `HrvstExitPlugin`) are sent once as `error.app` with their kind only.

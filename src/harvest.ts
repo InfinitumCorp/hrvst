@@ -589,6 +589,19 @@ export function buildReport(name: string, people: People, days: number, now: num
   }
 }
 
+/**
+ * Every report for one app in one answer, for a dashboard or an export job: each report with its default
+ * parameters (a funnel only when `steps` is given). Same rules as one report: no row under `min` people.
+ */
+export function exportReports(people: People, days: number, now: number, params: ReportParams = {}, min = REPORT_MIN_PEOPLE): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const name of REPORTS) {
+    if (name === "funnel" && !params.steps) continue;
+    out[name] = buildReport(name, people, days, now, params, min);
+  }
+  return out;
+}
+
 const VARIANT = /^[a-z0-9][a-z0-9_.:-]{0,39}$/;
 
 /**

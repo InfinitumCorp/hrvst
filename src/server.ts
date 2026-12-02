@@ -19,7 +19,7 @@ import { CidUnavailableError, adminAddresses, isAdmin, checkSecureBase, createCi
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
-import { assignVariant, buildReport, describeSessions, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
+import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv } from "./export-csv.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -841,6 +841,13 @@ export function createHrvstServer(
         };
         // A report reads every person's events for the app (hundreds of ms at scale, on the one thread), so
         // the same report is answered from a 30-second cache; `live` is always fresh.
+        if (name === "export") {
+          if (csv) throw new HrvstError("the export is JSON; ask for one report as CSV", 400);
+          const now = Date.now();
+          const data = exportReports(store.usage.peopleEvents(app, days, now), days, now, params);
+          res.writeHead(200, { ...API_HEADERS, "content-type": "application/json; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-export.json"` });
+          return res.end(JSON.stringify({ app, days, generatedAt: new Date(now).toISOString(), minPeople: REPORT_MIN_PEOPLE, reports: data }));
+        }
         const cacheKey = JSON.stringify([name, app, days, params]);
         const hit = name === "live" ? undefined : reportCache.get(cacheKey);
         const now = hit && hit.at > Date.now() - REPORT_CACHE_MS ? hit.at : Date.now();
