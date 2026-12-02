@@ -334,10 +334,10 @@ On start, a data file whose chain does not hold is logged as a warning.
 
 ## Storage
 
-Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is then renamed over the old one, with owner-only permissions. Photos are kept as their own files in `<data file>.photos/`, written once when added and removed when the photo is, so saving a change does not rewrite every picture. A data file from before this, with pictures inside it, still loads; the next save moves them out. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
+Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is flushed to disk and then renamed over the old one, with owner-only permissions; changes arriving together share one write. On start, temporary files left by an interrupted save and photo files the data file no longer names are removed. Photos are kept as their own files in `<data file>.photos/`, written once when added and removed when the photo is, so saving a change does not rewrite every picture. A data file from before this, with pictures inside it, still loads; the next save moves them out. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The server warns about this at start; the container image sets `HRVST_DATA_FILE=/data/hrvst.json` by default. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
 
 ```bash
-npm test
+npm run typecheck && npm run lint && npm test
 npm run smoke   # starts the real server on a free port, runs one sale, restarts it, checks it all came back
 HRVST_API_TOKEN=change-me HRVST_DATA_FILE=data/hrvst.json npm start
 ```
