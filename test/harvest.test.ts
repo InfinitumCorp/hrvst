@@ -240,6 +240,13 @@ test("trend compares this window with the one before, suppressing small windows"
   assert.equal(r.previous.people, 8);
   assert.equal(r.change.people, -0.25);
   assert.equal(r.returning, 6);
+  assert.equal(r.arrived, null);
+  assert.equal(r.lapsed, null);
+  // Five new people and five lapsed ones are shown.
+  const more = [...people, ...[0, 1, 2, 3, 4].map((i): [string, UsageEvent[]] => [`cid:n${i}`, [e(1)]]), ...[0, 1, 2, 3, 4].map((i): [string, UsageEvent[]] => [`cid:l${i}`, [e(12)]])];
+  const m = buildReport("trend", more, 7, now) as any;
+  assert.equal(m.arrived, 5);
+  assert.equal(m.lapsed, 7);
   // A window under the minimum shows no counts and no change.
   const small = buildReport("trend", people.slice(0, 3), 7, now) as any;
   assert.deepEqual(small.current, { suppressed: true });

@@ -553,7 +553,7 @@ export function performance(people: People, min: number) {
 
 /**
  * This window against the one before it (both `days` long, ending at `now`): people, events and sessions in
- * each, the change between them, and how many people were active in both. The caller supplies events for
+ * each, the change between them, and how many people were active in both, only now (`arrived`) or only before (`lapsed`). The caller supplies events for
  * both windows (twice `days`). A window under `min` people shows no counts, and no change is given then.
  */
 export function trend(people: People, now: number, days: number, min: number) {
@@ -583,6 +583,9 @@ export function trend(people: People, now: number, days: number, min: number) {
     previous: show(prev),
     change: ok ? { people: change(cur.who.size, prev.who.size), events: change(cur.events, prev.events), sessions: change(cur.sessions, prev.sessions) } : null,
     returning: ok && both >= min ? both : null,
+    // Not seen in the window before (new, or back after a gap) and seen before but not now (lapsed); a count under `min` shows null.
+    arrived: ok && cur.who.size - both >= min ? cur.who.size - both : null,
+    lapsed: ok && prev.who.size - both >= min ? prev.who.size - both : null,
   };
 }
 
