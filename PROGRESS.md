@@ -301,6 +301,34 @@ collection work is already in via #44; the rest are older work-in-progress snaps
 - Measured at 20,000 packets / 30,000 ledger lines: a person's board 2–3 ms, market 26 ms, export 5 ms
   (no photos), full serialise 110 ms (one per group commit).
 
+### Eighth pass (2 Dec 2026, evening)
+
+Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newer than this branch to bring in.
+
+- **@search and robots.txt (RFC 9309).** A robots.txt that answered 5xx/429, or could not be reached, was
+  treated as absent, so the site was crawled anyway. It now means "assume complete disallow" (asked again
+  after 10 minutes); a 4xx still allows everything. Rules were cached for the life of the process; they now
+  expire after 24 hours (section 2.4), and the 500-origin cache drops expired then oldest entries instead of
+  clearing itself. A cancelled search does not mark a site off limits. `test/search-robots.test.ts` (9).
+  (`search.mjs` is vendored from infinitum-nexus; this change should go upstream too.)
+- **@search coverage.** The engines (SearXNG, Yandex XML, Brave), the answer model, citation checking, the
+  search pipeline and the drop-in routes had no tests (search.mjs was 56% covered). `test/search-engines.test.ts` (9).
+- **@scalvs.** A gateway reply that sent its headers and then stalled hung the request when the fetch did not
+  honour the abort signal, and otherwise came back as "empty answer" (502); it is now a 504 at the deadline.
+  `test/openclaw-client.test.ts` (7): settings checks, every gateway status, routes, bad settings turn it off.
+- **@conjure.** `CONJURE_URL` was not checked, so `http://` sent the product key in the clear; it must now be
+  https (http only on localhost) with no credentials in it. A bad value turns @conjure off (503) instead of
+  stopping the server at start. `test/conjure-client.test.ts` (7): polling, timeouts, formatting, tickets
+  bound to the person.
+- **Usage group reports over HTTP.** The pool, cohort list/buy and revoke routes were only tested on the store.
+  `test/usage-http.test.ts`: pooling, listing, buying, one report per app per window, a member cannot buy their
+  own group's report, a person cannot buy for someone else.
+- **Expiry between sweeps.** `license()` on a packet that expired since the last sweep set it to retired itself,
+  so the sweep skipped it: the owner never heard, and a mission waiting on that packet stayed `submitted` with
+  its reward held for good. `submitMission` and `acceptMission` only checked `retired`, so for up to a minute a
+  buyer could accept (and pay for) an expired packet. All three now retire it the way the sweep does
+  (`expirePacket`), which notifies the owner and reopens the mission. `test/expiry.test.ts` (+2).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -334,5 +362,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 295/295 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 330/330 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
