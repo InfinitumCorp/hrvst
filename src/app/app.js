@@ -303,7 +303,8 @@
     el.className = isError ? "status error" : "status";
   }
 
-  async function api(path, body, method) {
+  /** beforeSignOut, when given, runs before a 401 ends the session (so a capture can be kept first). */
+  async function api(path, body, method, beforeSignOut) {
     const token = window.CumulusID && window.CumulusID.token();
     if (!token) throw new Error(t("Please sign in again."));
     const res = await fetch(path, {
@@ -313,6 +314,7 @@
     });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
+      if (beforeSignOut) beforeSignOut();
       window.CumulusID.signOut();
       throw new Error(t("Your sign-in ended. Please sign in again."));
     }
@@ -972,13 +974,17 @@
   async function sendCapture(body) {
     try {
       if (!navigator.onLine) throw new TypeError("offline");
-      await api("/v1/captures", body);
+      // If the session ended, keep the capture on the device before signing out, so the note is not lost.
+      await api("/v1/captures", body, undefined, () => {
+        const q = readQueue();
+        if (q.length < QUEUE_MAX && !q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+      });
       return false;
     } catch (e) {
       if (!offline(e)) throw e;
       const q = readQueue();
       if (q.length >= QUEUE_MAX) throw new Error(t("{n} captures are already waiting to be sent. Connect to send them first.", { n: q.length }));
-      writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+      if (!q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
       return true;
     }
   }
@@ -990,8 +996,10 @@
     flushing = true;
     let sent = 0;
     try {
-      for (const item of readQueue()) {
-        if (item.error) continue;
+      for (const snapshot of readQueue()) {
+        // Re-read: the person may have discarded it, or it may have failed, since the flush began.
+        const item = readQueue().find((x) => x.body.clientRef === snapshot.body.clientRef);
+        if (!item || item.error) continue;
         try {
           await api("/v1/captures", item.body);
           sent++;
@@ -1094,11 +1102,15 @@
     for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => showTab(b.dataset.tab));
     document.querySelector('[data-tab="activity"]').addEventListener("click", () => setTimeout(markActivitySeen, 1500));
 
+    // One device id per filled-in form: a double tap, or a second tap while the position is still being
+    // found, sends the same capture again and the server answers with the first one instead of a copy.
+    let captureRef = null;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
       const f = new FormData(ev.target);
       act(t("Capture"), async () => {
         const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
+        const ref = captureRef || (captureRef = newRef());
         const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
         const area = wantsArea ? await roughPosition() : null;
         const queued = await sendCapture({
@@ -1111,9 +1123,10 @@
           ...(tags.length ? { tags } : {}),
           ...factsIfAny(captureFacts.read()),
           ...(area ? { area } : {}),
-          clientRef: newRef(),
+          clientRef: ref,
           observedAt: new Date().toISOString(),
         });
+        if (captureRef === ref) captureRef = null;
         ev.target.reset();
         showCaptureFacts();
         if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
