@@ -82,6 +82,32 @@ function textOf(content) {
 /**
  * @param {{ url: string, token: string, agent?: string, timeoutMs?: number, fetch?: typeof fetch, product?: string }} options
  */
+/** Largest gateway reply read; past this the reply is dropped rather than held in memory. */
+const MAX_REPLY_BYTES = 2_000_000;
+
+/** The reply parsed as JSON, or null when it is not JSON, is larger than `max` bytes or breaks off. */
+async function readJsonCapped(res, max) {
+  if (!res.body?.getReader) return res.json().catch(() => null);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > max) { await reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  try { return JSON.parse(new TextDecoder().decode(all)); } catch { return null; }
+}
+
 export function createOpenClaw({ url, token, agent = "openclaw", timeoutMs = 120_000, fetch: fetchImpl, product = "this app" } = {}) {
   const base = checkUrl(url);
   const name = checkAgent(agent || "openclaw");
@@ -116,7 +142,7 @@ export function createOpenClaw({ url, token, agent = "openclaw", timeoutMs = 120
       if (res.status === 404) throw new OpenClawError("SCALVS's OpenClaw chat endpoint is off. Enable gateway.http.endpoints.chatCompletions.", 502);
       if (res.status === 429) throw new OpenClawError("SCALVS is busy. Try again in a moment.", 429);
       if (!res.ok) throw new OpenClawError(`SCALVS returned ${res.status}.`, 502);
-      const body = await res.json().catch(() => null);
+      const body = await readJsonCapped(res, MAX_REPLY_BYTES);
       const text = textOf(body?.choices?.[0]?.message?.content);
       if (!text.trim()) throw new OpenClawError("SCALVS sent an empty answer.", 502);
       return text.slice(0, MAX_ANSWER);

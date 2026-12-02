@@ -63,6 +63,32 @@ export function formatForecast(prediction) {
   return lines.join("\n");
 }
 
+/** Deadline for one request to Conjure, reading the reply included. */
+const CALL_TIMEOUT_MS = 30_000;
+/** Largest reply read from Conjure. */
+const MAX_REPLY_BYTES = 1_000_000;
+
+async function readCapped(res, max) {
+  if (!res.body?.getReader) return (await res.text()).slice(0, max);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new ConjureApiError("Conjure's reply is too large", 502);
+    }
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return new TextDecoder().decode(all);
+}
+
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(resolve, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason ?? new Error("aborted")); }, { once: true });
@@ -77,16 +103,26 @@ export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, t
   const base = String(url).replace(/\/+$/, "");
 
   async function call(method, path, body, signal) {
-    const res = await fetchImpl(`${base}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal,
-    });
-    const text = await res.text();
+    // Each request has its own deadline (reading the body included) and a size cap, so a stalled or
+    // runaway Conjure cannot hold a person's request open or fill memory.
+    const timer = AbortSignal.timeout(CALL_TIMEOUT_MS);
+    const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer]) : timer;
+    let res, text;
+    try {
+      res = await fetchImpl(`${base}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: both,
+      });
+      text = await readCapped(res, MAX_REPLY_BYTES);
+    } catch (error) {
+      if (signal?.aborted || error instanceof ConjureApiError) throw error;
+      throw new ConjureApiError("Conjure is unreachable right now", 502);
+    }
     let data;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
-    if (!res.ok) throw new ConjureApiError(data?.error || `Conjure API ${res.status}`, res.status, data);
+    try { data = text ? JSON.parse(text) : null; } catch { data = { error: text.slice(0, 300) }; }
+    if (!res.ok) throw new ConjureApiError(String(data?.error || `Conjure API ${res.status}`).slice(0, 300), res.status, data);
     return data;
   }
 

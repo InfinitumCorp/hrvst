@@ -156,6 +156,18 @@ encoded the wrong behaviour) before fixing.
 - **Ledger check on start.** `verifyLedger()` confirms every balance equals its ledger lines, none is
   negative, and the credits held equal the ledger total; a mismatch is logged like a broken proof chain.
 
+### Bridges (fourth pass)
+
+- **@search body reads had no deadline**: `timed()` cleared its timer at the headers, so a page,
+  robots.txt, engine or model reply that trickled its body hung the request. The deadline now covers
+  the body; every read is size-capped.
+- **@search SSRF**: robots.txt followed redirects (to 169.254.169.254 or 127.0.0.1); now read without
+  redirects. Host names are looked up on Node (2 s cap) and refused when any address is private,
+  loopback or link-local. DNS rebinding is narrowed, not closed: run the crawler behind filtered egress.
+- **@conjure**: no timeout on any request (30 s now, body included), unreachable gave 500 (now 502),
+  replies read uncapped (1 MB cap), upstream error text shortened.
+- **@scalvs (OpenClaw)**: reply read uncapped (2 MB cap).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -189,5 +201,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 220/220 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 228/228 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
