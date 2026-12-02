@@ -1137,6 +1137,7 @@ export class HrvstBackend {
       [...this.missions.values()].some((m) => m.id !== mission.id && m.buyer === mission.buyer && m.packetId === packet.id &&
         (m.status === "submitted" || m.status === "accepted"));
     if (held) throw new HrvstError("the buyer already has this packet; send a different one", 409);
+    if (this.retireIfExpired(packet)) throw new HrvstError("packet has expired", 409);
     if (packet.status === "draft" || packet.status === "retired") {
       throw new HrvstError("packet must be kept or listed before it can fulfil a mission");
     }
@@ -1186,6 +1187,8 @@ export class HrvstBackend {
       throw new HrvstError("mission has no submission", 409);
     }
     const sent = this.requirePacket(mission.packetId);
+    // Expired since the last sweep: retire it now (which reopens this mission) rather than pay for it.
+    if (this.retireIfExpired(sent)) throw new HrvstError("the packet sent for this mission has expired; the mission is open again", 409);
     if (sent.status === "retired") throw new HrvstError("the packet sent for this mission has expired or was deleted", 409);
     if (this.grants.some((g) => g.packetId === sent.id && g.licensee === mission.buyer)) {
       throw new HrvstError("you already hold this packet; turn the submission down instead", 409);
@@ -1227,11 +1230,8 @@ export class HrvstBackend {
       }
       if (m.rejectedPackets?.includes(packet.id)) throw new HrvstError("you turned this packet down for one of your missions", 409);
     }
-    if (new Date(packet.expiresAt).getTime() < Date.now()) {
-      // Expired since the last sweep: retire it properly here (the sweep skips retired packets).
-      this.expirePacket(packet);
-      throw new HrvstError("packet has expired", 409);
-    }
+    // Expired since the last sweep: retire it properly here (the sweep skips retired packets).
+    if (this.retireIfExpired(packet)) throw new HrvstError("packet has expired", 409);
     const price = packet.priceCredits;
     this.credit(licensee, -price, `license ${packet.id}`);
     const platform = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
@@ -1251,6 +1251,13 @@ export class HrvstBackend {
     this.grants.push(grant);
     this.notify(packet.owner, "sold", packet.placeLabel, { packetId: packet.id, credits: contributor });
     return grant;
+  }
+
+  /** True (and the packet retired as the sweep would) when it is past its expiry but not yet retired. */
+  private retireIfExpired(packet: Packet, now = Date.now()): boolean {
+    if (packet.status === "retired" || Date.parse(packet.expiresAt) >= now) return false;
+    this.expirePacket(packet);
+    return true;
   }
 
   /** Retire an expired packet: its owner hears, and a mission still waiting on it reopens (reward held). */
