@@ -25,6 +25,9 @@ export class CidUnavailableError extends Error {
   }
 }
 
+/** Checks a token; `known` says, without asking the issuer, whether it was accepted a moment ago. */
+export type CidVerifier = ((token: string) => Promise<CidProfile | null>) & { known?: (token: string) => boolean };
+
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** A small cache whose oldest entry goes first once it is full. */
@@ -46,7 +49,7 @@ function boundedCache<V>(max: number) {
   };
 }
 
-export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch) {
+export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch): CidVerifier {
   const base = issuer.replace(/\/+$/, "");
   const accepted = boundedCache<CidProfile>(MAX_CACHE);
   const rejected = boundedCache<true>(MAX_CACHE);
@@ -82,7 +85,7 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
    * The profile behind a Cumulus ID token, or null when the issuer does not accept it. Throws
    * CidUnavailableError when the issuer cannot say.
    */
-  return async function verify(token: string): Promise<CidProfile | null> {
+  const verify: CidVerifier = async function verify(token: string): Promise<CidProfile | null> {
     if (!token || token.length > 8000) return null;
     const hit = accepted.get(token);
     if (hit) return hit;
@@ -93,4 +96,6 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
     inFlight.set(token, asking);
     return asking;
   };
+  verify.known = (token: string) => accepted.get(token) !== undefined;
+  return verify;
 }

@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { CidUnavailableError, createCidVerifier, type CidProfile } from "./cid.ts";
+import { CidUnavailableError, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -280,6 +280,9 @@ export function createCommitter(save: () => void, enabled: () => boolean = () =>
   };
 }
 
+/** How many full data downloads (`GET /v1/me/export`) one person may make a minute. */
+export const EXPORTS_PER_MINUTE = 3;
+
 /** The market answers in pages: ?limit= (1 to 500, default 200) and ?offset= (from 0). */
 export const MARKET_PAGE = 200;
 export const MARKET_PAGE_MAX = 500;
@@ -383,7 +386,7 @@ export function accessLogEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
 
 export function createHrvstServer(
   token = process.env.HRVST_API_TOKEN,
-  verifyCid: (t: string) => Promise<CidProfile | null> = createCidVerifier(),
+  verifyCid: CidVerifier = createCidVerifier(),
   revenue: RevenueClient | null = billingEnabled() ? createRevenueClient() : null,
   options?: HrvstServerOptions,
 ): ReturnType<typeof createServer> {
@@ -451,6 +454,7 @@ export function createHrvstServer(
     envInt(process.env, "HRVST_RATE_READS", 300),
     envInt(process.env, "HRVST_RATE_WRITES", 60),
   );
+  const allowExport = createRateLimiter(EXPORTS_PER_MINUTE, 0);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
@@ -511,7 +515,8 @@ export function createHrvstServer(
       // The service token never counts; only Cumulus ID tokens are checked against the failure budget.
       const clientKey = authClientKey(req);
       const who = await caller(req, token, (cidToken) => {
-        if (authGuard.blocked(clientKey)) {
+        // A token already known good asks the issuer nothing, so it is not held back by others' failures.
+        if (authGuard.blocked(clientKey) && !verifyCid.known?.(cidToken)) {
           res.setHeader("retry-after", "60");
           throw new HrvstError("too many failed sign-ins; try again in a minute", 429);
         }
@@ -591,6 +596,11 @@ export function createHrvstServer(
       if (resource === "me" && id === "export" && !action && req.method === "GET") {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined);
         if (!owner) throw new HrvstError("owner is required");
+        // Building an export with every photo inside blocks the server for a while: a person gets a few a minute.
+        if (actor && !allowExport(actor, false)) {
+          res.setHeader("retry-after", "60");
+          throw new HrvstError(`at most ${EXPORTS_PER_MINUTE} downloads a minute; try again shortly`, 429);
+        }
         res.setHeader("content-disposition", 'attachment; filename="hrvst-export.json"');
         return json(res, 200, store.exportFor(owner));
       }
@@ -620,7 +630,8 @@ export function createHrvstServer(
       }
       // The checklist fields per category, for clients that build their own forms.
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
-      if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
+      // A person gets the last walk (redone whenever a packet is made or erased); a service walks afresh.
+      if (resource === "proof" && !id && req.method === "GET") return json(res, 200, who.kind === "service" ? store.verifyChain() : store.chainReport());
       // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
       if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
         const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);

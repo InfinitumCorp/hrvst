@@ -1772,6 +1772,11 @@ export class HrvstBackend {
    * The last walk of the chain, kept until a packet is made or erased. Collecting a licence would
    * otherwise walk every packet. verifyChain() always walks afresh and refreshes this.
    */
+  /** The last walk of the proof chain, redone only after a packet is made or erased. */
+  chainReport(): ChainReport {
+    return this.cachedChain().report;
+  }
+
   private chainWalk?: { report: ChainReport; sealed: Set<string> };
   private cachedChain(): { report: ChainReport; sealed: Set<string> } {
     return (this.chainWalk ??= this.walkChain());
