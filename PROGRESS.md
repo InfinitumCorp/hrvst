@@ -361,6 +361,13 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
   `CID_ISSUER`, and the bridges turn themselves off. The Architect bridge command is left alone: it often
   talks to HRVST over a private container network.
 
+- **One request could stop the server.** The handler parsed the request target with `new URL` before its
+  `try`, so a target that is not a URL (`GET //[ HTTP/1.1`) threw inside the async handler; on Node 22+ that
+  unhandled rejection ends the process, for every user, from one anonymous request. The target is now
+  parsed with `requestUrl` (a `400` when it fails), and the whole handler sits behind a catch that answers
+  `500` (or drops the connection if a reply was already under way) for anything that still escapes.
+  `test/request-target.test.ts` sends raw malformed targets and checks the server still answers.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

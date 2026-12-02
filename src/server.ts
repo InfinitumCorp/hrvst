@@ -188,6 +188,15 @@ async function sendBridgeResponse(res: ServerResponse, response: Response) {
   await sendWebResponse(res, response);
 }
 
+/** The request target as a URL, or null when it cannot be parsed (it then gets a 400). */
+export function requestUrl(target: string | undefined): URL | null {
+  try {
+    return new URL(target || "/", "http://localhost");
+  } catch {
+    return null;
+  }
+}
+
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -470,8 +479,22 @@ export function createHrvstServer(
     envInt(process.env, "HRVST_RATE_WRITES", 60),
   );
   const allowExport = createRateLimiter(EXPORTS_PER_MINUTE, 0);
-  const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
+  const server = createServer((req, res) => {
+    // Nothing may escape the handler: an unhandled rejection stops the whole process for everyone.
+    handle(req, res).catch((error: unknown) => {
+      console.error(`HRVST ${req.method} request failed outside the router:`, error);
+      if (res.headersSent) return void res.destroy();
+      try {
+        json(res, 500, { error: "internal error" });
+      } catch {
+        res.destroy();
+      }
+    });
+  });
+  async function handle(req: IncomingMessage, res: ServerResponse) {
+    // A request target such as "//[" is not a URL: a 400, never a crash.
+    const url = requestUrl(req.url);
+    if (!url) return json(res, 400, { error: "bad request target" });
     const parts = url.pathname.split("/").filter(Boolean);
     const t0 = performance.now();
     const method = req.method;
@@ -914,7 +937,7 @@ export function createHrvstServer(
       // Never send internal details (paths, stack traces) to the caller.
       json(res, 500, { error: "internal error" });
     }
-  });
+  }
   // A client that is slow to send its headers or body does not hold a connection for minutes.
   server.headersTimeout = 20_000;
   server.requestTimeout = 60_000;
