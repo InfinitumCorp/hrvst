@@ -408,7 +408,8 @@ export function answersFor(questions: Question[], input: unknown): Record<string
       if (typeof value !== "boolean") throw new HrvstError(`${q.id}: answer yes or no`);
       out[q.id] = value;
     } else if (q.kind === "number") {
-      const n = Number(value);
+      // A number, or text that is one ("12"); never true, [] or {} turned into a number.
+      const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
       if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
       out[q.id] = n;
     } else if (q.kind === "choice") {

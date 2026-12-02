@@ -251,3 +251,11 @@ test("a packet already waiting to go to Architect is not queued twice", () => {
   store.markDelivered(first.id);
   assert.ok(store.signalArchitect(p.id, "cid:a"));
 });
+
+test("a number question takes a number or numeric text, not true or a list", async () => {
+  const { answersFor, questionsFrom } = await import("../src/domain.ts");
+  const qs = questionsFrom([{ text: "How many people waited?", kind: "number" }]);
+  assert.deepEqual(answersFor(qs, { q1: 12 }), { q1: 12 });
+  assert.deepEqual(answersFor(qs, { q1: " 7 " }), { q1: 7 });
+  for (const bad of [true, [], {}, "seven"]) assert.throws(() => answersFor(qs, { q1: bad }), /answer with a number/);
+});
