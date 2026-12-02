@@ -125,38 +125,45 @@ export function createOpenClaw({ url, token, agent = "openclaw", timeoutMs = 120
         ...(context ? [{ role: "system", content: String(context).slice(0, MAX_CONTEXT) }] : []),
         { role: "user", content: String(task).slice(0, MAX_TASK) },
       ];
-      const timeout = AbortSignal.timeout(timeoutMs);
-      const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timeout]) : timeout;
-      let res;
+      // A plain timer, not AbortSignal.timeout: that one is unref'd on Node and may never fire.
+      const timer = new AbortController();
+      const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), timeoutMs);
+      const timeout = timer.signal;
       try {
-        res = await doFetch(`${base}/v1/chat/completions`, {
-          method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
-          body: JSON.stringify({ model: name, messages, user, stream: false }),
-          signal: both,
+        const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timeout]) : timeout;
+        let res;
+        try {
+          res = await doFetch(`${base}/v1/chat/completions`, {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+            body: JSON.stringify({ model: name, messages, user, stream: false }),
+            signal: both,
+          });
+        } catch (err) {
+          if (err?.name === "TimeoutError") throw new OpenClawError("SCALVS took too long to answer.", 504);
+          throw new OpenClawError("Couldn't reach SCALVS (its OpenClaw gateway).", 502);
+        }
+        if (res.status === 401 || res.status === 403) throw new OpenClawError(`SCALVS's OpenClaw gateway refused ${product}'s token.`, 502);
+        if (res.status === 404) throw new OpenClawError("SCALVS's OpenClaw chat endpoint is off. Enable gateway.http.endpoints.chatCompletions.", 502);
+        if (res.status === 429) throw new OpenClawError("SCALVS is busy. Try again in a moment.", 429);
+        if (!res.ok) throw new OpenClawError(`SCALVS returned ${res.status}.`, 502);
+        // The deadline covers reading the reply too, even with a fetch that ignores the signal.
+        const expired = new Promise((resolve) => {
+          if (both.aborted) resolve(TIMED_OUT);
+          else both.addEventListener("abort", () => resolve(TIMED_OUT), { once: true });
         });
-      } catch (err) {
-        if (err?.name === "TimeoutError") throw new OpenClawError("SCALVS took too long to answer.", 504);
-        throw new OpenClawError("Couldn't reach SCALVS (its OpenClaw gateway).", 502);
+        const body = await Promise.race([readJsonCapped(res, MAX_REPLY_BYTES), expired]);
+        if (body === TIMED_OUT || both.aborted) {
+          await res.body?.cancel?.().catch(() => {});
+          if (timeout.aborted) throw new OpenClawError("SCALVS took too long to answer.", 504);
+          throw new OpenClawError("The request to SCALVS was cancelled.", 499);
+        }
+        const text = textOf(body?.choices?.[0]?.message?.content);
+        if (!text.trim()) throw new OpenClawError("SCALVS sent an empty answer.", 502);
+        return text.slice(0, MAX_ANSWER);
+      } finally {
+        clearTimeout(clock);
       }
-      if (res.status === 401 || res.status === 403) throw new OpenClawError(`SCALVS's OpenClaw gateway refused ${product}'s token.`, 502);
-      if (res.status === 404) throw new OpenClawError("SCALVS's OpenClaw chat endpoint is off. Enable gateway.http.endpoints.chatCompletions.", 502);
-      if (res.status === 429) throw new OpenClawError("SCALVS is busy. Try again in a moment.", 429);
-      if (!res.ok) throw new OpenClawError(`SCALVS returned ${res.status}.`, 502);
-      // The deadline covers reading the reply too, even with a fetch that ignores the signal.
-      const expired = new Promise((resolve) => {
-        if (both.aborted) resolve(TIMED_OUT);
-        else both.addEventListener("abort", () => resolve(TIMED_OUT), { once: true });
-      });
-      const body = await Promise.race([readJsonCapped(res, MAX_REPLY_BYTES), expired]);
-      if (body === TIMED_OUT || both.aborted) {
-        await res.body?.cancel?.().catch(() => {});
-        if (timeout.aborted) throw new OpenClawError("SCALVS took too long to answer.", 504);
-        throw new OpenClawError("The request to SCALVS was cancelled.", 499);
-      }
-      const text = textOf(body?.choices?.[0]?.message?.content);
-      if (!text.trim()) throw new OpenClawError("SCALVS sent an empty answer.", 502);
-      return text.slice(0, MAX_ANSWER);
     },
 
     /**
