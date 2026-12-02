@@ -1185,6 +1185,8 @@
         app: "hrvst",
         endpoint: configured || new URL("/v1/usage", location.origin).href,
         token: () => (window.CumulusID && window.CumulusID.token()) || null,
+        // Events kept on the device for the next launch belong to this Cumulus ID and go out only under it.
+        owner: () => { const p = window.CumulusID && window.CumulusID.profile(); return (p && p.cid) || null; },
       });
       const platform = appPlatform();
       const open = { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}), ...(version ? { app_version: version } : {}) };

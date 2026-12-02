@@ -86,22 +86,40 @@
     let timer = null;
     let ensuring = null;
 
-    // Events that could not be sent before the page or app closed (offline, server busy) wait in this
-    // device's storage and go out on the next launch. Each keeps its random event id, so one that did
-    // reach the server before closing is dropped there as a repeat. At most 100, none older than 7 days;
-    // cleared on sign-out and by clear(). Storage that is missing or full just means memory only.
+    // Events that could not be sent before the page or app closed (offline, server busy, a send still
+    // under way) wait in this device's storage and go out on the next launch. Each keeps its random event
+    // id, so one that did reach the server before closing is dropped there as a repeat. At most 100, none
+    // older than 7 days. They are saved with the signed-in person's Cumulus ID (options.owner) and sent
+    // only when that same person is signed in again, otherwise dropped; without options.owner nothing is
+    // kept on the device. Sign-out and clear() empty it. Missing or full storage means memory only.
     const STORE_KEY = `hrvst-usage:q:${app}`;
+    const owner = typeof options.owner === "function" ? options.owner : null;
     const storage = (() => {
       try {
-        return options.storage === null ? null : options.storage || window.localStorage || null;
+        return !owner || options.storage === null ? null : options.storage || window.localStorage || null;
       } catch {
         return null;
       }
     })();
+    /** Batches being sent right now: saved with the queue until the server has them. */
+    const inflight = new Set();
+    /** What an earlier launch left: { owner, events }, merged once that owner is signed in. */
+    let restored = null;
+    function currentOwner() {
+      try {
+        const o = owner && owner();
+        return typeof o === "string" && o ? o : null;
+      } catch {
+        return null;
+      }
+    }
     function persist() {
       if (!storage) return;
       try {
-        if (queue.length) storage.setItem(STORE_KEY, JSON.stringify(queue.slice(-100)));
+        const events = [...inflight].flat().concat(queue);
+        const who = currentOwner() || (restored && restored.owner);
+        if (restored && restored.owner === who) events.unshift(...restored.events);
+        if (events.length && who) storage.setItem(STORE_KEY, JSON.stringify({ owner: who, events: events.slice(-100) }));
         else storage.removeItem(STORE_KEY);
       } catch {
         // full or blocked: keep going from memory
@@ -110,19 +128,29 @@
     (function restore() {
       if (!storage) return;
       try {
-        const saved = JSON.parse(storage.getItem(STORE_KEY) || "[]");
+        const saved = JSON.parse(storage.getItem(STORE_KEY) || "null");
         const oldest = Date.now() - 7 * 24 * 60 * 60 * 1000;
-        if (Array.isArray(saved)) {
-          for (const e of saved) {
-            if (e && typeof e === "object" && NAME.test(String(e.name)) && Date.parse(e.at) >= oldest) queue.push(e);
-          }
+        if (saved && typeof saved.owner === "string" && Array.isArray(saved.events)) {
+          const events = saved.events.filter((e) => e && typeof e === "object" && NAME.test(String(e.name)) && Date.parse(e.at) >= oldest).slice(-100);
+          if (events.length) restored = { owner: saved.owner, events };
         }
-        if (queue.length > 100) queue.splice(0, queue.length - 100);
       } catch {
         // a damaged entry is dropped
       }
-      persist();
+      if (!restored) persist();
     })();
+    /** Once someone is signed in: the earlier launch's events join the queue if they are that person's, else go. */
+    function adoptRestored() {
+      if (!restored) return;
+      const who = currentOwner();
+      if (!who) return;
+      if (who === restored.owner) {
+        queue = restored.events.concat(queue);
+        if (queue.length > 100) queue.splice(0, queue.length - 100);
+      }
+      restored = null;
+      persist();
+    }
 
     async function call(path, body, keepalive) {
       const t = token();
@@ -147,18 +175,18 @@
       clearTimeout(timer);
       timer = null;
       if (!token() || !queue.length) return;
+      adoptRestored();
+      if (!queue.length) return;
       const events = queue.splice(0, 100);
-      // Written down before sending: a page closed mid-send still has them on the next launch.
-      if (keepalive) {
-        const pending = queue;
-        queue = events.concat(pending);
-        persist();
-        queue = pending;
-      }
+      // Saved before sending: a page closed mid-send still has them on the next launch.
+      inflight.add(events);
+      persist();
       call("/events", { app, events }, keepalive).then(() => {
+        inflight.delete(events);
         sendFailedAt = 0;
         persist();
       }, (error) => {
+        inflight.delete(events);
         // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
         // goes back to the front and is tried again later, still at most 100 waiting.
         if (error && (error.status === 400 || error.status === 413)) return persist();
@@ -236,9 +264,17 @@
      */
     function clear() {
       queue = [];
+      restored = null;
+      inflight.clear();
       clearTimeout(timer);
       timer = null;
-      persist();
+      if (storage) {
+        try {
+          storage.removeItem(STORE_KEY);
+        } catch {
+          // blocked storage: nothing was kept there
+        }
+      }
     }
 
     // Typed helpers for the HRVST event catalog (GET /v1/usage/catalog). The server checks each one

@@ -8,14 +8,21 @@ import { UsageLedger } from "../src/usage.ts";
 
 const FOUNDER = "founder@infinitum.example";
 
-test("admins come only from env, and only the verified email matches", () => {
-  assert.equal(adminAddresses({}).size, 0);
-  const admins = adminAddresses({ INFINITUM_ADMIN_EMAILS: ` ${FOUNDER.toUpperCase()} , not-an-address, a@b@c`, HRVST_ADMINS: "Ops@Infinitum.example" });
-  assert.deepEqual([...admins].sort(), [FOUNDER, "ops@infinitum.example"]);
-  assert.equal(isAdmin({ cid: "cid:w", email: "Founder@Infinitum.Example" }, admins), true);
+test("admins come only from env: CIDs, or emails the issuer confirmed", () => {
+  assert.equal(adminAddresses({}).emails.size + adminAddresses({}).cids.size, 0);
+  const admins = adminAddresses({
+    INFINITUM_ADMIN_EMAILS: ` ${FOUNDER.toUpperCase()} , not-an-address, a@b@c`,
+    HRVST_ADMINS: "Ops@Infinitum.example",
+    HRVST_ADMIN_CIDS: " cid:boss , ,x",
+  });
+  assert.deepEqual([...admins.emails].sort(), [FOUNDER, "ops@infinitum.example"]);
+  assert.deepEqual([...admins.cids], ["cid:boss"]);
+  assert.equal(isAdmin({ cid: "cid:w", email: "Founder@Infinitum.Example", emailVerified: true }, admins), true);
+  assert.equal(isAdmin({ cid: "cid:w", email: FOUNDER }, admins), false, "an unconfirmed email is not enough");
+  assert.equal(isAdmin({ cid: "cid:boss" }, admins), true, "a listed CID needs no email");
   assert.equal(isAdmin({ cid: "cid:w", username: FOUNDER }, admins), false, "a chosen username never makes an admin");
   assert.equal(isAdmin({ cid: FOUNDER }, admins), false);
-  assert.equal(isAdmin({ cid: "cid:x", email: `${FOUNDER}.evil.example` }, admins), false);
+  assert.equal(isAdmin({ cid: "cid:x", email: `${FOUNDER}.evil.example`, emailVerified: true }, admins), false);
   assert.equal(isAdmin(null, admins), false);
   const src = readFileSync(new URL("../src/cid.ts", import.meta.url), "utf8");
   assert.doesNotMatch(src, /"[^"\s]+@[^"\s]+\.[a-z]+"/i, "no admin identity in source");
@@ -43,9 +50,10 @@ test("a batch key stores a resent batch once; the checkpoint is stable on replay
 });
 
 test("over HTTP: an env-listed admin may act for another owner and use service routes; others may not", async () => {
-  const people: Record<string, { cid: string; username?: string; email?: string }> = {
-    "t-founder": { cid: "cid:founder", email: "Founder@Infinitum.example" },
-    "t-ada": { cid: "cid:fa-ada", username: FOUNDER, email: "ada@example.com" },
+  const people: Record<string, Record<string, unknown>> = {
+    "t-founder": { cid: "cid:founder", email: "Founder@Infinitum.example", email_verified: true },
+    "t-ada": { cid: "cid:fa-ada", username: FOUNDER, email: "ada@example.com", email_verified: true },
+    "t-unconfirmed": { cid: "cid:fa-unconf", email: FOUNDER },
   };
   const verify = createCidVerifier("https://id.example", async (_url, init) => {
     const t = String(new Headers(init?.headers).get("authorization")).replace(/^Bearer /, "");
@@ -72,6 +80,7 @@ test("over HTTP: an env-listed admin may act for another owner and use service r
     assert.equal((await send(base, "/v1/firm?owner=cid:founder", "t-ada")).status, 403);
     assert.equal((await send(base, "/v1/credits", "t-ada", topUp)).status, 403, "a username like an admin's address is not an admin");
     assert.equal((await send(base, "/v1/credits", "t-founder", topUp)).status, 200);
+    assert.equal((await send(base, "/v1/credits", "t-unconfirmed", topUp)).status, 403, "an unconfirmed admin address is not an admin");
     // Retry-safe collection over HTTP, and the checkpoint.
     const batch = { app: "fabric", events: [{ name: "open" }] };
     assert.equal((await send(base, "/v1/usage/events", "t-ada", batch, { "idempotency-key": "http-batch-1" })).status, 202);

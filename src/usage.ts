@@ -310,6 +310,13 @@ export class UsageLedger {
 
   /** Turning sharing off deletes everything kept for that app. */
   revoke(cid: string, app: string): { eventsDeleted: number } {
+    // The app's event ids and batch keys go too: nothing kept for that app is left behind.
+    const seen = this.seenBy.get(cid);
+    if (seen) {
+      seen.order = seen.order.filter((k) => !k.startsWith(`${app}/`));
+      seen.ids = new Set(seen.order);
+      if (!seen.order.length) this.seenBy.delete(cid);
+    }
     this.consentsBy.get(cid)?.delete(app);
     const events = this.eventsBy.get(cid) ?? [];
     const kept = events.filter((e) => e.app !== app);

@@ -318,7 +318,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 
 **HRVST's own usage.** The HRVST web app (and the Android and iOS apps, which load it) embeds the same collector as app `hrvst`: `app.open` (with `platform`), `tab.<name>`, and `do.<route>` for each change a person makes, with ids removed and only `ok`/`status` as properties. It sends to this server's `/v1/usage` unless `HRVST_USAGE_ENDPOINT` names another HRVST server (https, ending in `/v1/usage`; the page's CSP then allows that origin, and that server must list this site in `HRVST_USAGE_ORIGINS`). A bad value stops the server at start.
 
-**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`. Events that cannot be sent before the page or app closes wait in the device's `localStorage` (`hrvst-usage:q:<app>`, at most 100, none older than 7 days) and go out on the next launch with their original event ids, so the server drops any that already arrived. Sign-out and `clear()` empty it; `storage: null` keeps the queue in memory only.
+**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`. Events that cannot be sent before the page or app closes wait in the device's `localStorage` (`hrvst-usage:q:<app>`, at most 100, none older than 7 days) and go out on the next launch with their original event ids, so the server drops any that already arrived. They are kept with the signed-in person's Cumulus ID (pass `owner: () => cid`) and go out only when that same person is signed in again; under anyone else they are dropped. Without `owner`, nothing is kept on the device. Sign-out and `clear()` empty it; `storage: null` keeps the queue in memory only.
 - `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action. A batch that fails (offline, server busy, signed out) goes back in the queue (at most 100 waiting) and is tried again after 30 seconds; a batch the server calls malformed is dropped.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
 
@@ -337,6 +337,8 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 | GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
 | GET | `/v1/harvest/export?app=&days=` | every report for the app in one JSON file (the funnel too when `steps=` is given), same 5-person rule |
 | GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |
+
+**Admins.** The deployment names Infinitum admins in env, never in source: `INFINITUM_ADMIN_CIDS` / `HRVST_ADMIN_CIDS` (Cumulus IDs, the firmest match) and `INFINITUM_ADMIN_EMAILS` / `HRVST_ADMINS` (emails, matched only when the issuer reports `email_verified: true`). A username never matches. An admin may name another owner (`?owner=`) and call the service routes above; nobody, admin or service, can write into another person's usage. Unset: no admins.
 
 In the Android app, crashes and ANRs of earlier runs (Android 11+, `HrvstExitPlugin`) are sent once as `error.app` with their kind only.
 

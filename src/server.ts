@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { CidUnavailableError, adminAddresses, isAdmin, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
+import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
@@ -256,7 +256,7 @@ async function caller(
   req: IncomingMessage,
   token: string | undefined,
   verifyCid: (t: string) => Promise<CidProfile | null>,
-  admins: Set<string> = new Set(),
+  admins: Admins = { emails: new Set(), cids: new Set() },
 ): Promise<Caller | null> {
   if (!token) return { kind: "service" };
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";

@@ -11,7 +11,7 @@ function memoryStorage(seed: Record<string, string> = {}) {
 }
 
 /** One page load of the collector against a fake page, with `online` deciding whether sends succeed. */
-function page(storage: ReturnType<typeof memoryStorage>, online: () => boolean, token: () => string | null = () => "t-ada") {
+function page(storage: ReturnType<typeof memoryStorage>, online: () => boolean, token: () => string | null = () => "t-ada", owner: () => string | null = () => (token() ? "cid:ada" : null)) {
   const sent: Array<{ name: string; eid: string }> = [];
   const listeners: Record<string, Array<() => void>> = {};
   const fetch = async (url: string, init: { body: string }) => {
@@ -23,7 +23,7 @@ function page(storage: ReturnType<typeof memoryStorage>, online: () => boolean, 
   const document = { documentElement: { lang: "en" }, addEventListener: (n: string, f: () => void) => (listeners[n] ??= []).push(f), visibilityState: "visible" };
   runInNewContext(SOURCE, { window, document, fetch, setTimeout: () => 1, clearTimeout: () => {} });
   const api = (window.HRVSTUsage as { init: (o: unknown) => Record<string, (...a: unknown[]) => unknown> }).init({
-    app: "veil", endpoint: "https://hrvst.example/v1/usage", token, storage, auto: false,
+    app: "veil", endpoint: "https://hrvst.example/v1/usage", token, owner, storage, auto: false,
   });
   return { api, sent, fire: (n: string) => (listeners[n] ?? []).forEach((f) => f()), settle: () => new Promise((r) => setTimeout(r, 5)) };
 }
@@ -37,7 +37,9 @@ test("events that could not be sent wait on the device and go out on the next la
   first.fire("pagehide");
   await first.settle();
   assert.equal(first.sent.length, 0);
-  const waiting = JSON.parse(storage.map.get("hrvst-usage:q:veil")!);
+  const saved = JSON.parse(storage.map.get("hrvst-usage:q:veil")!);
+  assert.equal(saved.owner, "cid:ada", "kept with the signed-in person's Cumulus ID");
+  const waiting = saved.events;
   assert.equal(waiting.length, 3, "kept on the device");
   online = true;
   const second = page(storage, () => online);
@@ -52,14 +54,19 @@ test("events that could not be sent wait on the device and go out on the next la
 
 test("old or damaged entries are dropped; sign-out and clear() empty the device queue", async () => {
   const old = new Date(Date.now() - 8 * 86_400_000).toISOString();
-  const storage = memoryStorage({ "hrvst-usage:q:veil": JSON.stringify([{ name: "old", at: old, eid: "aaaaaaaa1" }, { name: "Bad Name", at: new Date().toISOString() }, null]) });
+  const storage = memoryStorage({ "hrvst-usage:q:veil": JSON.stringify({ owner: "cid:ada", events: [{ name: "old", at: old, eid: "aaaaaaaa1" }, { name: "Bad Name", at: new Date().toISOString() }, null] }) });
   let signedIn: string | null = null;
   const p = page(storage, () => false, () => signedIn);
   await p.settle();
   assert.equal(storage.map.has("hrvst-usage:q:veil"), false, "nothing valid was left");
   p.api.track!("connect");
   p.fire("pagehide");
-  assert.equal(JSON.parse(storage.map.get("hrvst-usage:q:veil")!).length, 1);
+  assert.equal(storage.map.has("hrvst-usage:q:veil"), false, "signed out: nobody to keep them for");
+  signedIn = "t-ada";
+  p.api.track!("connect");
+  p.fire("pagehide");
+  assert.equal(JSON.parse(storage.map.get("hrvst-usage:q:veil")!).events.length, 2);
+  signedIn = null;
   p.fire("cumulus-id");
   assert.equal(storage.map.has("hrvst-usage:q:veil"), false, "sign-out drops what waits");
   signedIn = "t-ada";
@@ -78,6 +85,31 @@ test("old or damaged entries are dropped; sign-out and clear() empty the device 
   q.api.track!("connect");
   q.fire("pagehide");
   await q.settle();
+  // Without an owner hook nothing is kept on the device at all.
+  const storage2 = memoryStorage();
+  const anon = page(storage2, () => false, () => "t-ada", () => null);
+  anon.api.track!("connect");
+  anon.fire("pagehide");
+  await anon.settle();
+  assert.equal(storage2.map.size, 0);
+});
+
+test("events kept for one person are never sent under another person's sign-in", async () => {
+  const storage = memoryStorage();
+  let online = false;
+  const ada = page(storage, () => online, () => "t-ada", () => "cid:ada");
+  ada.api.track!("connect");
+  ada.fire("pagehide");
+  await ada.settle();
+  assert.equal(JSON.parse(storage.map.get("hrvst-usage:q:veil")!).owner, "cid:ada");
+  online = true;
+  const bob = page(storage, () => online, () => "t-bob", () => "cid:bob");
+  await bob.settle();
+  bob.api.track!("open");
+  bob.fire("pagehide");
+  await bob.settle();
+  assert.deepEqual(bob.sent.map((e) => e.name), ["open"], "Ada's waiting event is dropped, not sent as Bob's");
+  assert.equal(storage.map.has("hrvst-usage:q:veil"), false);
 });
 
 test("server: event ids and batch keys survive a restart, so a device resend after it is still dropped", async () => {
@@ -97,4 +129,15 @@ test("server: event ids and batch keys survive a restart, so a device resend aft
   const damaged = UsageLedger.fromJSON({ ...saved, seen: { "cid:ada": ["../x", 5, "veil/evt-aaaa-0001"], "cid:ghost": ["veil/evt-cccc-0001"] } });
   assert.equal(damaged.toJSON().seen!["cid:ada"]!.length, 1);
   assert.equal(damaged.toJSON().seen!["cid:ghost"], undefined);
+});
+
+test("server: revoking an app forgets its event ids and batch keys too", async () => {
+  const { UsageLedger } = await import("../src/usage.ts");
+  const l = new UsageLedger();
+  l.record("cid:ada", "veil", [{ name: "connect", eid: "evt-rv-0001" }], Date.now(), "batch-rv-01");
+  l.record("cid:ada", "fabric", [{ name: "open", eid: "evt-rv-0002" }]);
+  l.revoke("cid:ada", "veil");
+  const seen = l.toJSON().seen!["cid:ada"]!;
+  assert.ok(seen.every((k: string) => !k.startsWith("veil/")), "nothing kept for the revoked app");
+  assert.ok(seen.some((k: string) => k.startsWith("fabric/")), "other apps keep theirs");
 });

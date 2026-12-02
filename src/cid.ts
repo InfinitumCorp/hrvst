@@ -29,6 +29,8 @@ export interface CidProfile {
   cid: string;
   username?: string;
   email?: string;
+  /** True only when the issuer says the email address was confirmed (`email_verified: true`). */
+  emailVerified?: boolean;
 }
 
 /**
@@ -91,9 +93,9 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
     if (res.status >= 500 || res.status === 429) throw new CidUnavailableError(`status ${res.status}`);
     // Any other refusal (a malformed token) is the token's.
     if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as Partial<CidProfile> | null;
+    const body = (await res.json().catch(() => null)) as (Partial<CidProfile> & { email_verified?: unknown }) | null;
     if (!body || typeof body.cid !== "string" || !body.cid) throw new CidUnavailableError("a reply without a CID");
-    const profile: CidProfile = { cid: body.cid, username: body.username, email: body.email };
+    const profile: CidProfile = { cid: body.cid, username: body.username, email: body.email, ...(body.email_verified === true ? { emailVerified: true } : {}) };
     accepted.set(token, profile, CACHE_MS);
     return profile;
   }
@@ -119,28 +121,42 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
 
 /**
  * Admins for every Infinitum product ("forever admin": may act for any owner and call service-only
- * routes). No admin identity is written in source: the allow-list comes from the deployment's env,
- *   INFINITUM_ADMIN_EMAILS  shared across Infinitum products (comma separated)
- *   HRVST_ADMINS            HRVST-only extras (comma separated)
- * With neither set there are no admins. Only the issuer-verified `email` is matched: a username is
- * chosen by the person and could be made to look like an admin's address.
+ * routes). No admin identity is written in source: the allow-lists come from the deployment's env,
+ *   INFINITUM_ADMIN_CIDS / HRVST_ADMIN_CIDS     Cumulus IDs (comma separated): the firmest match
+ *   INFINITUM_ADMIN_EMAILS / HRVST_ADMINS       email addresses, matched only when the issuer says the
+ *                                               address was confirmed (`email_verified: true`)
+ * With none set there are no admins. A username is chosen by the person and never matches.
  */
 export const ADMIN_ENV_VARS = ["INFINITUM_ADMIN_EMAILS", "HRVST_ADMINS"] as const;
+export const ADMIN_CID_ENV_VARS = ["INFINITUM_ADMIN_CIDS", "HRVST_ADMIN_CIDS"] as const;
 
-/** The admin addresses named in env, lowercased; entries that are not an address are ignored. */
-export function adminAddresses(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  const out = new Set<string>();
+export interface Admins {
+  emails: Set<string>;
+  cids: Set<string>;
+}
+
+/** The admins named in env; entries that are not an address (or a plausible CID) are ignored. */
+export function adminAddresses(env: NodeJS.ProcessEnv = process.env): Admins {
+  const emails = new Set<string>();
+  const cids = new Set<string>();
   for (const name of ADMIN_ENV_VARS) {
     for (const raw of (env[name] ?? "").split(",")) {
       const address = raw.trim().toLowerCase();
-      if (address.length <= 254 && /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(address)) out.add(address);
+      if (address.length <= 254 && /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/.test(address)) emails.add(address);
     }
   }
-  return out;
+  for (const name of ADMIN_CID_ENV_VARS) {
+    for (const raw of (env[name] ?? "").split(",")) {
+      const cid = raw.trim();
+      if (cid.length >= 3 && cid.length <= 200 && !/[\s,]/.test(cid)) cids.add(cid);
+    }
+  }
+  return { emails, cids };
 }
 
-/** True when the verified profile's email is in `admins` (case ignored). */
-export function isAdmin(profile: CidProfile | null | undefined, admins: Set<string>): boolean {
-  if (!profile || admins.size === 0 || typeof profile.email !== "string") return false;
-  return admins.has(profile.email.trim().toLowerCase());
+/** True when the profile's CID is listed, or its issuer-confirmed email is (case ignored). */
+export function isAdmin(profile: CidProfile | null | undefined, admins: Admins): boolean {
+  if (!profile) return false;
+  if (admins.cids.has(profile.cid)) return true;
+  return profile.emailVerified === true && typeof profile.email === "string" && admins.emails.has(profile.email.trim().toLowerCase());
 }

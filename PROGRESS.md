@@ -510,6 +510,18 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   and gives every other variant its `lift`, a two-sided pooled two-proportion z-test `pValue` and
   `significant` (p < 0.05), when both conversion counts are shown (≥ 5 or 0). `test/harvest-cohorts.test.ts` (+1).
 
+### Thirteenth pass (2 Dec 2026, fresh 12-hour window)
+
+- **Admins by Cumulus ID; emails only when confirmed.** `INFINITUM_ADMIN_CIDS` / `HRVST_ADMIN_CIDS` list admins by
+  CID. An email in `INFINITUM_ADMIN_EMAILS` / `HRVST_ADMINS` now matches only when the issuer reports
+  `email_verified: true`, so a Cumulus ID created with an admin's address but never confirmed is not an admin.
+- **Device queue bound to the person.** Events waiting on the device are saved with the signed-in person's CID
+  (`owner` option) and are sent only under that same person's sign-in; under another sign-in they are dropped, so
+  on a shared phone nobody's waiting usage is filed into someone else's user file. Batches in flight are saved too.
+  Without `owner`, nothing is kept on the device. HRVST's own app passes its Cumulus ID profile's `cid`.
+- **Revoke forgets dedup keys.** Turning an app off also drops its kept event ids and batch keys.
+- Tests: `collector-offline` (+2), `forever-admin` (updated). 396/396.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -546,5 +558,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 383/383 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 396/396 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
