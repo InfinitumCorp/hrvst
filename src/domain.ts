@@ -9,7 +9,7 @@ import {
   type UsageState,
   type UsageSummary,
 } from "./usage.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { StrippedPhoto } from "./photo.ts";
 import {
@@ -1727,14 +1727,14 @@ export class HrvstBackend {
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const target = join(dir, captureId);
       const part = `${target}.${process.pid}.tmp`;
-      writeFileSync(part, photo.bytes, { mode: 0o600 });
+      writeDurable(part, photo.bytes);
       renameSync(part, target);
       written.add(captureId);
     }
     const { photos: _inline, ...state } = this.toJSON(false);
     const photoFiles = [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type }));
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ ...state, photoFiles }), { mode: 0o600 });
+    writeDurable(tmp, JSON.stringify({ ...state, photoFiles }));
     renameSync(tmp, file);
     for (const captureId of [...written]) {
       if (this.photos.has(captureId)) continue;
@@ -1796,6 +1796,22 @@ export type StoredState = Omit<Board, "activity"> & {
 };
 
 /** Where a data file's photos live. */
+/**
+ * Write a file and flush it to the disk before it is renamed into place, so a power cut after the rename
+ * cannot leave an empty or half-written data file where the last good one was.
+ */
+function writeDurable(path: string, data: string | Buffer) {
+  const fd = openSync(path, "w", 0o600);
+  try {
+    const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+    let off = 0;
+    while (off < bytes.length) off += writeSync(fd, bytes, off, bytes.length - off);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function photoDir(file: string): string {
   return `${file}.photos`;
 }
