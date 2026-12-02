@@ -448,25 +448,51 @@ export function robotsAllows(rules, path) {
  * Fetches one page for a search: public URLs only (every redirect re-checked), robots.txt
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
-export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT } = {}) {
+const ALLOW_ALL = Object.freeze({ allow: [], disallow: [] });
+const DISALLOW_ALL = Object.freeze({ allow: [], disallow: ["/"] });
+/** How long robots.txt rules are kept (RFC 9309 section 2.4: no more than 24 hours). */
+const ROBOTS_KEEP_MS = 24 * 60 * 60_000;
+/** How long a robots.txt that could not be read keeps the site off limits before asking again. */
+const ROBOTS_RETRY_MS = 10 * 60_000;
+
+export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, clock } = {}) {
   // On Node, pages are fetched with the address checked at connect time (closes DNS rebinding).
   const doFetch = fetchImpl ?? (onNode ? createPublicOnlyFetch() : globalThis.fetch);
   const robotsCache = new Map();
+  const now = typeof clock === "function" ? clock : () => Date.now();
 
+  // RFC 9309 section 2.3.1: a robots.txt that is missing (4xx) allows everything; one that cannot be
+  // read because of a server error (5xx, 429) or a network failure means "assume complete disallow".
+  // Rules are kept for 24 hours (section 2.4); a failure only for 10 minutes, so a short outage does
+  // not shut a site out for long.
   async function rulesFor(origin, signal) {
-    if (!robots) return { allow: [], disallow: [] };
-    if (robotsCache.has(origin)) return robotsCache.get(origin);
-    let rules = { allow: [], disallow: [] };
+    if (!robots) return ALLOW_ALL;
+    const cached = robotsCache.get(origin);
+    if (cached && cached.until > now()) return cached.rules;
+    let rules = ALLOW_ALL;
+    let keep = ROBOTS_KEEP_MS;
     try {
       // No redirects: a robots.txt that redirects is treated as absent, so it cannot point the crawler inward.
-      const text = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal, async (r) => {
+      const got = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal, async (r) => {
+        if (r.status >= 500 || r.status === 429) { await r.body?.cancel?.().catch(() => {}); return { failed: true }; }
         if (!r.ok || !/text\/plain/i.test(r.headers.get("content-type") || "text/plain")) { await r.body?.cancel?.().catch(() => {}); return null; }
-        return readCapped(r, 200_000);
+        return { text: await readCapped(r, 200_000) };
       });
-      if (text !== null) rules = parseRobots(text);
-    } catch {}
-    if (robotsCache.size > 500) robotsCache.clear();
-    robotsCache.set(origin, rules);
+      if (got?.failed) { rules = DISALLOW_ALL; keep = ROBOTS_RETRY_MS; }
+      else if (got) rules = parseRobots(got.text);
+    } catch {
+      // Unreachable: disallow, and ask again soon. A search that was cancelled learned nothing about
+      // the site, so nothing is remembered.
+      if (signal?.aborted) return DISALLOW_ALL;
+      rules = DISALLOW_ALL;
+      keep = ROBOTS_RETRY_MS;
+    }
+    if (robotsCache.size >= 500) {
+      for (const [key, entry] of robotsCache) if (entry.until <= now()) robotsCache.delete(key);
+      while (robotsCache.size >= 500) robotsCache.delete(robotsCache.keys().next().value);
+    }
+    robotsCache.delete(origin);
+    robotsCache.set(origin, { rules, until: now() + keep });
     return rules;
   }
 
