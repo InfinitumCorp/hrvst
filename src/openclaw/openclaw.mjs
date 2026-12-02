@@ -84,6 +84,7 @@ function textOf(content) {
  */
 /** Largest gateway reply read; past this the reply is dropped rather than held in memory. */
 const MAX_REPLY_BYTES = 2_000_000;
+const TIMED_OUT = Symbol("timed out");
 
 /** The reply parsed as JSON, or null when it is not JSON, is larger than `max` bytes or breaks off. */
 async function readJsonCapped(res, max) {
@@ -142,7 +143,17 @@ export function createOpenClaw({ url, token, agent = "openclaw", timeoutMs = 120
       if (res.status === 404) throw new OpenClawError("SCALVS's OpenClaw chat endpoint is off. Enable gateway.http.endpoints.chatCompletions.", 502);
       if (res.status === 429) throw new OpenClawError("SCALVS is busy. Try again in a moment.", 429);
       if (!res.ok) throw new OpenClawError(`SCALVS returned ${res.status}.`, 502);
-      const body = await readJsonCapped(res, MAX_REPLY_BYTES);
+      // The deadline covers reading the reply too, even with a fetch that ignores the signal.
+      const expired = new Promise((resolve) => {
+        if (both.aborted) resolve(TIMED_OUT);
+        else both.addEventListener("abort", () => resolve(TIMED_OUT), { once: true });
+      });
+      const body = await Promise.race([readJsonCapped(res, MAX_REPLY_BYTES), expired]);
+      if (body === TIMED_OUT || both.aborted) {
+        await res.body?.cancel?.().catch(() => {});
+        if (timeout.aborted) throw new OpenClawError("SCALVS took too long to answer.", 504);
+        throw new OpenClawError("The request to SCALVS was cancelled.", 499);
+      }
       const text = textOf(body?.choices?.[0]?.message?.content);
       if (!text.trim()) throw new OpenClawError("SCALVS sent an empty answer.", 502);
       return text.slice(0, MAX_ANSWER);
