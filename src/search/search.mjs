@@ -833,8 +833,18 @@ export function enginesFromEnv(env = globalThis.process?.env ?? {}, { fetch } = 
 }
 
 /** The answer model from the environment: AI_BASE_URL first, then OmniRoute; null when neither is set. */
+/** The answer model's base URL carries its API key: https only, except on this machine (OmniRoute runs locally). */
+function checkModelUrl(raw, name) {
+  const u = new URL(raw);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error(`${name} must use https`);
+  return raw;
+}
+
 export function chatFromEnv(env = globalThis.process?.env ?? {}, { fetch } = {}) {
   if (env.SEARCH_ANSWERS === "off") return null;
+  if (env.AI_BASE_URL) checkModelUrl(env.AI_BASE_URL, "AI_BASE_URL");
+  else if (env.OMNIROUTE_BASE_URL) checkModelUrl(env.OMNIROUTE_BASE_URL, "OMNIROUTE_BASE_URL");
   if (env.AI_BASE_URL) return openAiChat({ baseUrl: env.AI_BASE_URL, apiKey: env.AI_API_KEY, model: env.SEARCH_MODEL || env.AI_MODEL || "auto", fetch });
   if (env.OMNIROUTE_BASE_URL || env.OMNIROUTE_API_KEY) {
     return openAiChat({ baseUrl: env.OMNIROUTE_BASE_URL || "http://localhost:20128/v1", apiKey: env.OMNIROUTE_API_KEY, model: env.SEARCH_MODEL || env.OMNIROUTE_SMART_MODEL || "auto", fetch });

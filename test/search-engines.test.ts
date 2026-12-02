@@ -128,3 +128,10 @@ test("engines and the answer model from the environment", () => {
   assert.equal(chatFromEnv({ AI_BASE_URL: "https://ai.example", SEARCH_ANSWERS: "off" }), null);
   assert.equal(typeof chatFromEnv({ AI_BASE_URL: "https://ai.example" }), "function");
 });
+
+test("the answer model's URL carries its key: https only, except on this machine", () => {
+  assert.throws(() => chatFromEnv({ AI_BASE_URL: "http://ai.example/v1" }), /AI_BASE_URL must use https/);
+  assert.throws(() => chatFromEnv({ OMNIROUTE_BASE_URL: "http://10.0.0.5:20128/v1" }), /OMNIROUTE_BASE_URL must use https/);
+  assert.equal(typeof chatFromEnv({ OMNIROUTE_BASE_URL: "http://127.0.0.1:20128/v1" }), "function");
+  assert.equal(typeof chatFromEnv({ OMNIROUTE_API_KEY: "k" }), "function", "defaults to local OmniRoute");
+});
