@@ -36,3 +36,30 @@ the token "is required whenever the process is reachable by anyone else"; nothin
   exits non-zero and explains the refusal. Updated the geo CLI-boot test to pass a token.
 
 Result: `npm test` 182/182 passing, typecheck clean.
+
+### Money-conservation invariant (correctness)
+
+Reviewed every credit path. The 2-party split (`license`, `acceptMission`) uses basis
+points with `contributor = price - platform`, so no rounding leak. The multi-party splits
+(`buySummary`, `buyCohort`) floor the equal share and credit the remainder to the platform,
+so credits are conserved there too (`summary.packets === packets.length`, verified).
+
+- Added `test/conservation.test.ts`: tops up a buyer, then runs a license sale, a mission
+  (escrow → contributor + platform), a multi-party summary split, a refunded mission, and an
+  account erase, asserting after each that the sum of all balances still equals the amount
+  topped up — no credits created or destroyed. Also asserts the ledger deltas reconcile with
+  live balances.
+
+### Packaging (ship-ready)
+
+No container packaging existed. The server runs TypeScript directly on Node's native type
+stripping (no compile step), and has **no runtime npm dependencies** (verified: every import
+is a `node:` builtin or relative).
+
+- Added a generic `Dockerfile` (node:22.18-alpine, non-root `node` user, `npm ci --omit=dev`,
+  `/healthz` HEALTHCHECK, `EXPOSE 7340`). No secrets or hosts baked in; `HRVST_API_TOKEN` is
+  supplied at run time (and the startup guard enforces it).
+- Added `.dockerignore` (excludes tests, docs, `.git`, env files; keeps `.env.example`).
+- Committed `package-lock.json` for reproducible `npm ci` in CI and the image.
+
+Result: `npm test` 183/183 passing, typecheck clean.

@@ -1,0 +1,14 @@
+node_modules
+dist
+.hrvst
+data
+*.tmp
+.git
+.github
+test
+docs
+examples
+*.md
+.env
+.env.*
+!.env.example
