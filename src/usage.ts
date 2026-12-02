@@ -242,7 +242,9 @@ export class UsageLedger {
           .filter(([, n]) => n >= COHORT_MIN_PEOPLE)
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .slice(0, 12)
-          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 100) / 100 })),
+          // Both counts rounded down to a multiple of 5, like `people`, so a share cannot give away the
+          // exact group size (10 of 11 would read 0.91, 10 of 12 0.83, ...).
+          .map(([name, n]) => ({ name, share: Math.round(((Math.floor(n / 5) * 5) / (Math.floor(people.length / 5) * 5)) * 100) / 100 })),
       },
     };
   }

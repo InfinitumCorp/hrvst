@@ -27,7 +27,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed missions without a submission at a time (`409` past that) |
 | POST | `/v1/missions/:id/submit` | `{ packetId }`; not a packet the buyer already holds or has waiting on another of their missions (`409`) |
-| GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation comes with the licence that accepting creates |
+| GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation, and which packet it is, come with the licence that accepting creates. Until then the buyer cannot license that packet from the market either (`409`), and turned-down packet ids are shown to the buyer only |
 | POST | `/v1/missions/:id/accept` | pays the claimer from escrow |
 | POST | `/v1/missions/:id/cancel` | buyer withdraws an open mission, or one claimed over 7 days ago with no submission; the reward comes back |
 | POST | `/v1/missions/:id/release` | claimer gives the mission back |
@@ -63,7 +63,7 @@ The page loads only its own files (`src/app/`) under `script-src 'self'; style-s
 
 ## Expiry
 
-A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject, and if it has waited 3 days the buyer is reminded once in their activity. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission.
+A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject, and if it has waited 3 days the buyer is reminded once in their activity. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission; a mission still waiting on it reopens with its reward held.
 
 ## Your data
 
@@ -288,7 +288,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 - `POST /v1/usage/cohorts/:app/buy { days?, buyer? }` sells a report holding only group figures:
   - people, rounded down to a multiple of 5;
   - median active days, sessions and session length;
-  - for each action, the share of people who used it (only actions at least 10 people used).
+  - for each action, the share of people who used it (only actions at least 10 people used), with both counts rounded down to a multiple of 5 so the share does not give the exact size away either.
 - The buyer pays 10 credits per person as the report counts them (rounded down to a multiple of 5), so the price does not give away the exact group size. The platform keeps 15%, and the rest is split equally among all the people in the report (a leftover credit from the split goes to one of them, never to the platform), each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
 
 | Method | Path | |

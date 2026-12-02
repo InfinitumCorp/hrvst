@@ -1065,7 +1065,7 @@ export class HrvstBackend {
     const mission = this.requireMission(missionId);
     if (mission.status !== "open") throw new HrvstError("mission is not open", 409);
     lapsed(mission);
-    account(owner, "owner");
+    owner = account(owner, "owner");
     if (owner === mission.buyer) throw new HrvstError("buyer cannot claim their own mission");
     let holding = 0;
     for (const m of this.missions.values()) if (m.status === "claimed" && m.claimer === owner) holding++;
@@ -1176,6 +1176,11 @@ export class HrvstBackend {
     if (mission.status !== "submitted" || !mission.packetId || !mission.claimer) {
       throw new HrvstError("mission has no submission", 409);
     }
+    const sent = this.requirePacket(mission.packetId);
+    if (sent.status === "retired") throw new HrvstError("the packet sent for this mission has expired or was deleted", 409);
+    if (this.grants.some((g) => g.packetId === sent.id && g.licensee === mission.buyer)) {
+      throw new HrvstError("you already hold this packet; turn the submission down instead", 409);
+    }
     this.credit(mission.escrowed ? ESCROW : mission.buyer, -mission.rewardCredits, `mission ${mission.id}`);
     const platform = Math.round((mission.rewardCredits * PLATFORM_FEE_BPS) / 10_000);
     const contributor = mission.rewardCredits - platform;
@@ -1201,10 +1206,15 @@ export class HrvstBackend {
     const restricted = restrictedSalePlace(packet);
     if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (packet.status !== "listed") throw new HrvstError("packet is not listed", 409);
-    account(licensee, "licensee");
+    licensee = account(licensee, "licensee");
     if (licensee === packet.owner) throw new HrvstError("owner already holds the packet");
     if (this.grants.some((g) => g.packetId === packet.id && g.licensee === licensee)) {
       throw new HrvstError("licensee already holds this packet", 409);
+    }
+    for (const m of this.missions.values()) {
+      if (m.buyer === licensee && m.status === "submitted" && m.packetId === packet.id) {
+        throw new HrvstError("this packet was sent for one of your missions; accept or turn it down there", 409);
+      }
     }
     if (new Date(packet.expiresAt).getTime() < Date.now()) {
       packet.status = "retired";
@@ -1252,6 +1262,13 @@ export class HrvstBackend {
         if (packet.status === "listed" || packet.status === "private") this.notify(packet.owner, "packet_expired", packet.placeLabel, { packetId: packet.id });
         packet.status = "retired";
         packetsRetired++;
+        // An expired packet cannot be used for a mission: one still waiting on it reopens, reward held.
+        for (const mission of this.missions.values()) {
+          if (mission.status !== "submitted" || mission.packetId !== packet.id) continue;
+          this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+          if (mission.claimer) this.notify(mission.claimer, "submission_rejected", mission.title, { missionId: mission.id, packetId: packet.id });
+          this.reopen(mission);
+        }
       }
     }
     for (const mission of this.missions.values()) {
@@ -1434,10 +1451,22 @@ export class HrvstBackend {
   missionFor(mission: Mission, cid?: string): Mission {
     if (cid === undefined) return mission;
     const hide = (who: string) => (who === cid ? who : ANONYMOUS);
-    const { answers, ...rest } = mission;
+    const { answers, packetId, rejectedPackets, ...rest } = mission;
     // Answers are part of what the buyer pays for: the claimer sees their own, the buyer only after accepting.
     const seesAnswers = answers && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
-    return { ...rest, buyer: hide(mission.buyer), ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}), ...(seesAnswers ? { answers } : {}) };
+    // Which packet was sent is part of it too: with the id a buyer could buy a listed packet cheaply in the
+    // market and then turn the submission down. The claimer sees their own; the buyer after accepting.
+    const seesPacket = packetId && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
+    // Turned-down packets are the buyer's business; anyone else could tie them to market listings.
+    const seesRejected = rejectedPackets && mission.buyer === cid;
+    return {
+      ...rest,
+      buyer: hide(mission.buyer),
+      ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}),
+      ...(seesAnswers ? { answers } : {}),
+      ...(seesPacket ? { packetId } : {}),
+      ...(seesRejected ? { rejectedPackets } : {}),
+    };
   }
 
   /**
@@ -1585,7 +1614,7 @@ export class HrvstBackend {
    * equal share per packet and sees the sale in their activity without learning who bought.
    */
   buySummary(filter: MarketFilter, buyer: string): { summary: FactSummary; priceCredits: number } {
-    account(buyer, "buyer");
+    buyer = account(buyer, "buyer");
     const { category, packets } = this.summaryPool(filter, buyer);
     const summary = summarise(category, packets);
     if (summary.packets < SUMMARY_MIN_PACKETS || summary.contributors < SUMMARY_MIN_PEOPLE) {
@@ -1613,7 +1642,7 @@ export class HrvstBackend {
    * sees the sale in their activity, without the buyer.
    */
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
-    account(buyer, "buyer");
+    buyer = account(buyer, "buyer");
     const since = now - Math.max(days, 14) * 24 * 60 * 60 * 1000;
     if (this.cohortSales.some((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since)) {
       throw new HrvstError("you already bought a group report on this app recently; one per app per window", 409);

@@ -95,3 +95,13 @@ test("one buyer gets one report per app per window, so two reports cannot be com
   assert.throws(() => again.buyCohort(APP, "cid:buyer", 14, now + 120_000), /already bought/, "remembered across a restart");
   assert.equal(again.pruneCohortSales(now + 31 * 24 * 60 * 60 * 1000), 2, "records go after 30 days");
 });
+
+test("action shares do not give away the exact group size", () => {
+  const shares = [10, 11, 12, 13, 14].map((n) => {
+    const s = crowd(n);
+    // Exactly ten of them save.
+    for (let i = 0; i < 10; i++) s.usage.record(`cid:p${String(i).padStart(2, "0")}`, APP, [{ name: "note.save" }]);
+    return s.usage.cohortReport(APP).report.actions.find((a) => a.name === "note.save")!.share;
+  });
+  assert.deepEqual(shares, [1, 1, 1, 1, 1]);
+});
