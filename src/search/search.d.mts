@@ -33,6 +33,9 @@ export declare function hasSearchMention(text: unknown): boolean;
 export declare function decodeEntities(s: string): string;
 export declare function isPublicUrl(url: string): boolean;
 export declare function resolvesPublic(hostname: string): Promise<boolean>;
+type LookupAll = (hostname: string, options: object, callback: (error: Error | null, found: Array<{ address: string; family: number }> | string, family?: number) => void) => void;
+/** On Node: fetch that refuses, at connect time, any host resolving to a non-public address. */
+export declare function createPublicOnlyFetch(options?: { lookup?: LookupAll; allow?: (ip: string) => boolean }): typeof fetch;
 export declare function extractText(html: string): { title: string; description: string; text: string };
 export interface RobotsRules { group: "specific" | "global" | "none"; allow: string[]; disallow: string[] }
 /** robots.txt rules for our agent(s), following Google's open-source parser (google/robotstxt, Apache-2.0). */

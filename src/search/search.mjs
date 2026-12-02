@@ -190,8 +190,8 @@ let dnsLookup;
 /**
  * On Node, look the host name up and refuse it when any address it resolves to is private, loopback
  * or link-local (a public name pointing at 10.x or 169.254.169.254); a lookup that fails or takes over
- * 2 s counts as refused. The fetch resolves the name again, so this narrows rather than closes DNS
- * rebinding; a filtered egress is still the full answer. Where there is no DNS module
+ * 2 s counts as refused. The crawler's own fetch on Node (createPublicOnlyFetch) checks the addresses
+ * again as it connects, which closes DNS rebinding; this early check saves a robots.txt request. Where there is no DNS module
  * (Workers), the platform's own fetch refuses those addresses, so this answers true.
  */
 export async function resolvesPublic(hostname) {
@@ -208,6 +208,60 @@ export async function resolvesPublic(hostname) {
     return false;
   }
 }
+
+/**
+ * On Node: a fetch for pages that checks the address at the moment it connects, so a name that resolves to
+ * a public address for the check and a private one for the fetch (DNS rebinding) is still refused. Every
+ * address the name resolves to must pass `allow`; IP literals are checked before connecting. No redirects
+ * are followed and no compression is asked for. Returns a web Response, like fetch.
+ */
+export function createPublicOnlyFetch({ lookup: lookupImpl, allow = (ip) => !privateAddress(ip) } = {}) {
+  let mods;
+  return async function publicOnlyFetch(url, init = {}) {
+    mods ??= await Promise.all([import("node:http"), import("node:https"), import("node:dns"), import("node:stream")]);
+    const [http, https, dns, stream] = mods;
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") throw new TypeError("only http and https");
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    if ((/^[\d.]+$/.test(host) || host.includes(":")) && !allow(host)) throw new Error("refused: not a public address");
+    const resolve = lookupImpl ?? dns.lookup;
+    const lookup = (name, options, callback) => {
+      resolve(name, { ...options, all: true, verbatim: true }, (error, found) => {
+        if (error) return callback(error);
+        const list = Array.isArray(found) ? found : [{ address: found, family: options?.family || 4 }];
+        if (!list.length || !list.every((a) => allow(a.address))) {
+          return callback(Object.assign(new Error(`refused: ${name} resolves to a non-public address`), { code: "ENOTPUBLIC" }));
+        }
+        if (options?.all) callback(null, list);
+        else callback(null, list[0].address, list[0].family);
+      });
+    };
+    const headers = { ...(init.headers ?? {}), "accept-encoding": "identity" };
+    return await new Promise((done, fail) => {
+      const req = (u.protocol === "https:" ? https : http).request(u, { method: init.method ?? "GET", headers, signal: init.signal, lookup }, (res) => {
+        try {
+          const out = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) for (const one of v) out.append(k, one);
+            else if (v !== undefined) out.set(k, String(v));
+          }
+          const status = res.statusCode ?? 0;
+          const empty = status === 204 || status === 304 || init.method === "HEAD";
+          if (empty) res.resume();
+          done(new Response(empty ? null : stream.Readable.toWeb(res), { status, headers: out }));
+        } catch (error) {
+          res.destroy();
+          fail(error);
+        }
+      });
+      req.on("error", fail);
+      req.end();
+    });
+  };
+}
+
+/** True where pages should be fetched with createPublicOnlyFetch: Node, not a Worker. */
+const onNode = typeof globalThis.process?.versions?.node === "string" && globalThis.navigator?.userAgent !== "Cloudflare-Workers";
 
 /** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
 export function extractText(html) {
@@ -395,7 +449,8 @@ export function robotsAllows(rules, path) {
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
 export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT } = {}) {
-  const doFetch = fetchImpl ?? globalThis.fetch;
+  // On Node, pages are fetched with the address checked at connect time (closes DNS rebinding).
+  const doFetch = fetchImpl ?? (onNode ? createPublicOnlyFetch() : globalThis.fetch);
   const robotsCache = new Map();
 
   async function rulesFor(origin, signal) {

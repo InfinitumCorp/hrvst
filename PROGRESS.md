@@ -163,7 +163,7 @@ encoded the wrong behaviour) before fixing.
   the body; every read is size-capped.
 - **@search SSRF**: robots.txt followed redirects (to 169.254.169.254 or 127.0.0.1); now read without
   redirects. Host names are looked up on Node (2 s cap) and refused when any address is private,
-  loopback or link-local. DNS rebinding is narrowed, not closed: run the crawler behind filtered egress.
+  loopback or link-local. (DNS rebinding was closed in the seventh pass.)
 - **@conjure**: no timeout on any request (30 s now, body included), unreachable gave 500 (now 502),
   replies read uncapped (1 MB cap), upstream error text shortened.
 - **@scalvs (OpenClaw)**: reply read uncapped (2 MB cap).
@@ -267,6 +267,10 @@ collection work is already in via #44; the rest are older work-in-progress snaps
 - **Architect bridge.** 15 s deadlines on every request, `Idempotency-Key` = fault id, tolerant of a reply
   without a run id, and runnable as a command (`--every N` minutes, no overlapping runs).
   `test/architect-bridge.test.ts` (5).
+- **@search DNS rebinding closed on Node.** The crawler fetches pages through `createPublicOnlyFetch`, which
+  checks every resolved address in the socket's own `lookup` (and IP literals before connecting), so a name
+  that turns private between the check and the fetch is refused. Workers keep the platform fetch.
+  `search.mjs` is vendored from infinitum-nexus; the same change should go upstream. `test/search-pinned.test.ts` (4).
 - Measured at 20,000 packets / 30,000 ledger lines: a person's board 2–3 ms, market 26 ms, export 5 ms
   (no photos), full serialise 110 ms (one per group commit).
 
