@@ -221,6 +221,10 @@ not in this branch are older snapshots that would delete current work. Nothing t
   warns at start when it is unset (memory only, demo data, lost on restart).
 - **Fuzzed** every write route with 8,000 requests of wrong-typed bodies, as a service and as a person: no 5xx.
 - **`npm run lint`** syntax-checks the browser and bridge scripts, which `tsc` does not cover; it runs in CI.
+- **Checked live in a browser** (Playwright, local server, a test Cumulus ID token): an expired packet
+  shows only Delete and deleting it works; its place label shows `[phone]`; a second fault report
+  shows the 409 message; a capture made during a simulated 503 is queued with the session kept, and
+  is sent on the next load.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
