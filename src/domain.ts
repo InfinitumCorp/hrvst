@@ -242,6 +242,18 @@ function creditsIn(value: number, what: string): number {
   return Math.round(value);
 }
 
+/** Accounts the ledger keeps for itself. Nobody may own, buy, post or claim as one of them. */
+const RESERVED_ACCOUNTS = new Set<string>(["platform", "escrow"]);
+
+/** A person's or buyer's account id: trimmed, bounded, required, and never a reserved ledger account. */
+function account(value: string, what: string): string {
+  const who = value.trim();
+  if (!who) throw new HrvstError(`${what} is required`);
+  bounded(who, LIMITS.id, what);
+  if (RESERVED_ACCOUNTS.has(who.toLowerCase())) throw new HrvstError(`${who} is a reserved account`, 403);
+  return who;
+}
+
 /** A person (actor) may only act on what they own. Services pass no actor. */
 function mustBe(actor: string | undefined, owner: string | undefined, what: string) {
   if (actor !== undefined && actor !== owner) throw new HrvstError(`only the ${what} can do that`, 403);
@@ -468,10 +480,9 @@ export class HrvstBackend {
     /** Opt-in only. Snapped to the area grid here; refused for a restricted place. */
     area?: { lat: unknown; lon: unknown };
   } & Details): Capture {
-    const owner = input.owner.trim();
     const note = input.note.trim();
-    if (!owner || !note) throw new HrvstError("owner and note are required");
-    bounded(owner, LIMITS.id, "owner");
+    if (!input.owner.trim() || !note) throw new HrvstError("owner and note are required");
+    const owner = account(input.owner, "owner");
     if (note.length > 2000) throw new HrvstError("note is too long");
     const capture: Capture = {
       id: nid("cap"),
@@ -653,6 +664,8 @@ export class HrvstBackend {
     const capture = this.requireCapture(captureId);
     mustBe(actor, capture.owner, "owner");
     if (capture.status === "deleted") throw new HrvstError("capture was deleted", 409);
+    // One capture makes one packet: refining again would put the same observation on sale twice.
+    if (capture.status === "refined") throw new HrvstError("capture is already refined", 409);
     if (RESTRICTED.has(capture.placeClass) && !optedIn) {
       capture.status = "excluded";
       capture.excludedReason = `${capture.placeClass} stays on the device until the owner opts in`;
@@ -708,11 +721,11 @@ export class HrvstBackend {
       packet.status = "private";
       return packet;
     }
+    const restricted = restrictedSalePlace(packet);
+    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (priceCredits !== undefined) {
       packet.priceCredits = creditsIn(priceCredits, "price");
     }
-    const restricted = restrictedSalePlace(packet);
-    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     const firstListing = packet.status !== "listed";
     packet.status = "listed";
     // Buyers who asked for a follow-up on the earlier packet hear that one is on the market.
@@ -780,12 +793,11 @@ export class HrvstBackend {
     if (input.withinKm !== undefined && !area) throw new HrvstError("withinKm needs an area");
     const withinKm = input.withinKm ?? MISSION_DEFAULT_KM;
     if (!Number.isInteger(withinKm) || withinKm < 1 || withinKm > 50) throw new HrvstError("withinKm must be a whole number from 1 to 50");
-    const buyer = input.buyer.trim();
     if (input.deadlineDays !== undefined && (!Number.isInteger(input.deadlineDays) || input.deadlineDays < 1 || input.deadlineDays > 90)) {
       throw new HrvstError("deadline must be a whole number of days from 1 to 90");
     }
-    if (!buyer || !input.title.trim()) throw new HrvstError("buyer and title are required");
-    bounded(buyer, LIMITS.id, "buyer");
+    if (!input.buyer.trim() || !input.title.trim()) throw new HrvstError("buyer and title are required");
+    const buyer = account(input.buyer, "buyer");
     const title = bounded(input.title, LIMITS.title, "title");
     const brief = bounded(input.brief, LIMITS.brief, "brief");
     creditsIn(input.rewardCredits, "reward");
@@ -950,8 +962,7 @@ export class HrvstBackend {
     const mission = this.requireMission(missionId);
     if (mission.status !== "open") throw new HrvstError("mission is not open", 409);
     lapsed(mission);
-    if (!owner.trim()) throw new HrvstError("owner is required");
-    bounded(owner, LIMITS.id, "owner");
+    account(owner, "owner");
     if (owner === mission.buyer) throw new HrvstError("buyer cannot claim their own mission");
     if (mission.batch) {
       const taken = [...this.missions.values()].some((m) =>
@@ -1073,8 +1084,7 @@ export class HrvstBackend {
     const restricted = restrictedSalePlace(packet);
     if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (packet.status !== "listed") throw new HrvstError("packet is not listed", 409);
-    if (!licensee.trim()) throw new HrvstError("licensee is required");
-    bounded(licensee, LIMITS.id, "licensee");
+    account(licensee, "licensee");
     if (licensee === packet.owner) throw new HrvstError("owner already holds the packet");
     if (this.grants.some((g) => g.packetId === packet.id && g.licensee === licensee)) {
       throw new HrvstError("licensee already holds this packet", 409);
@@ -1197,17 +1207,21 @@ export class HrvstBackend {
     const grant = this.grants.find((g) => g.id === grantId);
     if (!grant) throw new HrvstError("grant not found", 404);
     mustBe(actor, grant.licensee, "licensee");
+    return this.deliver(grant, this.walkChain());
+  }
+
+  /** Every licence this person holds, as they would collect it, oldest first. The chain is walked once. */
+  purchasesFor(cid: string): Delivery[] {
+    const chain = this.walkChain();
+    return this.grants.filter((g) => g.licensee === cid).map((g) => this.deliver(g, chain));
+  }
+
+  private deliver(grant: Grant, { report, sealed }: { report: ChainReport; sealed: Set<string> }): Delivery {
     const { owner: _o, captureId: _c, status: _s, priceCredits: _p, remindAt: _r, ...packet } = this.requirePacket(grant.packetId);
-    const { report, sealed } = this.walkChain();
     const check: ProofCheck = !report.ok ? "broken" : sealed.has(packet.id) ? "verified" : "linked";
     const mission = grant.terms.startsWith("mission:") ? this.missions.get(grant.terms.slice("mission:".length)) : undefined;
     if (mission?.questions) return { grant, packet, check, questions: mission.questions, answers: mission.answers ?? {} };
     return { grant, packet, check };
-  }
-
-  /** Every licence this person holds, as they would collect it, oldest first. */
-  purchasesFor(cid: string): Delivery[] {
-    return this.grants.filter((g) => g.licensee === cid).map((g) => this.delivery(g.id, cid));
   }
 
   /** Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved. */
@@ -1320,6 +1334,13 @@ export class HrvstBackend {
    */
   private erasePacket(packet: Packet) {
     packet.status = "retired";
+    // A mission waiting on this packet cannot be paid for an observation that is gone: it reopens, the
+    // reward stays held, and the buyer hears that it was given back.
+    for (const mission of this.missions.values()) {
+      if (mission.status !== "submitted" || mission.packetId !== packet.id) continue;
+      this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+      this.reopen(mission);
+    }
     const licensed = this.grants.some((g) => g.packetId === packet.id);
     if (!licensed) {
       packet.observation = "";
@@ -1414,8 +1435,7 @@ export class HrvstBackend {
    * equal share per packet and sees the sale in their activity without learning who bought.
    */
   buySummary(filter: MarketFilter, buyer: string): { summary: FactSummary; priceCredits: number } {
-    if (!buyer.trim()) throw new HrvstError("buyer is required");
-    bounded(buyer, LIMITS.id, "buyer");
+    account(buyer, "buyer");
     const { category, packets } = this.summaryPool(filter, buyer);
     const summary = summarise(category, packets);
     if (summary.packets < SUMMARY_MIN_PACKETS || summary.contributors < SUMMARY_MIN_PEOPLE) {
@@ -1437,8 +1457,7 @@ export class HrvstBackend {
   }
 
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
-    if (!buyer.trim()) throw new HrvstError("buyer is required");
-    bounded(buyer, LIMITS.id, "buyer");
+    account(buyer, "buyer");
     const since = now - Math.max(days, 14) * 24 * 60 * 60 * 1000;
     if (this.cohortSales.some((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since)) {
       throw new HrvstError("you already bought a group report on this app recently; one per app per window", 409);

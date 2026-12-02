@@ -1,0 +1,123 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ESCROW, HrvstBackend } from "../src/domain.ts";
+
+function keptPacket(store: HrvstBackend, owner: string, note = "Pothole at the crossing, about a hand wide.") {
+  const cap = store.capture({ owner, note, placeLabel: "Crossing", placeClass: "street" });
+  const { packet } = store.refine(cap.id);
+  store.decide(packet!.id, "keep");
+  return packet!;
+}
+
+test("a capture is refined once: a second refine is refused and makes no second packet", () => {
+  const store = new HrvstBackend();
+  const cap = store.capture({ owner: "cid:a", note: "Broken bench by the fountain.", placeLabel: "Park", placeClass: "street" });
+  store.refine(cap.id);
+  assert.equal(store.packets.size, 1);
+  assert.throws(() => store.refine(cap.id), (e: Error & { status?: number }) => e.status === 409 && /already refined/.test(e.message));
+  assert.equal(store.packets.size, 1);
+  assert.equal(store.verifyChain().ok, true);
+});
+
+test("an excluded capture can still be refined once the owner opts in, and only once", () => {
+  const store = new HrvstBackend();
+  const cap = store.capture({ owner: "cid:a", note: "Damp patch on the ceiling.", placeLabel: "Flat", placeClass: "home_interior" });
+  assert.equal(store.refine(cap.id).packet, undefined);
+  assert.ok(store.refine(cap.id, true).packet);
+  assert.throws(() => store.refine(cap.id, true), /already refined/);
+  assert.equal(store.packets.size, 1);
+});
+
+test("a refused listing leaves the packet's price as it was", () => {
+  const store = new HrvstBackend();
+  const cap = store.capture({ owner: "cid:a", note: "Corridor light out on floor two.", placeLabel: "Ward", placeClass: "hospital" });
+  const { packet } = store.refine(cap.id, true);
+  const before = packet!.priceCredits;
+  assert.throws(() => store.decide(packet!.id, "list", 999), /not sold/);
+  assert.equal(packet!.priceCredits, before);
+  assert.equal(packet!.status, "draft");
+});
+
+test("deleting a packet that was sent to a mission reopens the mission; the buyer cannot pay for an erased observation", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Potholes", brief: "", rewardCredits: 100, placeClass: "street" });
+  const packet = keptPacket(store, "cid:field");
+  store.claimMission(mission.id, "cid:field");
+  store.submitMission(mission.id, packet.id);
+  store.decide(packet.id, "delete", undefined, "cid:field");
+  assert.equal(mission.status, "open");
+  assert.equal(mission.packetId, undefined);
+  assert.equal(mission.claimer, undefined);
+  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /no submission/);
+  assert.equal(store.balance(ESCROW), 100);
+  assert.equal(store.balance("cid:field"), 0);
+  assert.ok(store.activity.some((a) => a.account === "cid:buyer" && a.kind === "mission_released"));
+});
+
+test("erasing an account also reopens missions holding one of its packets", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Potholes", brief: "", rewardCredits: 100, placeClass: "street" });
+  const packet = keptPacket(store, "cid:field");
+  store.claimMission(mission.id, "cid:field");
+  store.submitMission(mission.id, packet.id);
+  store.eraseAccount("cid:field");
+  assert.equal(mission.status, "open");
+  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /no submission/);
+});
+
+test("an already-accepted mission keeps its licence when the contributor later deletes the packet", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Potholes", brief: "", rewardCredits: 100, placeClass: "street" });
+  const packet = keptPacket(store, "cid:field");
+  store.claimMission(mission.id, "cid:field");
+  store.submitMission(mission.id, packet.id);
+  store.acceptMission(mission.id, "cid:buyer");
+  store.decide(packet.id, "delete", undefined, "cid:field");
+  assert.equal(mission.status, "accepted");
+  const grant = store.grants.find((g) => g.packetId === packet.id)!;
+  assert.ok(store.delivery(grant.id, "cid:buyer").packet.observation);
+});
+
+test("the platform and escrow accounts cannot buy, post, claim or license", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 500, "top up");
+  const listed = keptPacket(store, "cid:seller");
+  store.decide(listed.id, "list", 40);
+  // Fund escrow so a theft would otherwise succeed.
+  store.postMission({ buyer: "cid:buyer", title: "Shelf gaps", brief: "", rewardCredits: 100, placeClass: "retail" });
+  for (const reserved of [ESCROW, "platform", " escrow "]) {
+    assert.throws(() => store.license(listed.id, reserved), /reserved/);
+    assert.throws(() => store.postMission({ buyer: reserved, title: "x", brief: "", rewardCredits: 1, placeClass: "street" }), /reserved/);
+    const open = [...store.missions.values()].find((m) => m.status === "open")!;
+    assert.throws(() => store.claimMission(open.id, reserved), /reserved/);
+    assert.throws(() => store.capture({ owner: reserved, note: "n", placeLabel: "p", placeClass: "street" }), /reserved/);
+  }
+  assert.equal(store.balance(ESCROW), 100);
+});
+
+test("purchases are collected with one walk of the proof chain, not one per licence", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < 30; i++) {
+    const p = keptPacket(store, `cid:s${i}`, `Observation number ${i} at the crossing.`);
+    store.decide(p.id, "list", 10);
+    store.license(p.id, "cid:buyer");
+  }
+  let walks = 0;
+  const original = store.verifyChain.bind(store);
+  // walkChain is private; count through the public report path by wrapping the prototype method.
+  const proto = Object.getPrototypeOf(store) as { walkChain: () => unknown };
+  const walk = proto.walkChain;
+  (store as unknown as { walkChain: () => unknown }).walkChain = function (this: HrvstBackend) {
+    walks++;
+    return walk.call(this);
+  };
+  const purchases = store.purchasesFor("cid:buyer");
+  assert.equal(purchases.length, 30);
+  assert.ok(purchases.every((p) => p.check === "verified"));
+  assert.equal(walks, 1);
+  assert.equal(original().ok, true);
+});
