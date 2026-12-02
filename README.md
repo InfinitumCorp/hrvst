@@ -136,7 +136,7 @@ A buyer can buy figures over many listed packets instead of reading them one by 
 - **Offer.** `GET /v1/summaries?category=queue&...` is free. It says how many packets and people it would cover, how many answered each field, and the price, with no figures.
 - **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max; yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
 - **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times shows only its count. The newest 500 packets count, never the buyer's own.
-- **Payment.** The price is 4 credits per packet. After the platform fee, each packet's owner gets an equal share per packet and an Activity line, without learning who bought.
+- **Payment.** The price is 4 credits per packet. After the platform fee (15%), all the rest goes to the packets' owners, an equal share per packet (credits left over from the split go to some of them, never to the platform) and an Activity line, without learning who bought.
 
 ### Purchases as CSV
 
@@ -278,7 +278,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
   - people, rounded down to a multiple of 5;
   - median active days, sessions and session length;
   - for each action, the share of people who used it (only actions at least 10 people used).
-- The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
+- The buyer pays 10 credits per person as the report counts them (rounded down to a multiple of 5), so the price does not give away the exact group size. The platform keeps 15%, and the rest is split equally among all the people in the report (a leftover credit from the split goes to one of them, never to the platform), each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
 
 | Method | Path | |
 |---|---|---|

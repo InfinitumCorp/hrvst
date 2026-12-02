@@ -41,9 +41,9 @@ test("no report, and no mention, below 10 people", () => {
 
 test("a report holds only group figures, and rare actions are left out", () => {
   const s = crowd(12);
-  assert.deepEqual(s.usage.cohortsAvailable(), [{ app: APP, days: 14, people: 10, priceCredits: 120 }]);
+  assert.deepEqual(s.usage.cohortsAvailable(), [{ app: APP, days: 14, people: 10, priceCredits: 100 }]);
   const { report, priceCredits } = s.buyCohort(APP, "cid:buyer");
-  assert.equal(priceCredits, 120);
+  assert.equal(priceCredits, 100, "priced on the rounded count, so the price does not reveal the exact size");
   assert.equal(report.people, 10, "rounded down to a multiple of 5");
   assert.deepEqual(report.actions, [{ name: "note.edit", share: 1 }], "search (4 people) and rare.feature (1) are left out");
   assert.equal(report.medianActiveDays, 1);
@@ -54,12 +54,15 @@ test("a report holds only group figures, and rare actions are left out", () => {
 test("the buyer pays per person, the platform keeps 15%, and each person gets an equal share and a feed line", () => {
   const s = crowd(12);
   s.buyCohort(APP, "cid:buyer");
-  assert.equal(s.balance("cid:buyer"), 10_000 - 120);
-  // 120 credits: platform 18, pool 102, 12 people get 8 each (96), remainder 6 to the platform.
-  for (let i = 0; i < 12; i++) assert.equal(s.balance(`cid:p${String(i).padStart(2, "0")}`), 8);
-  assert.equal(s.balance("platform"), 24);
+  assert.equal(s.balance("cid:buyer"), 10_000 - 100);
+  // 100 credits (10 counted people): platform exactly 15; the pool of 85 is split over all 12, 7 each
+  // and the one credit left over to one of them, so nothing is lost to rounding.
+  const got = Array.from({ length: 12 }, (_, i) => s.balance(`cid:p${String(i).padStart(2, "0")}`));
+  assert.equal(got.reduce((a, b) => a + b, 0), 85);
+  assert.ok(got.every((c) => c === 7 || c === 8));
+  assert.equal(s.balance("platform"), 15);
   const line = s.snapshotFor("cid:p03").activity[0]!;
-  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, 8]);
+  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, s.balance("cid:p03")]);
   assert.equal(JSON.stringify(line).includes("cid:buyer"), false);
 });
 

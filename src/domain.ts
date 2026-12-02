@@ -138,6 +138,21 @@ export class HrvstError extends Error {
   }
 }
 
+/**
+ * Split `total` credits over `n` shares as evenly as whole credits allow: the first `total % n` shares
+ * get one more. Nothing is lost to rounding, so the platform keeps exactly its fee.
+ */
+export function splitEvenly(total: number, n: number): number[] {
+  const base = Math.floor(total / n);
+  const extra = total - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+}
+
+/** The price of a group report: per person, counted the way the report shows them (down to a multiple of 5). */
+export function cohortPrice(people: number): number {
+  return Math.floor(people / 5) * 5 * COHORT_PRICE_PER_PERSON;
+}
+
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -1466,16 +1481,17 @@ export class HrvstBackend {
     }
     const price = summary.packets * SUMMARY_PRICE_PER_PACKET;
     if (this.balance(buyer) < price) throw new HrvstError(`a summary of ${summary.packets} packets costs ${price} credits`, 402);
-    const perPacket = Math.floor((price - Math.round((price * PLATFORM_FEE_BPS) / 10_000)) / summary.packets);
+    const fee = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
+    const shares = splitEvenly(price - fee, packets.length);
     const owed = new Map<string, number>();
-    for (const p of packets) owed.set(p.owner, (owed.get(p.owner) ?? 0) + perPacket);
+    packets.forEach((p, i) => owed.set(p.owner, (owed.get(p.owner) ?? 0) + shares[i]!));
     const label = `${category} summary`;
     this.credit(buyer, -price, label);
     for (const [owner, credits] of owed) {
       this.credit(owner, credits, label);
       this.notify(owner, "summary_sold", category, { credits });
     }
-    this.credit("platform", price - perPacket * summary.packets, `${label} fee`);
+    this.credit("platform", fee, `${label} fee`);
     return { summary, priceCredits: price };
   }
 
@@ -1488,15 +1504,16 @@ export class HrvstBackend {
     const { report, people } = this.usage.cohortReport(app, days, now);
     const sellers = people.filter((cid) => cid !== buyer);
     if (sellers.length < people.length) throw new HrvstError("you are part of this group; buy a report you are not in", 409);
-    const price = people.length * COHORT_PRICE_PER_PERSON;
-    const pool = price - Math.round((price * PLATFORM_FEE_BPS) / 10_000);
-    const each = Math.floor(pool / people.length);
+    // Priced on the rounded count the report shows, so the price does not give away the exact group size.
+    const price = cohortPrice(people.length);
+    const fee = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
+    const shares = splitEvenly(price - fee, people.length);
     this.credit(buyer, -price, `group report ${app}`);
-    for (const cid of people) {
-      this.credit(cid, each, `group report ${app}`);
-      this.notify(cid, "cohort_sold", `${app} app`, { credits: each });
-    }
-    this.credit("platform", price - each * people.length, `group report fee ${app}`);
+    people.forEach((cid, i) => {
+      this.credit(cid, shares[i]!, `group report ${app}`);
+      this.notify(cid, "cohort_sold", `${app} app`, { credits: shares[i]! });
+    });
+    this.credit("platform", fee, `group report fee ${app}`);
     this.cohortSales.push({ buyer, app, at: new Date(now).toISOString() });
     return { report, priceCredits: price };
   }

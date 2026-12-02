@@ -185,7 +185,7 @@ export class UsageLedger {
     for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
     return [...apps].sort().flatMap((app) => {
       const n = this.pooledPeople(app, days, now).length;
-      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: n * COHORT_PRICE_PER_PERSON }] : [];
+      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: Math.floor(n / 5) * 5 * COHORT_PRICE_PER_PERSON }] : [];
     });
   }
 
