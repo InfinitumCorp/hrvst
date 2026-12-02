@@ -85,6 +85,18 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
 }
 
 /**
+ * A whole-number setting from the environment: blank means the default; anything else that is not a
+ * whole number from `min` to `max` stops the server, so a typo never quietly turns a limit off.
+ */
+export function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, min = 0, max = 1_000_000): number {
+  const raw = (env[name] ?? "").trim();
+  if (!raw) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be a whole number from ${min} to ${max} (got "${raw}")`);
+  return value;
+}
+
+/**
  * Failed sign-ins per client address per minute. Each unknown token is a question to the Cumulus ID
  * issuer, so a client that keeps sending bad tokens is told to wait instead of HRVST asking on its behalf.
  * HRVST_RATE_AUTH_FAILS overrides the default of 30; 0 turns it off.
@@ -308,10 +320,10 @@ export function createHrvstServer(
     }
   }, 60 * 60_000);
   pruner.unref();
-  const authGuard = createAuthFailureGuard(Number(process.env.HRVST_RATE_AUTH_FAILS ?? 30));
+  const authGuard = createAuthFailureGuard(envInt(process.env, "HRVST_RATE_AUTH_FAILS", 30));
   const allow = createRateLimiter(
-    Number(process.env.HRVST_RATE_READS ?? 300),
-    Number(process.env.HRVST_RATE_WRITES ?? 60),
+    envInt(process.env, "HRVST_RATE_READS", 300),
+    envInt(process.env, "HRVST_RATE_WRITES", 60),
   );
   return createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -720,12 +732,19 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
   const startup = startupTokenCheck(process.env);
+  let port = 7340;
+  try {
+    port = envInt(process.env, "PORT", 7340, 0, 65_535);
+    for (const name of ["HRVST_RATE_READS", "HRVST_RATE_WRITES", "HRVST_RATE_AUTH_FAILS"]) envInt(process.env, name, 0);
+  } catch (error) {
+    console.error(`HRVST refused to start: ${error instanceof Error ? error.message : "bad setting"}`);
+    process.exit(1);
+  }
   if (!startup.ok) {
     console.error(`HRVST refused to start: ${startup.error}`);
     process.exit(1);
   }
   if (startup.warn) console.warn(`HRVST warning: ${startup.warn}`);
-  const port = Number(process.env.PORT ?? 7340);
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);

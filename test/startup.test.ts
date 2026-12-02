@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { startupTokenCheck } from "../src/server.ts";
+import { envInt, startupTokenCheck } from "../src/server.ts";
 
 test("a token lets the server start", () => {
   const check = startupTokenCheck({ HRVST_API_TOKEN: "svc" } as NodeJS.ProcessEnv);
@@ -45,4 +45,25 @@ test("the real process exits non-zero when started open with no token", () => {
   });
   assert.equal(run.status, 1, "process should exit 1");
   assert.ok(/refused to start/.test(run.stderr), `stderr should explain the refusal: ${run.stderr}`);
+});
+
+test("whole-number settings: blank is the default, a typo stops the server instead of turning a limit off", () => {
+  const env = (v: string) => ({ X: v }) as NodeJS.ProcessEnv;
+  assert.equal(envInt({} as NodeJS.ProcessEnv, "X", 60), 60);
+  assert.equal(envInt(env("  "), "X", 60), 60);
+  assert.equal(envInt(env("0"), "X", 60), 0);
+  assert.equal(envInt(env(" 120 "), "X", 60), 120);
+  for (const bad of ["sixty", "-1", "1.5", "1e9", "NaN"]) assert.throws(() => envInt(env(bad), "X", 60), /X must be a whole number/);
+  assert.throws(() => envInt({ PORT: "70000" } as NodeJS.ProcessEnv, "PORT", 7340, 0, 65_535), /PORT must be a whole number from 0 to 65535/);
+});
+
+test("the real process refuses a mistyped limit with a clear message", () => {
+  const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+  const run = spawnSync(process.execPath, ["--experimental-strip-types", server], {
+    env: { ...process.env, HRVST_API_TOKEN: "svc", HRVST_RATE_WRITES: "sixty", PORT: "0" },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /HRVST_RATE_WRITES must be a whole number/);
 });

@@ -70,6 +70,49 @@ Result: `npm test` 183/183 passing, typecheck clean.
 was outside the tsconfig include and could rot unnoticed. Added `examples` to the include; it
 compiles clean under the project's strict / `erasableSyntaxOnly` settings.
 
+### Store integrity (correctness)
+
+- **Refine once.** `refine` on an already-refined capture made a second packet of the same
+  observation (sellable twice, extra chain entry). Now `409 capture is already refined`. An
+  excluded capture can still be refined once after an opt-in.
+- **Deleted packet under a pending mission.** Deleting or erasing a packet a mission was waiting
+  on left the mission `submitted`, so the buyer could accept and pay for an erased observation.
+  `erasePacket` now reopens such missions (reward stays held, buyer gets `mission_released`).
+- **Reserved ledger accounts.** `platform` and `escrow` could be named as a licensee, buyer,
+  claimer or owner by a service; licensing as `escrow` would spend held mission rewards. A shared
+  `account()` check now refuses them (403) everywhere an account id comes in.
+- **Refused listing** no longer changes the packet's price before the refusal.
+- **Purchases / CSV** walk the proof chain once instead of once per licence (was O(grants × packets)).
+- `test/integrity.test.ts` (8 tests).
+
+### Sign-in throttling (security)
+
+Every request with an unknown bearer token was a fresh call to the Cumulus ID issuer, with no limit
+for clients that never signed in.
+- `cid.ts`: rejected tokens (401/403) are remembered for 30 s (network errors and 5xx are not);
+  concurrent checks of one token share one issuer call; the cache evicts oldest-first instead of
+  clearing itself.
+- `server.ts`: 30 rejected tokens per client address per minute, then `429` without asking the
+  issuer (`HRVST_RATE_AUTH_FAILS`, `0` off; `HRVST_TRUST_PROXY=1` counts the proxy-added
+  `X-Forwarded-For` entry). The service token is never held back; requests with no token don't count.
+- `test/auth-guard.test.ts` (8 tests).
+
+### Photo files (scalability)
+
+Every save serialised every photo (up to 1.5 MB each, 50 per person) as base64 into the single
+JSON data file. Photos now live in `<data file>.photos/<capture id>`, written once (before the data
+file names them) and deleted after it stops naming them. Old data files with inline photos load and
+are migrated on the next save; photo ids from the file are validated against path traversal.
+`test/photo-files.test.ts` (5 tests).
+
+### CI container job
+
+`ci.yml` gains a `container` job: builds the image, checks it refuses to start without a token,
+then runs it and checks `/healthz` (file storage), `/`, `401` without a token, an authenticated
+call, that `/data/hrvst.json` was written, and that it runs as `node`. Docker/Podman were not
+available locally (the Podman VM belongs to OpenBot and was left alone), so CI is where the image
+is verified. Draft PR #45 opened so CI runs on this branch; not to be merged without William's OK.
+
 ## Audit notes (reviewed, no change needed)
 
 Checked the highest-risk paths; all sound:
