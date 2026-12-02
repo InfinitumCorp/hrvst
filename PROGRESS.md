@@ -468,6 +468,13 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - `test/forever-admin.test.ts` (3). Android gate: `cap sync`, `assembleDebug`, `testDebugUnitTest`, `lintDebug`
   pass; the debug APK installed on the TECNO KM4, launched and stayed up with no `FATAL EXCEPTION`, then uninstalled.
 
+- **Cohort and session reports.** `GET /v1/harvest/cohorts` groups people by the UTC week (Monday) they were
+  first seen and gives the share active in each of the next 8 weeks; `by=` splits by first UTM source/medium/
+  campaign, referrer, install source, platform, OS or app version. `GET /v1/harvest/sessions`: sessions per
+  person, length and depth percentiles, length/depth/frequency buckets, entry and exit steps, stickiness
+  (average daily people / people). Rows under 5 people are left out; returning counts under 5 show `null`.
+  Both export as CSV. `test/harvest-cohorts.test.ts` (3).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

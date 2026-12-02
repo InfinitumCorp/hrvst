@@ -210,6 +210,112 @@ export function paths(people: People, min: number, start?: string) {
   return { transitions: top(moves), paths: top(triples) };
 }
 
+/** Bucket a number into labelled ranges (upper bounds inclusive); the last bucket is open-ended. */
+function bucket(value: number, bounds: number[], unit: string): string {
+  let lo = 0;
+  for (const b of bounds) {
+    if (value <= b) return lo === b ? `${b}${unit}` : `${lo}-${b}${unit}`;
+    lo = b + 1;
+  }
+  return `${bounds[bounds.length - 1]! + 1}+${unit}`;
+}
+
+/**
+ * Session analytics: how long sessions last, how many events they hold, how many sessions each person
+ * has, where sessions start and end, and stickiness (average daily people over people in the window).
+ * Distribution rows are counted in people (a person counts once per bucket), so a row never names fewer
+ * than `min` people.
+ */
+export function sessions(people: People, now: number, days: number, min: number) {
+  if (people.length < min) return { suppressed: true };
+  const lengthWho = new Map<string, Set<string>>();
+  const depthWho = new Map<string, Set<string>>();
+  const perPersonWho = new Map<string, Set<string>>();
+  const entry = new Map<string, Set<string>>();
+  const exit = new Map<string, Set<string>>();
+  const daily = new Map<number, Set<string>>();
+  const add = (m: Map<string, Set<string>>, k: string, cid: string) => (m.get(k) ?? m.set(k, new Set()).get(k)!).add(cid);
+  const minutes: number[] = [];
+  const depth: number[] = [];
+  let total = 0;
+  for (const [cid, events] of people) {
+    const list = sessionize(events);
+    total += list.length;
+    add(perPersonWho, bucket(list.length, [1, 2, 5, 10, 20], ""), cid);
+    for (const sess of list) {
+      const m = Math.max(1, Math.round((t(sess[sess.length - 1]!) - t(sess[0]!)) / 60_000));
+      minutes.push(m);
+      depth.push(sess.length);
+      add(lengthWho, bucket(m, [1, 5, 15, 30, 60], " min"), cid);
+      add(depthWho, bucket(sess.length, [1, 3, 10, 30], ""), cid);
+      add(entry, stepOf(sess[0]!), cid);
+      add(exit, stepOf(sess[sess.length - 1]!), cid);
+    }
+    for (const e of events) (daily.get(Math.floor(t(e) / DAY)) ?? daily.set(Math.floor(t(e) / DAY), new Set()).get(Math.floor(t(e) / DAY))!).add(cid);
+  }
+  const rows = (m: Map<string, Set<string>>, limit = 25) =>
+    [...m].filter(([, w]) => w.size >= min).map(([key, w]) => ({ key, people: w.size })).sort((a, b) => b.people - a.people || a.key.localeCompare(b.key)).slice(0, limit);
+  const windowDays = Math.max(1, Math.min(days, Math.ceil((now - Math.min(...[...daily.keys()].map((d) => d * DAY), now)) / DAY)));
+  let dailySum = 0;
+  for (const w of daily.values()) dailySum += w.size;
+  return {
+    suppressed: false,
+    people: people.length,
+    sessions: total,
+    sessionsPerPerson: Math.round((total / people.length) * 100) / 100,
+    minutes: { p50: percentile(minutes, 50), p75: percentile(minutes, 75), p95: percentile(minutes, 95) },
+    eventsPerSession: { p50: percentile(depth, 50), p75: percentile(depth, 75), p95: percentile(depth, 95) },
+    length: rows(lengthWho),
+    depth: rows(depthWho),
+    frequency: rows(perPersonWho),
+    entry: rows(entry),
+    exit: rows(exit),
+    stickiness: share(dailySum / windowDays, people.length),
+  };
+}
+
+/**
+ * Weekly acquisition cohorts: people grouped by the UTC week (Monday) they were first seen, and the share
+ * active in each later week. With `by` set (utm_source, utm_medium, utm_campaign, referrer_host,
+ * install_source, platform, os, app_version), cohorts are split by each person's first value of it.
+ */
+export const COHORT_BY = ["utm_source", "utm_medium", "utm_campaign", "referrer_host", "install_source", "platform", "os", "app_version"] as const;
+
+export function cohorts(people: People, now: number, min: number, by?: string | null) {
+  if (by && !(COHORT_BY as readonly string[]).includes(by)) throw new HrvstError(`by must be one of ${COHORT_BY.join(", ")}`);
+  const weekOf = (ms: number) => Math.floor((Math.floor(ms / DAY) + 3) / 7); // weeks since the Monday before 1970-01-01
+  const mondayOf = (w: number) => new Date((w * 7 - 3) * DAY).toISOString().slice(0, 10);
+  const segmentOf = (list: UsageEvent[]): string | null => {
+    if (!by) return "all";
+    const source = by === "platform" || by === "os" || by === "app_version" ? "app.open" : "campaign.touch";
+    for (const e of sorted(list)) if (ofName(source)(e) && typeof e.props?.[by] === "string") return String(e.props[by]);
+    return null;
+  };
+  const groups = new Map<string, Array<Set<number>>>();
+  for (const [, events] of people) {
+    if (!events.length) continue;
+    const seg = segmentOf(events);
+    if (seg === null) continue;
+    const weeks = new Set(events.map((e) => weekOf(t(e))));
+    const first = Math.min(...weeks);
+    const key = `${first}|${seg}`;
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(new Set([...weeks].map((w) => w - first)));
+  }
+  const thisWeek = weekOf(now);
+  return [...groups]
+    .filter(([, members]) => members.length >= min)
+    .map(([key, members]) => {
+      const [first, segment] = [Number(key.split("|")[0]), key.slice(key.indexOf("|") + 1)];
+      const weeks: Array<{ week: number; share: number | null }> = [];
+      for (let w = 0; w <= Math.min(8, thisWeek - first); w++) {
+        const back = members.filter((m) => m.has(w)).length;
+        weeks.push({ week: w, share: back >= min || back === 0 ? share(back, members.length) : null });
+      }
+      return { cohort: mondayOf(first), ...(by ? { [by]: segment } : {}), people: members.length, weeks };
+    })
+    .sort((a, b) => a.cohort.localeCompare(b.cohort) || b.people - a.people);
+}
+
 export { share, percentile, median, peopleBy, latestBy };
 export type { People };
 
@@ -429,13 +535,14 @@ export function live(people: People, now: number, min: number) {
   return { windows, topEvents: peopleBy(hour, (e) => e.name.replace(/:v\d{1,3}$/, ""), min).slice(0, 15).map(({ key, people: p, events }) => ({ name: key, people: p, events })) };
 }
 
-export const REPORTS = ["overview", "live", "funnel", "retention", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices"] as const;
+export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices"] as const;
 export type ReportName = (typeof REPORTS)[number];
 
 export interface ReportParams {
   steps?: string | null;
   withinMinutes?: number;
   start?: string | null;
+  by?: string | null;
 }
 
 /** Build one named report over `people` (already limited to one app and window). */
@@ -449,6 +556,8 @@ export function buildReport(name: string, people: People, days: number, now: num
       return funnel(people, parseSteps(params.steps ?? null), within * 60_000, min);
     }
     case "retention": return retention(people, now, days, [0, 1, 3, 7, 14, 28], min);
+    case "cohorts": return cohorts(people, now, min, params.by);
+    case "sessions": return sessions(people, now, days, min);
     case "paths": return paths(people, min, params.start ?? undefined);
     case "features": return features(people, min);
     case "experiments": return experiments(people, min);

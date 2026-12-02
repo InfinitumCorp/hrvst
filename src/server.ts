@@ -833,6 +833,7 @@ export function createHrvstServer(
           steps: url.searchParams.get("steps"),
           ...(within !== null ? { withinMinutes: Number(within) } : {}),
           start: url.searchParams.get("start"),
+          by: url.searchParams.get("by"),
         });
         if (csv) {
           res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-${name}.csv"` });
