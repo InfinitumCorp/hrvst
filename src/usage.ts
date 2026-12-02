@@ -41,6 +41,19 @@ const BLOCKED_WORDS = new Set([
   "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
 ]);
 
+/** Blocked words long enough to look for inside a joined key ("firstname", "homeaddress", "devicemodel"). */
+const BLOCKED_INSIDE = [...BLOCKED_WORDS].filter((w) => w.length >= 4);
+
+/**
+ * Whether a property key names identity or location. Keys are lower case, so words are often joined:
+ * a blocked word of four letters or more is refused anywhere in the key; shorter ones (ip, id, ua, lat)
+ * only as a whole word between underscores, so "zip" or "tip" are not caught by "ip". This errs toward
+ * dropping a harmless key rather than keeping a personal one.
+ */
+export function blockedKey(key: string): boolean {
+  return key.split("_").some((word) => BLOCKED_WORDS.has(word)) || BLOCKED_INSIDE.some((w) => key.includes(w));
+}
+
 export interface UsageConsent {
   app: string;
   grantedAt: string;
@@ -121,7 +134,7 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (kept >= MAX_PROPS) break;
     if (!PROP_KEY.test(key)) continue;
-    if (key.split("_").some((word) => BLOCKED_WORDS.has(word))) continue;
+    if (blockedKey(key)) continue;
     if (typeof value === "boolean") out[key] = value;
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
     else if (typeof value === "string") {

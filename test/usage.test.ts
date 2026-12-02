@@ -213,3 +213,12 @@ test("the summary does not reveal times of day beyond the minute or anything fro
   const text = JSON.stringify(u.summarise("cid:ada", "cumulus-notes", 7, now + MIN));
   assert.doesNotMatch(text, /secret-project/);
 });
+
+test("property keys with identity words joined into them are dropped too", async () => {
+  const { cleanProps, blockedKey } = await import("../src/usage.ts");
+  const out = cleanProps({ firstname: "Ivan", username: "x", homeaddress: "Lenina", devicemodel: "pixel", useremail: "a", screen: "silo", zip_tab: "on", tip: "hint" });
+  assert.deepEqual(out, { screen: "silo", zip_tab: "on", tip: "hint" });
+  assert.equal(blockedKey("first_name"), true);
+  assert.equal(blockedKey("client_ip"), true);
+  assert.equal(blockedKey("clientip"), false, "short words only as whole words, so zip and tip survive");
+});
