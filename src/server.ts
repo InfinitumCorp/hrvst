@@ -628,6 +628,36 @@ export function createHrvstServer(
   });
 }
 
+/**
+ * Guard the public listener. Without HRVST_API_TOKEN set, `caller` treats every
+ * anonymous request as a full-privilege service, which would expose the whole
+ * board — every contributor's observations, identities and the ledger — to anyone
+ * who can reach the process. Refuse to start open to the network unless the
+ * operator opts in for local development with HRVST_ALLOW_OPEN.
+ */
+export type StartupCheck = { ok: true; warn?: string } | { ok: false; error: string };
+
+export function startupTokenCheck(env: NodeJS.ProcessEnv = process.env): StartupCheck {
+  const token = (env.HRVST_API_TOKEN ?? "").trim();
+  if (token) return { ok: true };
+  const allowOpen = /^(1|true|on|yes)$/i.test((env.HRVST_ALLOW_OPEN ?? "").trim());
+  if (allowOpen) {
+    return {
+      ok: true,
+      warn:
+        "HRVST_API_TOKEN is not set and HRVST_ALLOW_OPEN is on: every request acts as a " +
+        "full-privilege service and can read the whole board. For local development only — never in production.",
+    };
+  }
+  return {
+    ok: false,
+    error:
+      "HRVST_API_TOKEN is not set. Without it, every request is treated as a full-privilege " +
+      "service and the whole board is exposed. Set HRVST_API_TOKEN, or set HRVST_ALLOW_OPEN=1 " +
+      "for local development only.",
+  };
+}
+
 const self = process.argv[1] ?? "";
 if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   const file = settingsPath();
@@ -641,6 +671,12 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   }
   if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
+  const startup = startupTokenCheck(process.env);
+  if (!startup.ok) {
+    console.error(`HRVST refused to start: ${startup.error}`);
+    process.exit(1);
+  }
+  if (startup.warn) console.warn(`HRVST warning: ${startup.warn}`);
   const port = Number(process.env.PORT ?? 7340);
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {

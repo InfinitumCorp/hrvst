@@ -508,7 +508,7 @@ test("server CLI saves geo-routing and still boots while the process switch is o
     ["--experimental-strip-types", path.join(root, "src/server.ts"), "--geo-routing", "on"],
     {
       cwd: root,
-      env: { ...process.env, HRVST_SETTINGS_PATH: file, PORT: "0", INFINITUM_GEO_ENABLED: "" },
+      env: { ...process.env, HRVST_SETTINGS_PATH: file, PORT: "0", INFINITUM_GEO_ENABLED: "", HRVST_API_TOKEN: "test-token" },
       encoding: "utf8",
       timeout: 4000,
       killSignal: "SIGKILL",
