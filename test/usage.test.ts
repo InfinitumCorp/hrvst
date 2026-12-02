@@ -77,6 +77,32 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
 });
 
+test("one busy app cannot push another app's usage out of the user file", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  const at = (min: number) => new Date(now - min * 60_000).toISOString();
+  // VEIL sends a little, early; HRVST then fills the rest and keeps going.
+  u.record("cid:ada", "veil", Array.from({ length: 50 }, (_, i) => ({ name: "connect", at: at(600 - i) })), now);
+  for (let i = 0; i < 60; i++) {
+    u.record("cid:ada", "hrvst", Array.from({ length: USAGE_BATCH }, (_, j) => ({ name: "tab.silo", at: at(500 - (i * USAGE_BATCH + j) / 20) })), now);
+  }
+  assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+  assert.equal(u.events("cid:ada", "veil").length, 50, "the small app keeps everything");
+  // The busy app lost its oldest events: what is kept is its newest.
+  const kept = u.events("cid:ada", "hrvst").map((e) => e.at).sort();
+  assert.equal(kept.length, USAGE_EVENTS_PER_PERSON - 50);
+  assert.equal(kept.at(-1), at(500 - (60 * USAGE_BATCH - 1) / 20).replace(/:\d\d\.\d{3}Z$/, ":00.000Z"));
+
+  // Two busy apps end up with equal shares.
+  const v = new UsageLedger();
+  for (let i = 0; i < 60; i++) {
+    v.record("cid:bo", "a-app", Array(USAGE_BATCH).fill({ name: "x" }), now);
+    v.record("cid:bo", "b-app", Array(USAGE_BATCH).fill({ name: "x" }), now);
+  }
+  assert.equal(v.events("cid:bo", "a-app").length, USAGE_EVENTS_PER_PERSON / 2);
+  assert.equal(v.events("cid:bo", "b-app").length, USAGE_EVENTS_PER_PERSON / 2);
+});
+
 test("old events are pruned after 30 days", () => {
   const u = new UsageLedger();
   const now = Date.now();

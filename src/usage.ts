@@ -285,9 +285,38 @@ export class UsageLedger {
       events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
       accepted++;
     }
-    if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
+    if (events.length > USAGE_EVENTS_PER_PERSON) this.evict(events);
     if (events.length) this.eventsBy.set(cid, events);
     return { accepted, dropped: batch.length - accepted };
+  }
+
+  /**
+   * Bring a person's events back to USAGE_EVENTS_PER_PERSON. The oldest events of whichever app holds
+   * the most go first, so one busy product cannot push every other product's usage out of the user file.
+   */
+  private evict(events: UsageEvent[]): void {
+    const over = events.length - USAGE_EVENTS_PER_PERSON;
+    if (over <= 0) return;
+    const counts = new Map<string, number>();
+    for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+    // Take one event at a time from the largest app: `drop` says how many of each app's oldest go.
+    const drop = new Map<string, number>();
+    for (let i = 0; i < over; i++) {
+      let top = "";
+      let most = -1;
+      for (const [app, n] of counts) if (n > most || (n === most && app < top)) { top = app; most = n; }
+      counts.set(top, most - 1);
+      drop.set(top, (drop.get(top) ?? 0) + 1);
+    }
+    // Oldest by time stamp, not arrival: a late batch may carry earlier times.
+    const victims = new Set<UsageEvent>();
+    for (const [app, n] of drop) {
+      const mine = events.filter((e) => e.app === app).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      for (const e of mine.slice(0, n)) victims.add(e);
+    }
+    let w = 0;
+    for (const e of events) if (!victims.has(e)) events[w++] = e;
+    events.length = w;
   }
 
   /** Forget events older than the retention period. Returns how many went. */
@@ -309,7 +338,11 @@ export class UsageLedger {
 
   overview(cid: string): UsageOverview {
     const byApp = new Map<string, UsageEvent[]>();
-    for (const e of this.events(cid)) byApp.set(e.app, [...(byApp.get(e.app) ?? []), e]);
+    for (const e of this.events(cid)) {
+      const list = byApp.get(e.app);
+      if (list) list.push(e);
+      else byApp.set(e.app, [e]);
+    }
     for (const c of this.consents(cid)) if (!byApp.has(c.app)) byApp.set(c.app, []);
     return {
       consents: this.consents(cid),
