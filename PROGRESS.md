@@ -63,3 +63,36 @@ is a `node:` builtin or relative).
 - Committed `package-lock.json` for reproducible `npm ci` in CI and the image.
 
 Result: `npm test` 183/183 passing, typecheck clean.
+
+### Examples guarded by CI
+
+`examples/architect-signal.ts` (the standalone Architect-signal bridge the README points at)
+was outside the tsconfig include and could rot unnoticed. Added `examples` to the include; it
+compiles clean under the project's strict / `erasableSyntaxOnly` settings.
+
+## Audit notes (reviewed, no change needed)
+
+Checked the highest-risk paths; all sound:
+
+- **Auth / authz.** `serviceOnly` gates `/v1/credits` (minting), settlement and the Architect
+  bridge; `lifecycle.test.ts` asserts a person (CID token) gets 403 on `/v1/credits` and a
+  service succeeds. The startup guard above is what makes this hold in production — without a
+  token, every caller is a service and could mint credits or read the whole board.
+- **Money.** 2-party splits use basis points with `contributor = price - platform` (no leak);
+  multi-party splits floor the equal share and send the remainder to the platform. Locked by
+  the new conservation test.
+- **Persistence.** `save()` writes a `${file}.${pid}.tmp` then `renameSync` (atomic), mode
+  `0o600`; load verifies the proof chain and warns if broken. Corrupt files fail fast rather
+  than silently resetting (avoids data loss) — intentional.
+- **Privacy filter.** `privacyFilter` redacts emails, Luhn-valid cards, RU/intl phones,
+  national-id and plate-like strings, and errs toward over-redaction; covered by
+  `privacy-view` / `privacy-ru`.
+- **Geo fetch script.** HTTPS-only with a github host allowlist, pinned v2fly projects/assets
+  /licenses, dual SHA-256 verification (lockfile + official sum), size caps, SSRF re-check on
+  the final URL, path-traversal guards, atomic `.partial` rename, GPL-dataset guard. Covered
+  by `geo.test.ts`.
+
+## State
+
+`npm run typecheck` clean · `npm test` 183/183 · `npm start` boots (with a token) · Docker
+image defined · all open `feat/*` branches are behind HEAD (nothing to merge in).
