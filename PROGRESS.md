@@ -153,6 +153,9 @@ encoded the wrong behaviour) before fixing.
 - **`npm run smoke`** (`scripts/smoke.ts`): real server process on a free port, one sale, restart,
   delivery verified, CSV, proof, credit conservation. Runs in CI after `npm test`.
 
+- **Ledger check on start.** `verifyLedger()` confirms every balance equals its ledger lines, none is
+  negative, and the credits held equal the ledger total; a mismatch is logged like a broken proof chain.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -186,5 +189,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 219/219 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 220/220 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

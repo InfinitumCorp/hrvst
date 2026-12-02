@@ -1579,6 +1579,30 @@ export class HrvstBackend {
   }
 
   /**
+   * Check the money record: every balance must equal the sum of its ledger lines, no balance may be
+   * negative, and the credits held in all accounts must equal the ledger's total. Returns the
+   * accounts that disagree (at most 20), so an edited or damaged data file is noticed on start.
+   */
+  verifyLedger(): { ok: boolean; issued: number; held: number; mismatches: Array<{ account: string; balance: number; ledger: number }> } {
+    const sums = new Map<string, number>();
+    // Every move between accounts is a pair of lines that cancel, so the ledger's total is what was issued.
+    let issued = 0;
+    for (const e of this.ledger) {
+      sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+      issued += e.delta;
+    }
+    const mismatches: Array<{ account: string; balance: number; ledger: number }> = [];
+    for (const account of new Set([...sums.keys(), ...this.balances.keys()])) {
+      const balance = this.balances.get(account) ?? 0;
+      const ledger = sums.get(account) ?? 0;
+      if ((balance !== ledger || balance < 0) && mismatches.length < 20) mismatches.push({ account, balance, ledger });
+    }
+    let held = 0;
+    for (const b of this.balances.values()) held += b;
+    return { ok: mismatches.length === 0 && held === issued, issued, held, mismatches };
+  }
+
+  /**
    * Walk the proof chain in the order packets were made. Every packet must point at the proof before
    * it (the first at none), the last must be the stored tip, and where the capture still holds its text
    * the proof is recomputed from it and the packet's observation must match it.
@@ -1741,6 +1765,11 @@ export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);
+    const money = store.verifyLedger();
+    if (!money.ok) {
+      const first = money.mismatches[0];
+      console.warn(`HRVST credits do not add up (issued ${money.issued}, held ${money.held}${first ? `; ${first.account} has ${first.balance}, ledger says ${first.ledger}` : ""}); the data file may have been edited`);
+    }
     return store;
   }
   const store = new HrvstBackend();

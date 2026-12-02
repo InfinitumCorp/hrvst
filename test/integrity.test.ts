@@ -175,3 +175,17 @@ test("a thread's size counts only listed packets, not the owner's private follow
   store.decide(p2.id, "list", 20, "cid:a");
   assert.deepEqual(store.market({ thread: p1.id }).map((l) => l.threadSize), [2, 2]);
 });
+
+test("the ledger check finds a balance edited without a ledger line, and stays quiet otherwise", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 300, "top up");
+  const p = keptPacket(store, "cid:seller");
+  store.decide(p.id, "list", 40);
+  store.license(p.id, "cid:buyer");
+  store.postMission({ buyer: "cid:buyer", title: "Queue", brief: "", rewardCredits: 50, placeClass: "retail" });
+  assert.deepEqual(store.verifyLedger(), { ok: true, issued: 300, held: 300, mismatches: [] });
+  const edited = HrvstBackend.fromJSON({ ...JSON.parse(JSON.stringify(store.toJSON())), balances: { ...Object.fromEntries(store.balances), "cid:seller": 9999 } });
+  const report = edited.verifyLedger();
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.mismatches, [{ account: "cid:seller", balance: 9999, ledger: store.balance("cid:seller") }]);
+});
