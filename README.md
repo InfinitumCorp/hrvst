@@ -37,6 +37,10 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | GET | `/v1/account/plan` | person only: the plan card, with the HRVST plans, the current plan, and a note after a return from Checkout (`?billing=success|cancelled`) |
 | POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` returns `{ status: "checkout", url }` for Stripe Checkout |
 | POST | `/v1/account/plan/portal` | person only: `{ returnUrl }` returns `{ url }` for the Stripe customer portal (Manage billing) |
+| GET | `/v1/firm` | the FIRM Suite card (FIRM, FIRM Wallet, Firmament Network, $HRVST; settlement `coming_soon`); with `?owner=`, that account's Harvest Credits |
+| POST | `/v1/conjure` | `@conjure` forecast for the signed-in person (`{ text, context?, source? }`); `GET /v1/conjure/<ticket>` reads it. Off until `CONJURE_URL` and `CONJURE_PRODUCT_KEY` are set; see `src/conjure/README.md` |
+| POST | `/v1/openclaw` | `@scalvs` question to the SCALVS agent (`{ text, context? }`). Off until `OPENCLAW_GATEWAY_URL` and `OPENCLAW_GATEWAY_TOKEN` are set; see `src/openclaw/README.md` |
+| POST | `/v1/search` | `@search` web answer with numbered sources (`{ query }` or `{ text }`). Off until a search engine is set; see `src/search/README.md` |
 
 A person only acts on what they own: refine their own captures, keep, list, delete or signal their own packets, license for themselves, submit missions they claimed, and accept missions they posted. Anything else is `403`. For a person, `GET /v1/board` shows their own silo, credits, grants and signals, plus open missions and their own missions. Other people stay anonymous in that view: a contributor sees what each sale earned but not who bought, and missions show `anonymous` in place of anyone else who posted or claimed them. A service with `HRVST_API_TOKEN` sees the whole board.
 
