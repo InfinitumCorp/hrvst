@@ -121,7 +121,7 @@ async function page(env: NodeJS.ProcessEnv) {
 test("the page carries the usage endpoint and lets the page reach it", async () => {
   const plain = await page({ HRVST_USAGE_ENDPOINT: "" });
   assert.equal(plain.csp, APP_CSP);
-  assert.match(plain.html, /<script src="\/app\/hrvst-usage\.js" data-endpoint="" defer>/);
+  assert.match(plain.html, /<script src="\/app\/hrvst-usage\.js" data-endpoint="" data-version="[0-9.]+" defer>/);
 
   const other = await page({ HRVST_USAGE_ENDPOINT: "https://usage.hrvst.example/v1/usage" });
   assert.match(other.html, /data-endpoint="https:\/\/usage\.hrvst\.example\/v1\/usage"/);
@@ -155,4 +155,28 @@ test("Android crashes and ANRs of earlier runs become error.app events; a browse
   assert.deepEqual(await nativeExits({ isNativePlatform: () => false }), []);
   const failing = { isNativePlatform: () => true, getPlatform: () => "ios", nativePromise: async () => { throw new Error("not implemented"); } };
   assert.deepEqual(await nativeExits(failing), [], "an app without the plugin is quiet");
+});
+
+test("HRVST's own app sends catalogued screen.view, feature.use and app_version", async () => {
+  const { validateEvent } = await import("../src/harvest-catalog.ts");
+  const calls: Array<{ name: string; props?: Record<string, unknown> }> = [];
+  const usage = {
+    track: (name: string, props?: Record<string, unknown>) => calls.push({ name, props }),
+    screen: (route: string, from?: string) => calls.push({ name: "screen.view", props: { route, ...(from ? { from } : {}) } }),
+    feature: (feature: string) => calls.push({ name: "feature.use", props: { feature } }),
+  };
+  const source = APP.slice(APP.indexOf("function trackCall"), APP.indexOf("/**", APP.indexOf("function showTab")));
+  const ctx: Record<string, unknown> = { usage, document: { querySelectorAll: () => [] } };
+  runInNewContext(`${source}; this.trackCall = trackCall; this.showTab = showTab;`, ctx);
+  (ctx.showTab as (n: string) => void)("market");
+  (ctx.showTab as (n: string) => void)("silo");
+  (ctx.trackCall as (m: string, p: string, s: number) => void)("POST", "/v1/packets/pk_1a2b3c4d-e/decide", 200);
+  (ctx.trackCall as (m: string, p: string, s: number) => void)("POST", "/v1/captures", 409);
+  const named = (n: string) => calls.filter((c) => c.name === n).map((c) => c.props);
+  assert.deepEqual(JSON.parse(JSON.stringify(named("screen.view"))), [{ route: "/market" }, { route: "/silo", from: "/market" }]);
+  assert.deepEqual(named("feature.use"), [{ feature: "packets.decide" }], "only a change that worked counts");
+  for (const c of calls.filter((x) => x.name === "screen.view" || x.name === "feature.use")) assert.equal(validateEvent(c.name, c.props)!.ok, true);
+  const setup = APP.slice(APP.indexOf("function setup()"), APP.indexOf("$(\"capture-place\")"));
+  assert.match(setup, /app_version: version/);
+  assert.equal(validateEvent("app.open", { platform: "web", app_version: JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version })!.ok, true);
 });

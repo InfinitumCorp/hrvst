@@ -1124,10 +1124,17 @@
     // An erase empties the user file; recording it there would put something straight back.
     if (!route.length || route.join(".") === "me.erase") return;
     usage.track(`do.${route.join(".")}`.slice(0, 64), { ok: status >= 200 && status < 300, status });
+    // Feature adoption: a change that worked counts as using that feature (same id-free route).
+    if (status >= 200 && status < 300 && usage.feature) usage.feature(route.join(".").slice(0, 40));
   }
 
+  let currentTab = "";
   function showTab(name) {
-    if (usage) usage.track(`tab.${name}`);
+    if (usage) {
+      usage.track(`tab.${name}`);
+      if (usage.screen) usage.screen(`/${name}`, currentTab ? `/${currentTab}` : undefined);
+    }
+    currentTab = name;
     for (const b of document.querySelectorAll("[data-tab]")) {
       if (b.dataset.tab === name) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
@@ -1159,13 +1166,14 @@
     if (window.HRVSTUsage) {
       const script = document.querySelector("script[src$='/hrvst-usage.js']");
       const configured = script && script.dataset.endpoint;
+      const version = script && script.dataset.version;
       usage = window.HRVSTUsage.init({
         app: "hrvst",
         endpoint: configured || new URL("/v1/usage", location.origin).href,
         token: () => (window.CumulusID && window.CumulusID.token()) || null,
       });
       const platform = appPlatform();
-      usage.track("app.open", { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}) });
+      usage.track("app.open", { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}), ...(version ? { app_version: version } : {}) });
       // UTM tags and the referring site, when the page was opened from a link elsewhere.
       if (usage.campaign) usage.campaign();
       reportNativeExits();

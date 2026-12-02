@@ -483,6 +483,12 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   a resend after an HRVST restart was stored twice; the latest 300 event ids / batch keys per person are now
   written to the data file (not for erased people). `test/collector-offline.test.ts` (3).
 
+- **HRVST's own app feeds the harvest reports.** It only sent legacy `tab.<name>` and `do.<route>` names, so
+  its own navigation, feature and device reports were empty. Now also catalogued `screen.view` (`/tab`, with
+  the previous tab as `from`), `feature.use` (the id-free route of a change that worked) and `app_version`
+  on `app.open` (package.json version, written into the page as the collector script's `data-version`).
+  No UI change. `test/hrvst-own-usage.test.ts` (+1).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

@@ -70,11 +70,22 @@ export function webAppConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WebAp
   };
 }
 
+/** HRVST's version (package.json), sent as app_version on app.open for device/app-version telemetry. */
+const APP_VERSION: string = (() => {
+  try {
+    const v = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
+    return typeof v === "string" && /^\d{1,4}(\.\d{1,4}){0,3}$/.test(v) ? v : "";
+  } catch {
+    return "";
+  }
+})();
+
 export function createWebApp(config: WebAppConfig = webAppConfigFromEnv()) {
   const page = readFileSync(new URL("index.html", DIR), "utf8")
     .replace("{{CID_CLIENT}}", escapeAttr(config.cidClient))
     .replace("{{CID_ISSUER}}", escapeAttr(config.cidIssuer))
-    .replace("{{USAGE_ENDPOINT}}", escapeAttr(config.usageEndpoint));
+    .replace("{{USAGE_ENDPOINT}}", escapeAttr(config.usageEndpoint))
+    .replace("{{APP_VERSION}}", escapeAttr(APP_VERSION));
   const usageOrigin = config.usageEndpoint ? new URL(config.usageEndpoint).origin : "";
   const csp = appCsp(usageOrigin);
   const files = new Map(Object.keys(ASSETS).map((name) => [
