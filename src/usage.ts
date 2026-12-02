@@ -1,4 +1,5 @@
 import { HrvstError, privacyFilter } from "./domain.ts";
+import { validateEvent } from "./harvest-catalog.ts";
 
 /**
  * Built-in usage collection for Infinitum user files.
@@ -155,9 +156,36 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
   return kept ? out : undefined;
 }
 
+/** Client event ids remembered per person to drop a retried batch's repeats (memory only). */
+export const USAGE_DEDUP_WINDOW = 2_000;
+const EVENT_ID = /^[A-Za-z0-9_-]{8,40}$/;
+
+export interface RecordResult {
+  accepted: number;
+  dropped: number;
+  /** Events already received under the same client event id (a retried batch). */
+  duplicates?: number;
+  /** Why catalogued events were refused, by reason (`missing_results`, `bad_platform`, `unknown_version`, ...). */
+  rejected?: Record<string, number>;
+}
+
 export class UsageLedger {
   private consentsBy = new Map<string, Map<string, UsageConsent>>();
   private eventsBy = new Map<string, UsageEvent[]>();
+  private seenBy = new Map<string, { ids: Set<string>; order: string[] }>();
+
+  /** Whether this client event id was already taken for the person; remembers it if not. */
+  private seen(cid: string, app: string, eid: unknown): boolean {
+    if (typeof eid !== "string" || !EVENT_ID.test(eid)) return false;
+    const key = `${app}/${eid}`;
+    const mine = this.seenBy.get(cid) ?? { ids: new Set<string>(), order: [] };
+    this.seenBy.set(cid, mine);
+    if (mine.ids.has(key)) return true;
+    mine.ids.add(key);
+    mine.order.push(key);
+    if (mine.order.length > USAGE_DEDUP_WINDOW) mine.ids.delete(mine.order.shift()!);
+    return false;
+  }
 
   consents(cid: string): UsageConsent[] {
     return [...(this.consentsBy.get(cid)?.values() ?? [])];
@@ -268,7 +296,7 @@ export class UsageLedger {
    * batch, so a product does not wait for a toggle. Events with a bad name are dropped. A time
    * more than 7 days old or more than 5 minutes ahead is replaced by now.
    */
-  record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
+  record(cid: string, app: string, batch: unknown, now = Date.now()): RecordResult {
     checkApp(app);
     // Checked before the record is made, so a refused batch leaves nothing behind.
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
@@ -276,18 +304,62 @@ export class UsageLedger {
     if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
+    let duplicates = 0;
+    const rejected: Record<string, number> = {};
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      // Catalogued events are checked against their schema; anything else takes the generic filter.
+      const checked = validateEvent(item.name, item.props);
+      if (checked && !checked.ok) {
+        rejected[checked.reason] = (rejected[checked.reason] ?? 0) + 1;
+        continue;
+      }
+      if (this.seen(cid, app, item.eid)) {
+        duplicates++;
+        continue;
+      }
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
-      const props = cleanProps(item.props);
+      const props = checked ? checked.props : cleanProps(item.props);
       events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
       accepted++;
     }
     if (events.length > USAGE_EVENTS_PER_PERSON) this.evict(events);
     if (events.length) this.eventsBy.set(cid, events);
-    return { accepted, dropped: batch.length - accepted };
+    return {
+      accepted,
+      dropped: batch.length - accepted - duplicates,
+      ...(duplicates ? { duplicates } : {}),
+      ...(Object.keys(rejected).length ? { rejected } : {}),
+    };
+  }
+
+  /** Every person's events for one app within the last `days` days (service analytics only). */
+  peopleEvents(app: string, days: number, now = Date.now()): Array<[string, UsageEvent[]]> {
+    const from = now - days * DAY;
+    const out: Array<[string, UsageEvent[]]> = [];
+    for (const [cid, events] of this.eventsBy) {
+      const mine = events.filter((e) => e.app === app && Date.parse(e.at) >= from);
+      if (mine.length) out.push([cid, mine]);
+    }
+    return out;
+  }
+
+  /** Apps with collected events, and how many people and events each has. */
+  apps(): Array<{ app: string; people: number; events: number }> {
+    const by = new Map<string, { people: number; events: number }>();
+    for (const events of this.eventsBy.values()) {
+      const counts = new Map<string, number>();
+      for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+      for (const [app, n] of counts) {
+        const a = by.get(app) ?? { people: 0, events: 0 };
+        a.people++;
+        a.events += n;
+        by.set(app, a);
+      }
+    }
+    return [...by].map(([app, a]) => ({ app, ...a })).sort((a, b) => a.app.localeCompare(b.app));
   }
 
   /**
@@ -405,6 +477,7 @@ export class UsageLedger {
     const events = this.events(cid).length;
     this.consentsBy.delete(cid);
     this.eventsBy.delete(cid);
+    this.seenBy.delete(cid);
     return { consents, events };
   }
 
