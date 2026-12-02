@@ -204,8 +204,9 @@ not in this branch are older snapshots that would delete current work. Nothing t
   default 200) and `offset`, with the match count in `X-Total-Count`; only the page is built.
 - **Proof chain walk reused.** Collecting a licence walked the whole chain each time (~100–230 ms at
   20,000 packets). The walk is kept until a packet is made or erased; `GET /v1/proof` still walks afresh.
+- **Resend lookup.** A capture resent with its device id (`clientRef`) is found through an index instead of a scan of every capture.
 - `.env.example` now lists every setting the server reads.
-- Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (5).
+- Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (6).
 
 ### Known limits (not changed)
 
@@ -240,5 +241,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 243/243 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 244/244 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

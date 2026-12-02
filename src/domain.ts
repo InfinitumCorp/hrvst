@@ -524,6 +524,16 @@ export class HrvstBackend {
     this.credit("platform", 0, "open");
   }
 
+  /** Captures sent with a device id, by `owner|clientRef`, so a resend is found without a scan. Built on first use. */
+  private clientRefs?: Map<string, Capture>;
+  private byClientRef(): Map<string, Capture> {
+    if (!this.clientRefs) {
+      this.clientRefs = new Map();
+      for (const c of this.captures.values()) if (c.clientRef) this.clientRefs.set(`${c.owner}|${c.clientRef}`, c);
+    }
+    return this.clientRefs;
+  }
+
   /** Add a line to one person's activity feed. The oldest lines go once the feed store passes its cap. */
   private notify(account: string, kind: ActivityKind, title: string, extra: Pick<Activity, "packetId" | "missionId" | "credits"> = {}) {
     this.activity.push({ id: nid("act"), account, kind, at: iso(), title, ...extra });
@@ -590,7 +600,8 @@ export class HrvstBackend {
     if (ref !== undefined) {
       if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
       const owner = input.owner.trim();
-      for (const c of this.captures.values()) if (c.owner === owner && c.clientRef === ref) return { capture: c, created: false };
+      const known = this.byClientRef().get(`${owner}|${ref}`);
+      if (known) return { capture: known, created: false };
     }
     let observedAt: string | undefined;
     if (input.observedAt !== undefined) {
@@ -602,7 +613,10 @@ export class HrvstBackend {
     }
     const { clientRef: _r, observedAt: _o, ...rest } = input;
     const capture = this.capture(rest);
-    if (ref) capture.clientRef = ref;
+    if (ref) {
+      capture.clientRef = ref;
+      this.byClientRef().set(`${capture.owner}|${ref}`, capture);
+    }
     if (observedAt) capture.observedAt = observedAt;
     return { capture, created: true };
   }
@@ -1471,6 +1485,7 @@ export class HrvstBackend {
     delete capture.excludedReason;
     delete capture.area;
     delete capture.photo;
+    if (capture.clientRef) this.clientRefs?.delete(`${capture.owner}|${capture.clientRef}`);
     delete capture.clientRef;
     delete capture.facts;
     if (!keepPhoto) this.photos.delete(capture.id);

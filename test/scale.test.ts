@@ -119,3 +119,17 @@ test("collecting licences reuses one walk of the proof chain until a packet is m
   assert.equal(store.delivery(ga.id, "cid:buyer").check, "linked", "an erase is seen");
   assert.equal(store.purchasesFor("cid:buyer").length, 3);
 });
+
+test("a resent capture is found by its device id, also after a reload, and not after it was deleted", () => {
+  const store = new HrvstBackend();
+  const input = { owner: "cid:dev", note: "Bench missing a slat.", placeLabel: "Square", placeClass: "street" as const, clientRef: "device-ref-0001" };
+  const first = store.submitCapture(input);
+  assert.equal(first.created, true);
+  assert.equal(store.submitCapture(input).capture.id, first.capture.id);
+  assert.equal(store.submitCapture({ ...input, owner: "cid:other" }).created, true, "another person's id is their own");
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(store.toJSON())));
+  assert.equal(back.submitCapture(input).created, false);
+  const packet = back.refine(first.capture.id).packet!;
+  back.decide(packet.id, "delete", undefined, "cid:dev");
+  assert.equal(back.submitCapture(input).created, true);
+});
