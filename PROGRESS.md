@@ -215,8 +215,10 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - **Place labels went to the market unfiltered.** Refine filtered the note but copied the place label
   as typed, and the market shows it to anyone ("Ivan's door, call +7 916…"). The label now goes through
   the same privacy filter; ordinary labels stay as written.
+- **Architect bridge.** `deliverPending` downloaded the whole board each run to find waiting faults.
+  New service-only `GET /v1/signals?pending=1`; the bridge uses it.
 - `.env.example` now lists every setting the server reads.
-- Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (6).
+- Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
 ### Known limits (not changed)
 
@@ -251,5 +253,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 250/250 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 251/251 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

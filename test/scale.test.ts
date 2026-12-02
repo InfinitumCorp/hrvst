@@ -133,3 +133,24 @@ test("a resent capture is found by its device id, also after a reload, and not a
   back.decide(packet.id, "delete", undefined, "cid:dev");
   assert.equal(back.submitCapture(input).created, true);
 });
+
+test("GET /v1/signals is for services; ?pending=1 leaves out faults already handed over", async () => {
+  const store = getBackend();
+  const [a, b] = listMany(store, 2, "cid:signals");
+  const first = store.signalArchitect(a!, "cid:signals");
+  store.markDelivered(first.id);
+  const second = store.signalArchitect(b!, "cid:signals");
+  const server = createHrvstServer("svc", async (t) => (t === "person" ? { cid: "cid:signals" } : null));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const get = (q: string, token = "svc") => fetch(`${base}/v1/signals${q}`, { headers: { authorization: `Bearer ${token}` } });
+    const pending = (await (await get("?pending=1")).json()) as Array<{ id: string }>;
+    assert.ok(pending.some((s) => s.id === second.id));
+    assert.ok(!pending.some((s) => s.id === first.id));
+    assert.ok(((await (await get("")).json()) as Array<{ id: string }>).some((s) => s.id === first.id));
+    assert.equal((await get("", "person")).status, 403);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

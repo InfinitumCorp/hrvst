@@ -38,11 +38,9 @@ export async function deliverPending(opts: {
   architectToken?: string;
 }): Promise<string[]> {
   const auth: Record<string, string> = opts.hrvstToken ? { authorization: `Bearer ${opts.hrvstToken}` } : {};
-  const board = await fetch(`${opts.hrvstUrl}/v1/board`, { headers: auth });
-  if (!board.ok) throw new Error(`hrvst ${board.status}`);
-  const { signals } = (await board.json()) as {
-    signals: Array<{ id: string; goal: string; packetId: string; delivered: boolean }>;
-  };
+  const pending = await fetch(`${opts.hrvstUrl}/v1/signals?pending=1`, { headers: auth });
+  if (!pending.ok) throw new Error(`hrvst ${pending.status}`);
+  const signals = (await pending.json()) as Array<{ id: string; goal: string; packetId: string; delivered: boolean }>;
   const done: string[] = [];
   for (const signal of signals.filter((s) => !s.delivered)) {
     const { runId } = await deliverFault({ ...opts, signalId: signal.id, goal: signal.goal, packetId: signal.packetId });

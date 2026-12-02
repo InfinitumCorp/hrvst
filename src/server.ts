@@ -756,6 +756,13 @@ export function createHrvstServer(
         if (action === "reject") return await saved(200, store.missionFor(store.rejectMission(id, actor), actor));
       }
 
+      // The Architect bridge reads the faults (?pending=1: only those not yet handed over) without the whole board.
+      if (resource === "signals" && !id && req.method === "GET") {
+        serviceOnly(who);
+        const pending = /^(1|true)$/.test(url.searchParams.get("pending") ?? "");
+        return json(res, 200, store.signals.filter((s) => !pending || !s.delivered));
+      }
+
       // The Architect bridge marks a fault as handed over, with Architect's run or score id.
       if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
         serviceOnly(who);
