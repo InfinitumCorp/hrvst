@@ -338,6 +338,11 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
   none of the planted metadata; plus both regressions.
 - **Geo datasets fuzzed.** 1,500 corrupted `geoip.dat`/`geosite.dat` files only ever raise `GeoDataError`,
   and any that load still answer lookups. `test/geo-fuzz.test.ts`.
+- **Privacy filter was quadratic (ReDoS).** The any-script email pattern could start at every letter of a
+  long word with no `@`, so a 2,000-character Cyrillic note took ~60 ms and 4,000 ~240 ms (bulk imports
+  filter many rows). It now matches only from the start of a run of address characters: the same matches,
+  linear time (20,000 characters well under 400 ms in the test). Timed the rest with adversarial input: the
+  other filter patterns, CSV import and usage props all scale linearly. `test/privacy-intl.test.ts` (+1).
 - **Token-carrying URLs must be https.** `REVENUE_URL` (gets each person's Cumulus ID token), `CID_ISSUER`
   (gets every sign-in token), `CONJURE_URL` (the product key) and the @search answer model URL (its API key)
   now refuse plain http except on localhost; the server refuses to start on a bad `REVENUE_URL` or
@@ -380,5 +385,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 338/338 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 339/339 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
