@@ -336,6 +336,13 @@ On start, a data file whose chain does not hold is logged as a warning.
 
 Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is flushed to disk and then renamed over the old one, with owner-only permissions; changes arriving together share one write. On start, temporary files left by an interrupted save and photo files the data file no longer names are removed. Photos are kept as their own files in `<data file>.photos/`, written once when added and removed when the photo is, so saving a change does not rewrite every picture. A data file from before this, with pictures inside it, still loads; the next save moves them out. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The server warns about this at start; the container image sets `HRVST_DATA_FILE=/data/hrvst.json` by default. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
 
+### Backups and checking a data file
+
+Set `HRVST_BACKUP_DIR` (with `HRVST_DATA_FILE`) and the server copies the data file and its photos into a new folder there at start and every `HRVST_BACKUP_HOURS` (1 to 168, default 6), keeping the newest `HRVST_BACKUP_KEEP` (default 28, a week at the default interval). Each backup, `hrvst-<UTC time>/`, is itself a complete data file location: to restore, stop the server and copy its contents back over the data file and `<data file>.photos/` (or point `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked where the disk allows it. A backup is built under a `.partial` name and renamed when complete. Backups hold personal data too: keep them on the same encrypted disk, and note that something erased stays in backups until they age out (at most `HOURS × KEEP`). Off unless the folder is set.
+
+- `npm run check -- <data file>` reads a data file (or a backup) without changing anything, and exits non-zero if a photo it names is missing, the proof chain does not hold, or the credits do not add up.
+- `npm run backup -- <data file> <backup dir> [keep]` takes one backup, for example from a cron job on a host where the server runs without `HRVST_BACKUP_DIR`.
+
 ```bash
 npm run typecheck && npm run lint && npm test
 npm run smoke   # starts the real server on a free port, runs one sale, restarts it, checks it all came back

@@ -19,6 +19,7 @@ import { CidUnavailableError, createCidVerifier, type CidProfile } from "./cid.t
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
+import { backupDataFile } from "./backup.ts";
 
 const PLACES = new Set<PlaceClass>([
   "street",
@@ -401,6 +402,20 @@ export function createHrvstServer(
     }
   }, 60 * 60_000);
   pruner.unref();
+  // Backups of the data file every HRVST_BACKUP_HOURS into HRVST_BACKUP_DIR, when both a data file and a
+  // backup folder are set.
+  const backups = backupSchedule(process.env);
+  if (backups && store.file) {
+    const file = store.file;
+    const timer = setInterval(() => {
+      try {
+        backupDataFile(file, backups.dir, backups.keep);
+      } catch (error) {
+        console.error("HRVST backup failed:", error);
+      }
+    }, backups.hours * 60 * 60_000);
+    timer.unref();
+  }
   const authGuard = createAuthFailureGuard(envInt(process.env, "HRVST_RATE_AUTH_FAILS", 30));
   const allow = createRateLimiter(
     envInt(process.env, "HRVST_RATE_READS", 300),
@@ -808,6 +823,16 @@ export function createHrvstServer(
 export type StartupCheck = { ok: true; warn?: string } | { ok: false; error: string };
 
 /** Without HRVST_DATA_FILE everything lives in memory (with demo data) and is gone on restart. */
+/**
+ * Backups: HRVST_BACKUP_DIR turns them on (with a data file), every HRVST_BACKUP_HOURS (1 to 168,
+ * default 6), keeping the newest HRVST_BACKUP_KEEP (1 to 1000, default 28). Off without a folder.
+ */
+export function backupSchedule(env: NodeJS.ProcessEnv = process.env): { dir: string; hours: number; keep: number } | null {
+  const dir = env.HRVST_BACKUP_DIR?.trim();
+  if (!dir) return null;
+  return { dir, hours: envInt(env, "HRVST_BACKUP_HOURS", 6, 1, 168), keep: envInt(env, "HRVST_BACKUP_KEEP", 28, 1, 1000) };
+}
+
 export function startupStorageWarning(env: NodeJS.ProcessEnv = process.env): string | undefined {
   if ((env.HRVST_DATA_FILE ?? "").trim()) return undefined;
   return "HRVST_DATA_FILE is not set: the board is kept in memory with demo data and is lost on restart. " +
@@ -853,6 +878,8 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   try {
     port = envInt(process.env, "PORT", 7340, 0, 65_535);
     for (const name of ["HRVST_RATE_READS", "HRVST_RATE_WRITES", "HRVST_RATE_AUTH_FAILS"]) envInt(process.env, name, 0);
+    const backups = backupSchedule(process.env);
+    if (backups && !process.env.HRVST_DATA_FILE) throw new Error("HRVST_BACKUP_DIR needs HRVST_DATA_FILE");
   } catch (error) {
     console.error(`HRVST refused to start: ${error instanceof Error ? error.message : "bad setting"}`);
     process.exit(1);
@@ -865,6 +892,17 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   const storage = startupStorageWarning(process.env);
   if (storage) console.warn(`HRVST warning: ${storage}`);
   const server = createHrvstServer();
+  // One backup at start, before anything changes the data file.
+  const backups = backupSchedule(process.env);
+  const dataFile = getBackend().file;
+  if (backups && dataFile) {
+    try {
+      const done = backupDataFile(dataFile, backups.dir, backups.keep);
+      if (done) console.log(`HRVST backup ${done}`);
+    } catch (error) {
+      console.error("HRVST backup failed:", error);
+    }
+  }
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);
   });

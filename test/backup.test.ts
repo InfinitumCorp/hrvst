@@ -1,0 +1,126 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openBackend, photoDir } from "../src/domain.ts";
+import { backupDataFile, checkDataFile, listBackups } from "../src/backup.ts";
+import { backupSchedule } from "../src/server.ts";
+import type { StrippedPhoto } from "../src/photo.ts";
+
+const photo = (fill: number): StrippedPhoto => ({ type: "image/png", bytes: Buffer.alloc(512, fill), width: 8, height: 8, removed: [] });
+
+function withDir(run: (dir: string) => void) {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-backup-"));
+  try {
+    run(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function sample(file: string) {
+  const s = openBackend(file);
+  s.credit("cid:buyer", 300, "top-up");
+  const cap = s.capture({ owner: "cid:a", note: "Broken bench slat at the park entrance.", placeLabel: "Park gate", placeClass: "street" });
+  s.addPhoto(cap.id, photo(9), true, "cid:a");
+  const refined = s.refine(cap.id);
+  s.decide(refined.packet!.id, "list", 40);
+  s.license(refined.packet!.id, "cid:buyer");
+  s.save();
+  return { s, cap, packet: refined.packet! };
+}
+
+test("a backup is a complete data file location that loads with its photos, and checks clean", () => withDir((dir) => {
+  const file = join(dir, "data", "hrvst.json");
+  const { cap, packet } = sample(file);
+  const done = backupDataFile(file, join(dir, "backups"), 5, new Date("2026-12-02T10:00:00Z"));
+  assert.ok(done);
+  assert.equal(listBackups(join(dir, "backups")).length, 1);
+  const copy = join(done, "hrvst.json");
+  assert.deepEqual(readFileSync(join(photoDir(copy), cap.id)), Buffer.alloc(512, 9));
+  const report = checkDataFile(copy);
+  assert.equal(report.ok, true, report.problems.join("; "));
+  assert.equal(report.packets, 1);
+  assert.equal(report.photos, 1);
+  assert.equal(report.creditsIssued, 300);
+  const back = openBackend(copy);
+  assert.equal(back.packets.get(packet.id)?.status, "listed");
+  assert.deepEqual(back.photoOfCapture(cap.id, "cid:a").bytes, Buffer.alloc(512, 9));
+}));
+
+test("backups keep only the newest; same-second backups do not collide; leftovers are removed", () => withDir((dir) => {
+  const file = join(dir, "hrvst.json");
+  sample(file);
+  const backups = join(dir, "b");
+  mkdirSync(join(backups, "hrvst-20261201T000000Z.partial"), { recursive: true });
+  const at = new Date("2026-12-02T10:00:00Z");
+  const names = [];
+  for (let i = 0; i < 4; i++) names.push(backupDataFile(file, backups, 3, at));
+  assert.equal(new Set(names).size, 4);
+  const left = readdirSync(backups);
+  assert.equal(left.length, 3);
+  assert.equal(left.some((n) => n.endsWith(".partial")), false);
+  // The oldest (the first, without a counter) went.
+  assert.equal(left.includes("hrvst-20261202T100000Z"), false);
+}));
+
+test("no data file yet means no backup; a bad keep is refused", () => withDir((dir) => {
+  assert.equal(backupDataFile(join(dir, "none.json"), join(dir, "b"), 3), null);
+  const file = join(dir, "hrvst.json");
+  sample(file);
+  assert.throws(() => backupDataFile(file, join(dir, "b"), 0), /keep/);
+}));
+
+test("the check finds a missing photo, an edited ledger and an edited observation", () => withDir((dir) => {
+  const file = join(dir, "hrvst.json");
+  const { cap } = sample(file);
+  assert.equal(checkDataFile(file).ok, true);
+
+  rmSync(join(photoDir(file), cap.id));
+  const missing = checkDataFile(file);
+  assert.equal(missing.ok, false);
+  assert.match(missing.problems[0]!, /cannot load/);
+
+  const fresh = join(dir, "second.json");
+  sample(fresh);
+  const state = JSON.parse(readFileSync(fresh, "utf8"));
+  state.balances = { ...state.balances, "cid:buyer": (state.balances["cid:buyer"] ?? 0) + 1000 };
+  const packetId = Object.keys(state.packets ?? {})[0];
+  if (Array.isArray(state.packets)) state.packets[0].observation = "Something else entirely.";
+  else if (packetId) state.packets[packetId].observation = "Something else entirely.";
+  writeFileSync(fresh, JSON.stringify(state));
+  const edited = checkDataFile(fresh);
+  assert.equal(edited.ok, false);
+  assert.ok(edited.problems.some((p) => /credits do not add up/.test(p)), edited.problems.join("; "));
+  assert.ok(edited.problems.some((p) => /proof chain/.test(p)), edited.problems.join("; "));
+
+  writeFileSync(join(dir, "junk.json"), "{ not json");
+  assert.match(checkDataFile(join(dir, "junk.json")).problems[0]!, /cannot read/);
+  writeFileSync(join(dir, "other.json"), JSON.stringify({ hello: 1 }));
+  assert.match(checkDataFile(join(dir, "other.json")).problems[0]!, /not an HRVST data file/);
+}));
+
+test("backup settings: off without a folder, whole numbers in range otherwise", () => {
+  assert.equal(backupSchedule({}), null);
+  assert.deepEqual(backupSchedule({ HRVST_BACKUP_DIR: "/b" }), { dir: "/b", hours: 6, keep: 28 });
+  assert.deepEqual(backupSchedule({ HRVST_BACKUP_DIR: "/b", HRVST_BACKUP_HOURS: "24", HRVST_BACKUP_KEEP: "7" }), { dir: "/b", hours: 24, keep: 7 });
+  assert.throws(() => backupSchedule({ HRVST_BACKUP_DIR: "/b", HRVST_BACKUP_HOURS: "0" }));
+  assert.throws(() => backupSchedule({ HRVST_BACKUP_DIR: "/b", HRVST_BACKUP_KEEP: "lots" }));
+});
+
+test("the command line checks a data file and makes a backup", () => withDir((dir) => {
+  const file = join(dir, "hrvst.json");
+  sample(file);
+  const run = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "src/backup.ts", ...args], { encoding: "utf8" });
+  const check = run("check", file);
+  assert.equal(check.status, 0, check.stderr);
+  assert.equal(JSON.parse(check.stdout).ok, true);
+  const backup = run("backup", file, join(dir, "b"), "2");
+  assert.equal(backup.status, 0, backup.stderr);
+  assert.ok(existsSync(join(backup.stdout.trim(), "hrvst.json")));
+  writeFileSync(join(dir, "bad.json"), "{}");
+  assert.equal(run("check", join(dir, "bad.json")).status, 1);
+  assert.equal(run("nonsense").status, 2);
+}));

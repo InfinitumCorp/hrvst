@@ -1,0 +1,145 @@
+/**
+ * Backups and an offline check of an HRVST data file.
+ *
+ * A backup is a folder that is itself a complete data file location: `<dir>/hrvst-<UTC time>/<name>`
+ * plus `<name>.photos/`. Restoring is copying that folder's contents back (or pointing
+ * `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked
+ * where the disk allows it and copied otherwise. A backup is built under a `.partial` name and renamed
+ * when complete, so an interrupted one never looks finished; the oldest beyond `keep` are removed.
+ *
+ * Saves are synchronous, so a backup taken from the event loop always sees a data file and photo
+ * folder that belong together.
+ */
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
+import { HrvstBackend, photoDir, type StoredState } from "./domain.ts";
+
+export const BACKUP_PREFIX = "hrvst-";
+const STAMP = /^hrvst-\d{8}T\d{6}Z(-\d+)?$/;
+
+function stamp(now: Date): string {
+  return now.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+}
+
+/** The finished backups in `dir`, oldest first. */
+export function listBackups(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter((name) => STAMP.test(name)).sort();
+}
+
+/**
+ * Copy `file` and its photos into a new folder under `dir`, then keep only the newest `keep` backups.
+ * Returns the new backup's folder, or null when there is no data file yet.
+ */
+export function backupDataFile(file: string, dir: string, keep: number, now = new Date()): string | null {
+  if (!existsSync(file)) return null;
+  if (!Number.isInteger(keep) || keep < 1) throw new Error("keep must be a whole number of at least 1");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Leftovers from a backup cut short.
+  for (const name of readdirSync(dir)) if (name.endsWith(".partial")) rmSync(join(dir, name), { recursive: true, force: true });
+  let name = `${BACKUP_PREFIX}${stamp(now)}`;
+  for (let n = 2; existsSync(join(dir, name)); n++) name = `${BACKUP_PREFIX}${stamp(now)}-${n}`;
+  const part = join(dir, `${name}.partial`);
+  mkdirSync(part, { mode: 0o700 });
+  const target = join(part, basename(file));
+  copyFileSync(file, target);
+  const photos = photoDir(file);
+  if (existsSync(photos)) {
+    const to = photoDir(target);
+    mkdirSync(to, { mode: 0o700 });
+    for (const photo of readdirSync(photos)) {
+      if (photo.endsWith(".tmp")) continue;
+      try {
+        linkSync(join(photos, photo), join(to, photo));
+      } catch {
+        copyFileSync(join(photos, photo), join(to, photo));
+      }
+    }
+  }
+  const done = join(dir, name);
+  renameSync(part, done);
+  const all = listBackups(dir);
+  for (const old of all.slice(0, Math.max(0, all.length - keep))) rmSync(join(dir, old), { recursive: true, force: true });
+  return done;
+}
+
+export type DataFileReport = {
+  ok: boolean;
+  problems: string[];
+  captures: number;
+  packets: number;
+  missions: number;
+  grants: number;
+  photos: number;
+  creditsIssued: number;
+};
+
+/**
+ * Check a data file without starting the server or changing anything on disk: it parses, every photo it
+ * names is there, the proof chain holds and the credits add up.
+ */
+export function checkDataFile(file: string): DataFileReport {
+  const report: DataFileReport = { ok: false, problems: [], captures: 0, packets: 0, missions: 0, grants: 0, photos: 0, creditsIssued: 0 };
+  let state: StoredState;
+  try {
+    state = JSON.parse(readFileSync(file, "utf8")) as StoredState;
+  } catch (error) {
+    report.problems.push(`cannot read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+    return report;
+  }
+  if (state === null || typeof state !== "object" || state.version !== 1) {
+    report.problems.push("not an HRVST data file (version 1)");
+    return report;
+  }
+  let store: HrvstBackend;
+  try {
+    store = HrvstBackend.fromJSON(HrvstBackend.readPhotoFiles(file, state));
+  } catch (error) {
+    report.problems.push(`cannot load: ${error instanceof Error ? error.message : String(error)}`);
+    return report;
+  }
+  report.captures = store.captures.size;
+  report.packets = store.packets.size;
+  report.missions = store.missions.size;
+  report.grants = store.grants.length;
+  report.photos = store.photos.size;
+  const chain = store.verifyChain();
+  if (!chain.ok) report.problems.push(`proof chain does not hold: ${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}`);
+  const money = store.verifyLedger();
+  report.creditsIssued = money.issued;
+  if (!money.ok) {
+    report.problems.push(`credits do not add up: issued ${money.issued}, held ${money.held}`);
+    for (const m of money.mismatches.slice(0, 5)) report.problems.push(`  ${m.account} has ${m.balance}, ledger says ${m.ledger}`);
+  }
+  report.ok = report.problems.length === 0;
+  return report;
+}
+
+const USAGE = `Usage:
+  node --experimental-strip-types src/backup.ts check <data file>
+  node --experimental-strip-types src/backup.ts backup <data file> <backup dir> [keep]`;
+
+const self = process.argv[1] ?? "";
+if (self.endsWith("backup.ts") || self.endsWith("backup.js")) {
+  const [command, file, dir, keep] = process.argv.slice(2);
+  if (command === "check" && file) {
+    const report = checkDataFile(file);
+    console.log(JSON.stringify(report, null, 2));
+    process.exit(report.ok ? 0 : 1);
+  } else if (command === "backup" && file && dir) {
+    try {
+      const done = backupDataFile(file, dir, keep === undefined ? 28 : Number(keep));
+      if (!done) {
+        console.error(`no data file at ${file}`);
+        process.exit(1);
+      }
+      console.log(done);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    }
+  } else {
+    console.error(USAGE);
+    process.exit(2);
+  }
+}
