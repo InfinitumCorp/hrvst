@@ -6,7 +6,7 @@ Personal data exchange. A capture is refined, privacy-filtered, and packaged. Th
 
 **Premise** ([premise.com](https://premise.com)) is the data buyer to approach. They already pay people for retail-shelf audits and public-place inspections. Status: prospective. There is no contract, no Harvest Credit balance, and no licence until a person signs one. A mission from Premise may ask only for `retail`, `street`, `public_building`, or `field`.
 
-A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal is a service request. Architect still stops before any irreversible step. The standalone bridge is `examples/architect-signal.ts`. `deliverPending` reads `GET /v1/signals?pending=1`, posts each fault to `POST /v1/signals/hrvst` on the Architect server, then marks it delivered in HRVST so it is never sent twice.
+A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal is a service request. Architect still stops before any irreversible step. The standalone bridge is `examples/architect-signal.ts`. `deliverPending` reads `GET /v1/signals?pending=1`, posts each fault to `POST /v1/signals/hrvst` on the Architect server, then marks it delivered in HRVST so it is never sent twice. Run it with `HRVST_URL`, `ARCHITECT_URL`, `HRVST_API_TOKEN` and `ARCHITECT_TOKEN` set: `node --experimental-strip-types examples/architect-signal.ts` hands over what is waiting once, and `--every 5` keeps doing it every 5 minutes (a slow run is never overlapped). Each request has a 15-second deadline, and the fault's id goes to Architect as `Idempotency-Key`, so a fault handed over again after a failed mark can be recognised.
 
 ## API
 
