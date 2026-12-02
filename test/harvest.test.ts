@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { validateEvent, parseName, catalog } from "../src/harvest-catalog.ts";
-import { buildReport, describeSessions, parseSteps, REPORTS } from "../src/harvest.ts";
+import { assignVariant, buildReport, describeSessions, parseSteps, REPORTS } from "../src/harvest.ts";
 import { UsageLedger, type UsageEvent } from "../src/usage.ts";
 import { createHrvstServer, reportCsv } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
@@ -158,12 +158,31 @@ test("over HTTP: /v1/harvest is service-only, reports and exports CSV; catalog a
     assert.equal(daily.status, 200);
     assert.deepEqual((await daily.json()).series, [], "today is not a complete day yet");
     assert.equal((await call(`/v1/harvest/daily?app=${APP}&days=0`, "svc")).status, 400);
+    const first = await call("/v1/usage/assign", "t-hv0", { app: APP, experiment: "cta", variants: ["a", "b"] });
+    assert.equal(first.status, 200);
+    const { variant } = await first.json();
+    assert.equal((await (await call("/v1/usage/assign", "t-hv0", { app: APP, experiment: "cta", variants: ["a", "b"] })).json()).variant, variant);
+    assert.equal((await call("/v1/usage/assign", "t-hv0", { app: APP, experiment: "cta", variants: ["a"] })).status, 400);
+    assert.equal((await call("/v1/usage/assign", "svc", { app: APP, experiment: "cta", variants: ["a", "b"] })).status, 403, "a service cannot assign for a person");
     const cat = await (await call("/v1/usage/catalog", "t-hv0")).json();
     assert.ok(cat.events.some((e: any) => e.name === "search.submit"));
     const journeys = await (await call(`/v1/usage/journeys?app=${APP}`, "t-hv0")).json();
     assert.equal(journeys.sessions.length, 1);
-    assert.deepEqual(journeys.sessions[0].steps, ["app.open", "feature.use"]);
+    assert.deepEqual(journeys.sessions[0].steps, ["app.open", "feature.use", "exp.exposure", "exp.exposure"]);
   } finally {
     await new Promise<void>((r) => server.close(() => r()));
   }
+});
+
+test("experiment assignment is stable per person, spread across variants, and honours weights", () => {
+  const a = assignVariant("cid:x", "hrvst", "cta", ["a", "b"]);
+  assert.deepEqual(assignVariant("cid:x", "hrvst", "cta", ["a", "b"]), a, "same person, same variant");
+  const counts: Record<string, number> = { a: 0, b: 0, c: 0 };
+  for (let i = 0; i < 3000; i++) counts[assignVariant(`cid:${i}`, "hrvst", "cta", ["a", "b", "c"]).variant]!++;
+  for (const n of Object.values(counts)) assert.ok(n > 850 && n < 1150, `roughly even: ${JSON.stringify(counts)}`);
+  for (let i = 0; i < 200; i++) assert.equal(assignVariant(`cid:${i}`, "hrvst", "off", ["a", "b"], [0, 1]).variant, "b");
+  assert.throws(() => assignVariant("cid:x", "hrvst", "Bad Exp", ["a", "b"]), /experiment/);
+  assert.throws(() => assignVariant("cid:x", "hrvst", "e", ["a"]), /2 to 10/);
+  assert.throws(() => assignVariant("cid:x", "hrvst", "e", ["a", "a"]), /distinct/);
+  assert.throws(() => assignVariant("cid:x", "hrvst", "e", ["a", "b"], [0, 0]), /weights/);
 });

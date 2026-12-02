@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HrvstError } from "./domain.ts";
 import type { UsageEvent } from "./usage.ts";
 
@@ -442,4 +443,31 @@ export function buildReport(name: string, people: People, days: number, now: num
     case "devices": return devices(people, min);
     default: throw new HrvstError(`unknown report; one of ${REPORTS.join(", ")}`, 404);
   }
+}
+
+const VARIANT = /^[a-z0-9][a-z0-9_.:-]{0,39}$/;
+
+/**
+ * Assign a person to an experiment variant: the same person, app and experiment always get the same
+ * variant (a hash, nothing stored), spread evenly across the variants, or by integer `weights` when given.
+ */
+export function assignVariant(cid: string, app: string, experiment: unknown, variants: unknown, weights?: unknown): { experiment: string; variant: string } {
+  if (typeof experiment !== "string" || !VARIANT.test(experiment)) throw new HrvstError("experiment must be a short lower-case id");
+  if (!Array.isArray(variants) || variants.length < 2 || variants.length > 10) throw new HrvstError("variants must list 2 to 10 ids");
+  if (!variants.every((v) => typeof v === "string" && VARIANT.test(v)) || new Set(variants).size !== variants.length) throw new HrvstError("variants must be distinct short lower-case ids");
+  let w: number[] = variants.map(() => 1);
+  if (weights !== undefined) {
+    if (!Array.isArray(weights) || weights.length !== variants.length || !weights.every((x) => Number.isInteger(x) && x >= 0 && x <= 1000) || !weights.some((x) => x > 0)) {
+      throw new HrvstError("weights must be one whole number from 0 to 1000 per variant, not all 0");
+    }
+    w = weights as number[];
+  }
+  const digest = createHash("sha256").update(`${cid}\u0000${app}\u0000${experiment}`).digest();
+  const total = w.reduce((a, b) => a + b, 0);
+  let point = digest.readUInt32BE(0) % total;
+  for (let i = 0; i < w.length; i++) {
+    if (point < w[i]!) return { experiment, variant: variants[i] as string };
+    point -= w[i]!;
+  }
+  return { experiment, variant: variants[variants.length - 1] as string };
 }

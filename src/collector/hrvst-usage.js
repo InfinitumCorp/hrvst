@@ -223,6 +223,22 @@
       track("exp.convert", { experiment: String(experiment), ...(goal ? { goal: String(goal) } : {}) });
     }
 
+    /**
+     * Ask HRVST which variant of an experiment this person is in (stable per person; the server records
+     * the exposure). Resolves to the first variant (the control) when signed out or the server is away.
+     */
+    const assigned = {};
+    function assign(experiment, variants, weights) {
+      const key = `${experiment}|${(variants || []).join(",")}`;
+      if (!assigned[key]) {
+        const control = Array.isArray(variants) && variants.length ? String(variants[0]) : "control";
+        assigned[key] = (token() ? call("/assign", { app, experiment, variants, ...(weights ? { weights } : {}) }) : Promise.reject(new Error("not signed in")))
+          .then((r) => (r && typeof r.variant === "string" ? r.variant : control))
+          .catch(() => { delete assigned[key]; return control; });
+      }
+      return assigned[key];
+    }
+
     /** An app error. Only a hash of the message is sent, never its text. */
     let errorsSent = 0;
     function error(kind, details) {
@@ -312,7 +328,7 @@
       });
     }
 
-    return { track, enable, clear, isEnabled: () => !!token(), screen, search, searchClick, feature, exposure, convert, error, timing, campaign };
+    return { track, enable, clear, isEnabled: () => !!token(), screen, search, searchClick, feature, exposure, convert, assign, error, timing, campaign };
   }
 
   window.HRVSTUsage = { init };

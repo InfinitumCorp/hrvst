@@ -19,7 +19,7 @@ import { CidUnavailableError, checkSecureBase, createCidVerifier, type CidProfil
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
-import { buildReport, describeSessions, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
+import { assignVariant, buildReport, describeSessions, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv } from "./export-csv.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -858,6 +858,14 @@ export function createHrvstServer(
           return await saved(202, store.usage.record(actor, checkApp(body.app), body.events));
         }
         // A person's own journeys: their sessions for one app, step by step.
+        // Experiment assignment: a stable variant for this person, recorded as exp.exposure in their user file.
+        if (sub === "assign" && req.method === "POST" && !action) {
+          const body = await readBody(req);
+          const app = checkApp(body.app);
+          const assigned = assignVariant(actor, app, body.experiment, body.variants, body.weights);
+          store.usage.record(actor, app, [{ name: "exp.exposure", props: assigned }]);
+          return await saved(200, assigned);
+        }
         if (sub === "journeys" && req.method === "GET") {
           const days = Number(url.searchParams.get("days") ?? 14);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);

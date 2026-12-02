@@ -98,3 +98,22 @@ test("auto: false leaves errors and vitals to the product", async () => {
   assert.equal(listeners.error, undefined);
   assert.equal(listeners.unhandledrejection, undefined);
 });
+
+test("assign asks the server once per experiment and falls back to the control when it cannot", async () => {
+  const calls: string[] = [];
+  let up = true;
+  const fetch = async (url: string) => {
+    calls.push(url);
+    if (!up) return { ok: false, status: 503, json: async () => ({}) };
+    return { ok: true, json: async () => (url.endsWith("/assign") ? { experiment: "cta", variant: "b" } : {}) };
+  };
+  const window: Record<string, unknown> = { addEventListener: () => {} };
+  const document = { addEventListener: () => {}, visibilityState: "visible" };
+  runInNewContext(SOURCE, { window, document, fetch, setTimeout: () => 1, clearTimeout: () => {}, Uint8Array, Math });
+  const api = (window.HRVSTUsage as { init: (o: unknown) => Record<string, (...a: unknown[]) => Promise<string>> }).init({ app: "hrvst", endpoint: "https://h.test/v1/usage", token: () => "t", auto: false });
+  assert.equal(await api.assign!("cta", ["a", "b"]), "b");
+  assert.equal(await api.assign!("cta", ["a", "b"]), "b");
+  assert.equal(calls.filter((u) => u.endsWith("/assign")).length, 1, "cached for the page");
+  up = false;
+  assert.equal(await api.assign!("other", ["ctl", "x"]), "ctl", "server away: control");
+});
