@@ -121,3 +121,22 @@ test("purchases are collected with one walk of the proof chain, not one per lice
   assert.equal(walks, 1);
   assert.equal(original().ok, true);
 });
+
+test("one person can hold at most 10 claimed missions without a submission", async () => {
+  const { MAX_OPEN_CLAIMS } = await import("../src/domain.ts");
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 1000, "top up");
+  const missions = Array.from({ length: MAX_OPEN_CLAIMS + 1 }, (_, i) =>
+    store.postMission({ buyer: "cid:buyer", title: `Shelf ${i}`, brief: "", rewardCredits: 10, placeClass: "retail" }));
+  for (const m of missions.slice(0, MAX_OPEN_CLAIMS)) store.claimMission(m.id, "cid:hog");
+  const last = missions[MAX_OPEN_CLAIMS]!;
+  assert.throws(() => store.claimMission(last.id, "cid:hog"), (e: Error & { status?: number }) => e.status === 409 && /give one back/.test(e.message));
+  // Someone else can still take it.
+  store.claimMission(last.id, "cid:other");
+  // Submitting one frees a slot for the hog.
+  store.releaseMission(last.id, "cid:other");
+  const packet = keptPacket(store, "cid:hog");
+  store.submitMission(missions[0]!.id, packet.id, "cid:hog");
+  store.claimMission(last.id, "cid:hog");
+  assert.equal(last.claimer, "cid:hog");
+});

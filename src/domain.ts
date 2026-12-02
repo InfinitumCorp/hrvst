@@ -146,6 +146,12 @@ function sha256Bytes(value: Buffer): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/**
+ * How many missions one person may hold claimed and not yet submitted. Without a cap one account could
+ * claim every open mission and keep buyers waiting the 7 days before they may cancel.
+ */
+export const MAX_OPEN_CLAIMS = 10;
+
 /** The most copies one mission can be posted in. */
 export const MISSION_MAX_COPIES = 20;
 /** The longest a look-again reminder can be set ahead. */
@@ -964,6 +970,11 @@ export class HrvstBackend {
     lapsed(mission);
     account(owner, "owner");
     if (owner === mission.buyer) throw new HrvstError("buyer cannot claim their own mission");
+    let holding = 0;
+    for (const m of this.missions.values()) if (m.status === "claimed" && m.claimer === owner) holding++;
+    if (holding >= MAX_OPEN_CLAIMS) {
+      throw new HrvstError(`you already hold ${MAX_OPEN_CLAIMS} claimed missions; submit or give one back first`, 409);
+    }
     if (mission.batch) {
       const taken = [...this.missions.values()].some((m) =>
         m.batch?.id === mission.batch!.id && m.id !== mission.id && m.claimer === owner &&
