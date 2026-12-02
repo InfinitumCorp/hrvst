@@ -131,6 +131,22 @@ export function authClientKey(req: IncomingMessage, trustProxy = /^(1|true|on|ye
   return clientAddress(req) ?? "unknown";
 }
 
+/** A request for the @conjure, @scalvs and @search bridges; an oversized body is a 413, not a 500. */
+async function webRequest(req: IncomingMessage): Promise<Request> {
+  try {
+    return await toWebRequest(req);
+  } catch (error) {
+    if (error instanceof Error && error.message === "body too large") throw new HrvstError("body too large", 413);
+    throw error;
+  }
+}
+
+/** A bridge reply carries the same no-store, no-sniff, no-frame headers as every other API reply. */
+async function sendBridgeResponse(res: ServerResponse, response: Response) {
+  for (const [name, value] of Object.entries(API_HEADERS)) if (name !== "content-type" || !response.headers.has(name)) res.setHeader(name, value);
+  await sendWebResponse(res, response);
+}
+
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -387,20 +403,20 @@ export function createHrvstServer(
 
       if (resource === "conjure") {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await conjure(await toWebRequest(req), { user: owner || null });
-        if (handled) return void (await sendWebResponse(res, handled));
+        const handled = await conjure(await webRequest(req), { user: owner || null });
+        if (handled) return void (await sendBridgeResponse(res, handled));
       }
 
       if (resource === "openclaw" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await openclaw(await toWebRequest(req), { user: owner || null });
-        if (handled) return void (await sendWebResponse(res, handled));
+        const handled = await openclaw(await webRequest(req), { user: owner || null });
+        if (handled) return void (await sendBridgeResponse(res, handled));
       }
 
       if (resource === "search" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await search(await toWebRequest(req), { user: owner || null });
-        if (handled) return void (await sendWebResponse(res, handled));
+        const handled = await search(await webRequest(req), { user: owner || null });
+        if (handled) return void (await sendBridgeResponse(res, handled));
       }
 
       // Plans and billing for the signed-in person, through the Infinitum revenue Worker (Stripe).

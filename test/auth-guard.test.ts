@@ -111,3 +111,22 @@ test("over HTTP: after too many failed sign-ins the client gets 429 and the issu
     server.close();
   }
 });
+
+test("an oversized body to a bridge route is a 413, not an internal error", async () => {
+  const server = createHrvstServer("svc", async () => null, null, { geo: null });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const route of ["conjure", "openclaw", "search"]) {
+      const res = await fetch(`${base}/v1/${route}`, {
+        method: "POST",
+        headers: { authorization: "Bearer svc", "content-type": "application/json" },
+        body: JSON.stringify({ text: "x".repeat(70 * 1024) }),
+      });
+      assert.equal(res.status, 413, route);
+      assert.equal(res.headers.get("cache-control"), "no-store");
+    }
+  } finally {
+    server.close();
+  }
+});
