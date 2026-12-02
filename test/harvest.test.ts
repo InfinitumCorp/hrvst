@@ -253,3 +253,20 @@ test("trend compares this window with the one before, suppressing small windows"
   assert.equal(small.change, null);
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("activity: people and events per UTC hour and weekday, small slots suppressed", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z"); // a Tuesday
+  const e = (iso: string): UsageEvent => ({ app: "hrvst", name: "app.open", at: iso, props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:a${i}`, [e("2026-12-01T09:10:00Z"), e("2026-12-01T09:40:00Z")]]);
+  people.push(["cid:b", [e("2026-11-29T23:00:00Z")]]);
+  const r = buildReport("activity", people, 7, now) as any;
+  assert.equal(r.people, 6);
+  assert.deepEqual(r.byHour[9], { hour: 9, people: 5, events: 10 });
+  assert.deepEqual(r.byHour[23], { hour: 23, suppressed: true });
+  assert.deepEqual(r.byWeekday[2], { weekday: 2, people: 5, events: 10 });
+  assert.equal(r.byWeekday[0].suppressed, true);
+  const small = buildReport("activity", people.slice(0, 2), 7, now) as any;
+  assert.deepEqual(small, { people: 0, byHour: [], byWeekday: [] });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});

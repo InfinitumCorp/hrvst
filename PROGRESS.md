@@ -555,6 +555,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Trend report: arrived and lapsed.** `trend` now also gives `arrived` (active now, not in the window before) and `lapsed` (active before, not now), each `null` under the minimum. Test in `test/harvest.test.ts`. 400/400.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Nineteenth pass (3 Dec 2026)
+
+- **Activity report.** New `activity` report (also in the export): people and events per UTC hour of day and per weekday, slots under the minimum suppressed. Test in `test/harvest.test.ts`. 401/401.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

@@ -589,6 +589,28 @@ export function trend(people: People, now: number, days: number, min: number) {
   };
 }
 
+/**
+ * When people are active (UTC): per hour of day and per weekday (0 = Sunday), the people active in that slot
+ * and their events. A slot under `min` people shows no counts; a window under `min` people shows no slots.
+ */
+export function activity(people: People, min: number) {
+  const hours = Array.from({ length: 24 }, () => ({ who: new Set<string>(), events: 0 }));
+  const weekdays = Array.from({ length: 7 }, () => ({ who: new Set<string>(), events: 0 }));
+  for (const [cid, list] of people) {
+    for (const e of list) {
+      const d = new Date(t(e));
+      if (Number.isNaN(d.getTime())) continue;
+      const h = hours[d.getUTCHours()]!;
+      const w = weekdays[d.getUTCDay()]!;
+      h.who.add(cid); h.events++;
+      w.who.add(cid); w.events++;
+    }
+  }
+  const show = (slots: typeof hours, key: "hour" | "weekday") =>
+    people.length < min ? [] : slots.map((s, i) => (s.who.size >= min ? { [key]: i, people: s.who.size, events: s.events } : { [key]: i, suppressed: true }));
+  return { people: people.length >= min ? people.length : 0, byHour: show(hours, "hour"), byWeekday: show(weekdays, "weekday") };
+}
+
 /** In-app search: submissions, zero-result share, median result count, click-through, common queries. */
 export function search(people: People, min: number) {
   const isSubmit = ofName("search.submit");
@@ -699,7 +721,7 @@ export function live(people: People, now: number, min: number) {
   return { windows, topEvents: peopleBy(hour, (e) => e.name.replace(/:v\d{1,3}$/, ""), min).slice(0, 15).map(({ key, people: p, events }) => ({ name: key, people: p, events })) };
 }
 
-export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend"] as const;
+export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend", "activity"] as const;
 export type ReportName = (typeof REPORTS)[number];
 
 export interface ReportParams {
@@ -732,6 +754,7 @@ export function buildReport(name: string, people: People, days: number, now: num
     case "attribution": return attribution(people, min);
     case "devices": return devices(people, min);
     case "trend": return trend(people, now, days, min);
+    case "activity": return activity(people, min);
     default: throw new HrvstError(`unknown report; one of ${REPORTS.join(", ")}`, 404);
   }
 }
