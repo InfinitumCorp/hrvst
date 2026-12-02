@@ -189,3 +189,39 @@ test("the ledger check finds a balance edited without a ledger line, and stays q
   assert.equal(report.ok, false);
   assert.deepEqual(report.mismatches, [{ account: "cid:seller", balance: 9999, ledger: store.balance("cid:seller") }]);
 });
+
+test("an expired packet can still be deleted by its owner; a deleted one cannot be deleted again", () => {
+  const store = new HrvstBackend();
+  const packet = keptPacket(store, "cid:a", "Leaking pipe under the bridge.");
+  store.sweep(Date.parse(packet.expiresAt) + 1000);
+  assert.equal(packet.status, "retired");
+  assert.ok(packet.observation);
+  assert.throws(() => store.decide(packet.id, "keep", undefined, "cid:a"), /retired/);
+  assert.throws(() => store.decide(packet.id, "delete", undefined, "cid:b"), (e: Error & { status?: number }) => e.status === 403);
+  store.decide(packet.id, "delete", undefined, "cid:a");
+  assert.equal(packet.observation, "");
+  assert.equal(store.captures.get(packet.captureId)!.status, "deleted");
+  assert.throws(() => store.decide(packet.id, "delete", undefined, "cid:a"), (e: Error & { status?: number }) => e.status === 409 && /already deleted/.test(e.message));
+});
+
+test("a packet the buyer already holds cannot be sent to their mission, so they never pay twice for it", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 1000, "top up");
+  const packet = keptPacket(store, "cid:field");
+  store.decide(packet.id, "list", 40, "cid:field");
+  store.license(packet.id, "cid:buyer");
+  const m1 = store.postMission({ buyer: "cid:buyer", title: "Potholes", brief: "", rewardCredits: 100, placeClass: "street" });
+  store.claimMission(m1.id, "cid:field");
+  assert.throws(() => store.submitMission(m1.id, packet.id, "cid:field"), (e: Error & { status?: number }) => e.status === 409 && /already has this packet/.test(e.message));
+
+  const other = keptPacket(store, "cid:field", "Second pothole, near the bus stop.");
+  const m2 = store.postMission({ buyer: "cid:buyer", title: "More potholes", brief: "", rewardCredits: 100, placeClass: "street" });
+  store.claimMission(m2.id, "cid:field");
+  store.submitMission(m1.id, other.id, "cid:field");
+  assert.throws(() => store.submitMission(m2.id, other.id, "cid:field"), /already has this packet/);
+  // Another buyer's mission may still take the same packet.
+  store.credit("cid:other", 100, "top up");
+  const m3 = store.postMission({ buyer: "cid:other", title: "Potholes too", brief: "", rewardCredits: 100, placeClass: "street" });
+  store.claimMission(m3.id, "cid:field");
+  assert.equal(store.submitMission(m3.id, other.id, "cid:field").status, "submitted");
+});

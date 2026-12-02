@@ -485,6 +485,12 @@
       const sold = sales.get(p.id);
       const price = h("input", { type: "number", min: 1, max: 1000000, step: 1, value: p.priceCredits, "aria-label": t("Price in credits") });
       const live = p.status !== "retired";
+      // An expired packet can still be deleted; one already deleted cannot.
+      const erasable = live || board.captures.some((c) => c.id === p.captureId && c.status !== "deleted");
+      const del = h("button", {
+        type: "button",
+        onclick: () => confirm(t("Delete this packet? It leaves the market and cannot be listed again.")) && act(t("Delete"), () => api(`/v1/packets/${p.id}/decide`, { action: "delete" })),
+      }, t("Delete"));
       return h("li", { class: "item" },
         h("p", {}, p.observation),
         h("div", { class: "meta" }, chip(t(p.status)), chip(p.placeLabel), ...detailChips(p), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
@@ -496,11 +502,8 @@
           p.status === "private" || p.status === "listed"
             ? h("button", { type: "button", onclick: () => act(t("Report to Architect"), () => api(`/v1/packets/${p.id}/signal`, {})) }, t("Report as a fault"))
             : null,
-          h("button", {
-            type: "button",
-            onclick: () => confirm(t("Delete this packet? It leaves the market and cannot be listed again.")) && act(t("Delete"), () => api(`/v1/packets/${p.id}/decide`, { action: "delete" })),
-          }, t("Delete")),
-        ) : null,
+          del,
+        ) : erasable ? h("div", { class: "actions" }, del) : null,
         p.status === "private" || p.status === "listed" ? followUpForm(p) : null,
       );
     }), t("No packets yet. Refine a capture to make one."));

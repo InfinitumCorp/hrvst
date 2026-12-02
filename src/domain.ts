@@ -785,11 +785,14 @@ export class HrvstBackend {
   decide(packetId: string, action: "keep" | "list" | "delete", priceCredits?: number, actor?: string): Packet {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
-    if (packet.status === "retired") throw new HrvstError("packet is retired", 409);
     if (action === "delete") {
+      // An expired packet is retired but its text is still the owner's to wipe; a deleted one is done.
+      const capture = this.captures.get(packet.captureId);
+      if (packet.status === "retired" && (!capture || capture.status === "deleted")) throw new HrvstError("packet was already deleted", 409);
       this.erasePacket(packet);
       return packet;
     }
+    if (packet.status === "retired") throw new HrvstError("packet is retired", 409);
     if (action === "keep") {
       packet.status = "private";
       return packet;
@@ -1091,6 +1094,11 @@ export class HrvstBackend {
     const packet = this.requirePacket(packetId);
     if (packet.owner !== mission.claimer) throw new HrvstError("packet is not owned by the claimer");
     if (mission.rejectedPackets?.includes(packet.id)) throw new HrvstError("the buyer already turned this packet down", 409);
+    // The buyer would pay twice for one observation: once already, or through another of their missions.
+    const held = this.grants.some((g) => g.packetId === packet.id && g.licensee === mission.buyer) ||
+      [...this.missions.values()].some((m) => m.id !== mission.id && m.buyer === mission.buyer && m.packetId === packet.id &&
+        (m.status === "submitted" || m.status === "accepted"));
+    if (held) throw new HrvstError("the buyer already has this packet; send a different one", 409);
     if (packet.status === "draft" || packet.status === "retired") {
       throw new HrvstError("packet must be kept or listed before it can fulfil a mission");
     }
