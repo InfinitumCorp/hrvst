@@ -263,6 +263,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 - Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
 - No IP address or browser string is stored.
 - Raw events are kept for 30 days, at most 5,000 per person, then pruned hourly.
+- Usage is kept for at most 50 apps per person; a 51st app id is refused with `409`.
 - The first batch from a signed-in product creates the collection record. `POST /v1/usage/events` does not answer `403` for lack of a toggled consent.
 - Sold Infinitum products are accepted, including VEIL, VEIL VPN, the VEIL browser, AETHER, E(O)N and Infinitum Defense. There is no deny-list on this path.
 

@@ -222,3 +222,13 @@ test("property keys with identity words joined into them are dropped too", async
   assert.equal(blockedKey("client_ip"), true);
   assert.equal(blockedKey("clientip"), false, "short words only as whole words, so zip and tip survive");
 });
+
+test("usage is kept for at most USAGE_MAX_APPS apps per person", async () => {
+  const { UsageLedger, USAGE_MAX_APPS } = await import("../src/usage.ts");
+  const ledger = new UsageLedger();
+  for (let i = 0; i < USAGE_MAX_APPS; i++) ledger.record("cid:ada", `app-${i}`, [{ name: "open" }]);
+  assert.throws(() => ledger.record("cid:ada", "one-more", [{ name: "open" }]), (e: Error & { status?: number }) => e.status === 409);
+  // An app already kept still records; another person is not affected.
+  assert.equal(ledger.record("cid:ada", "app-0", [{ name: "open" }]).accepted, 1);
+  assert.equal(ledger.record("cid:bob", "one-more", [{ name: "open" }]).accepted, 1);
+});

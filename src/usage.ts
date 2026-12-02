@@ -117,6 +117,9 @@ export interface UsageState {
  * A well-formed product id. Collection has no deny-list: VEIL, VEIL VPN, defense products and
  * every other sold Infinitum product are accepted. Listing and selling stay separate.
  */
+/** How many apps one person's usage is kept for; app ids are free-form, so this bounds the record. */
+export const USAGE_MAX_APPS = 50;
+
 export function checkApp(app: unknown): string {
   if (typeof app !== "string" || !APP_ID.test(app)) throw new HrvstError("app must be a lower-case app id such as cumulus-notes");
   return app;
@@ -165,6 +168,7 @@ export class UsageLedger {
     const mine = this.consentsBy.get(cid) ?? new Map<string, UsageConsent>();
     const existing = mine.get(app);
     if (existing) return existing;
+    if (mine.size >= USAGE_MAX_APPS) throw new HrvstError(`usage is kept for at most ${USAGE_MAX_APPS} apps per person`, 409);
     const consent = { app, grantedAt: new Date(now).toISOString() };
     mine.set(app, consent);
     this.consentsBy.set(cid, mine);
