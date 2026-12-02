@@ -545,6 +545,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Performance report by app version.** Each `performance` row now carries `byVersion` (people, samples, p75 per app version, each person under their latest `app.open` version, versions under the minimum left out), so a slow release shows per metric. `test/harvest.test.ts` (+1). 399/399.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` BUILD SUCCESSFUL; debug APK installed on the connected device, launched (`am start -W` Status ok), no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Seventeenth pass (3 Dec 2026)
+
+- **Trend report.** New `trend` report (also in the export): this window against the one before it, with people, events and sessions in each, the change between them, and how many people were active in both. Windows under the minimum show no counts and no change. It reads twice the days, so `days` is capped at half the retention for it. Tests in `test/harvest.test.ts` and `test/harvest-cohorts.test.ts`. 400/400.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
