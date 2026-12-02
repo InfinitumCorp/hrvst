@@ -335,3 +335,16 @@ test("breadth: people by different event names, small rows suppressed", () => {
   assert.deepEqual(buildReport("breadth", people.slice(0, 2), 14, 0), { suppressed: true });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("tenure: people by days between first and last event, small rows suppressed", () => {
+  const e = (at: string): UsageEvent => ({ app: "hrvst", name: "a", at, props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:same${i}`, [e("2026-12-02T09:00:00Z"), e("2026-12-02T18:00:00Z")]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:long${i}`, [e("2026-12-10T09:00:00Z"), e("2026-12-01T09:00:00Z")]]);
+  people.push(["cid:odd", [e("2026-12-01T09:00:00Z"), e("2026-12-02T09:00:00Z")]]);
+  const r = buildReport("tenure", people, 14, 0) as any;
+  assert.equal(r.people, 11);
+  assert.equal(r.spanDays.length, 2);
+  assert.deepEqual(buildReport("tenure", people.slice(0, 2), 14, 0), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
