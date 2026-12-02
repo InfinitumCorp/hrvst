@@ -35,7 +35,7 @@ function jpeg({ w = 640, h = 480, trailing = "" } = {}) {
     seg(0xfe, "taken at home"),
     seg(0xdb, Buffer.alloc(65, 1)),
     sof(w, h),
-    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xc4, Buffer.from([0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05])),
     seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
     Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56]), // entropy data: a stuffed byte and a restart marker
     Buffer.from([0xff, 0xd9]),
@@ -206,7 +206,7 @@ test("JPEG: a JFIF thumbnail, a JFXX extension and bytes hidden in APP0/APP14 do
     seg(0xee, Buffer.concat([Buffer.from("Adobe\0\x64\0\0\0\0\x01", "latin1"), Buffer.from("hidden payload")])),
     seg(0xdb, Buffer.alloc(65, 1)),
     sof(64, 48),
-    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xc4, Buffer.from([0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05])),
     seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
     Buffer.from([0x12, 0x34, 0xff, 0xd9]),
   ]);
