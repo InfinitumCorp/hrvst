@@ -318,7 +318,12 @@
       window.CumulusID.signOut();
       throw new Error(t("Your sign-in ended. Please sign in again."));
     }
-    if (!res.ok) throw new Error(data.error || t("Request failed ({status})", { status: res.status }));
+    if (!res.ok) {
+      const err = new Error(data.error || t("Request failed ({status})", { status: res.status }));
+      // The server or sign-in is briefly unreachable: like being offline, a capture waits and is sent later.
+      if (res.status === 502 || res.status === 503 || res.status === 504) err.unavailable = true;
+      throw err;
+    }
     return data;
   }
 
@@ -971,7 +976,7 @@
     renderQueue(q);
   }
   /** fetch rejects with a TypeError when the network is down, not when the server says no. */
-  const offline = (e) => !navigator.onLine || e instanceof TypeError;
+  const offline = (e) => !navigator.onLine || e instanceof TypeError || Boolean(e && e.unavailable);
 
   /** Send a capture, or keep it for later when there is no connection. Returns true when it was kept. */
   async function sendCapture(body) {

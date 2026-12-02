@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { createCidVerifier, type CidProfile } from "./cid.ts";
+import { CidUnavailableError, createCidVerifier, type CidProfile } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -447,7 +447,13 @@ export function createHrvstServer(
           res.setHeader("retry-after", "60");
           throw new HrvstError("too many failed sign-ins; try again in a minute", 429);
         }
-        return verifyCid(cidToken);
+        return verifyCid(cidToken).catch((error: unknown) => {
+          // The issuer is down: "try again", never "sign in again", and not a failed sign-in.
+          if (!(error instanceof CidUnavailableError)) throw error;
+          console.error(`HRVST: ${error.message}`);
+          res.setHeader("retry-after", "30");
+          throw new HrvstError("Cumulus ID cannot be reached right now; try again shortly", 503);
+        });
       });
       if (!who) {
         // A request with no token at all asked the issuer nothing, so it does not count.

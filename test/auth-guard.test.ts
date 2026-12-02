@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { authClientKey, createAuthFailureGuard, createHrvstServer } from "../src/server.ts";
-import { createCidVerifier } from "../src/cid.ts";
+import { createCidVerifier, CidUnavailableError } from "../src/cid.ts";
 
 test("the verifier remembers a rejected token briefly and does not ask the issuer again", async () => {
   let calls = 0;
@@ -21,7 +21,7 @@ test("an unreachable issuer is not remembered as a rejection", async () => {
     if (!up) throw new Error("connect ECONNREFUSED");
     return new Response(JSON.stringify({ cid: "cid:ada" }), { status: 200 });
   });
-  assert.equal(await verify("tok"), null);
+  await assert.rejects(verify("tok"), CidUnavailableError);
   up = true;
   assert.deepEqual(await verify("tok"), { cid: "cid:ada", username: undefined, email: undefined });
   assert.equal(calls, 2);
@@ -30,8 +30,8 @@ test("an unreachable issuer is not remembered as a rejection", async () => {
 test("a 5xx from the issuer is not remembered as a rejection either", async () => {
   let calls = 0;
   const verify = createCidVerifier("https://id.example", async () => (calls++, new Response("oops", { status: 503 })));
-  await verify("tok");
-  await verify("tok");
+  await assert.rejects(verify("tok"), CidUnavailableError);
+  await assert.rejects(verify("tok"), CidUnavailableError);
   assert.equal(calls, 2);
 });
 
@@ -135,4 +135,23 @@ test("slow clients are cut off: headers within 20 s, the whole request within 60
   const server = createHrvstServer("svc", async () => null, null, { geo: null });
   assert.equal(server.headersTimeout, 20_000);
   assert.equal(server.requestTimeout, 60_000);
+});
+
+test("over HTTP: an issuer that is down is a 503 to try again, not a 401 that ends the session", async () => {
+  process.env.HRVST_RATE_AUTH_FAILS = "2";
+  const server = createHrvstServer("svc", createCidVerifier("https://id.example", async () => new Response("down", { status: 502 })), null, { geo: null });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (let i = 0; i < 4; i++) {
+      const res = await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer cid-token" } });
+      assert.equal(res.status, 503, "never counted as a failed sign-in, so never 429");
+      assert.equal(res.headers.get("retry-after"), "30");
+      assert.match((await res.json()).error, /try again/);
+    }
+    assert.equal((await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer svc" } })).status, 200, "services are unaffected");
+  } finally {
+    delete process.env.HRVST_RATE_AUTH_FAILS;
+    await new Promise((r) => server.close(r));
+  }
 });

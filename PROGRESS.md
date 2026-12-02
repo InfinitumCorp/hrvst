@@ -205,6 +205,10 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - **Proof chain walk reused.** Collecting a licence walked the whole chain each time (~100–230 ms at
   20,000 packets). The walk is kept until a packet is made or erased; `GET /v1/proof` still walks afresh.
 - **Resend lookup.** A capture resent with its device id (`clientRef`) is found through an index instead of a scan of every capture.
+- **Issuer outage signed everyone out.** An unreachable Cumulus ID issuer (or a 5xx) made the token
+  check return "not accepted": HRVST answered `401`, counted a failed sign-in, and the web app ended the
+  session. Now `503` with `Retry-After: 30`, not counted; the web app treats 502/503/504 like being
+  offline, so a capture made then is queued and resent.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (6).
 
@@ -241,5 +245,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 244/244 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 245/245 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

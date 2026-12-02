@@ -14,6 +14,17 @@ export interface CidProfile {
   email?: string;
 }
 
+/**
+ * The issuer could not answer (unreachable, timed out, a server error or a reply without a CID). Not the
+ * token's fault: the caller should hear "try again", not "sign in again".
+ */
+export class CidUnavailableError extends Error {
+  constructor(reason: string) {
+    super(`Cumulus ID could not be reached (${reason})`);
+    this.name = "CidUnavailableError";
+  }
+}
+
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** A small cache whose oldest entry goes first once it is full. */
@@ -51,21 +62,26 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
       });
     } catch {
       // The issuer could not be reached: not the token's fault, so it is not remembered as rejected.
-      return null;
+      throw new CidUnavailableError("no answer");
     }
     if (res.status === 401 || res.status === 403) {
       rejected.set(token, true, REJECT_MS);
       return null;
     }
+    if (res.status >= 500 || res.status === 429) throw new CidUnavailableError(`status ${res.status}`);
+    // Any other refusal (a malformed token) is the token's.
     if (!res.ok) return null;
     const body = (await res.json().catch(() => null)) as Partial<CidProfile> | null;
-    if (!body || typeof body.cid !== "string" || !body.cid) return null;
+    if (!body || typeof body.cid !== "string" || !body.cid) throw new CidUnavailableError("a reply without a CID");
     const profile: CidProfile = { cid: body.cid, username: body.username, email: body.email };
     accepted.set(token, profile, CACHE_MS);
     return profile;
   }
 
-  /** The profile behind a Cumulus ID token, or null when the issuer does not accept it. */
+  /**
+   * The profile behind a Cumulus ID token, or null when the issuer does not accept it. Throws
+   * CidUnavailableError when the issuer cannot say.
+   */
   return async function verify(token: string): Promise<CidProfile | null> {
     if (!token || token.length > 8000) return null;
     const hit = accepted.get(token);
