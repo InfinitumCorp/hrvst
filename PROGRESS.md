@@ -239,6 +239,37 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
+### Seventh pass (2 Dec 2026, afternoon)
+
+Re-checked every `origin/feat/*` and `origin/cursor/*` branch with `git cherry`: the always-on
+collection work is already in via #44; the rest are older work-in-progress snapshots. Nothing to bring in.
+
+- **Backups.** `HRVST_BACKUP_DIR` (with `HRVST_DATA_FILE`) copies the data file and its photos into
+  `hrvst-<UTC time>/` at start and every `HRVST_BACKUP_HOURS` (default 6), keeping `HRVST_BACKUP_KEEP`
+  (default 28). Each backup is a complete data file location; photos are hard-linked; built under
+  `.partial` then renamed. `npm run check -- <file>` verifies a data file or backup offline (photos present,
+  chain, credits); `npm run backup` takes one from cron. `test/backup.test.ts` (6).
+- **Access log and stats.** The server command logs one JSON line per request (no query, token or
+  account id; `HRVST_ACCESS_LOG=off`). Service-only `GET /v1/stats`: uptime, status counts, 429s, save
+  timings, board counts, `ledgerOk`. `test/ops.test.ts` (3).
+- **Mission money leak (review).** The buyer's board showed the submitted `packetId` before accepting, so a
+  buyer could license the listing for its price (40) and reject the submission, paying the contributor 34
+  instead of 425. The id is hidden from the buyer until accepting; `license()` refuses a packet waiting on
+  the licensee's own mission; accept refuses a packet the buyer holds or one that expired; the sweep
+  reopens a mission whose submitted packet it retires; turned-down packet ids are shown to the buyer only;
+  account ids are trimmed everywhere. `test/mission-leaks.test.ts` (6).
+- **Group-report shares** used the exact head count (10 of 11 = 0.91), giving away the size the rounded
+  `people` hides; both counts are now rounded down to a multiple of 5.
+- **Load (review).** `GET /v1/me/export` (every photo inline, ~1.2 s blocking at 50 × 1.5 MB) is limited to 3
+  a minute per person; a person's `GET /v1/proof` gets the cached walk (the service walks afresh); an address
+  over its failed-sign-in budget still serves tokens the issuer accepted in the last minute (carrier NAT).
+  `test/load-guards.test.ts` (3).
+- **Architect bridge.** 15 s deadlines on every request, `Idempotency-Key` = fault id, tolerant of a reply
+  without a run id, and runnable as a command (`--every N` minutes, no overlapping runs).
+  `test/architect-bridge.test.ts` (5).
+- Measured at 20,000 packets / 30,000 ledger lines: a person's board 2–3 ms, market 26 ms, export 5 ms
+  (no photos), full serialise 110 ms (one per group commit).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -272,5 +303,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 255/255 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 279/279 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
