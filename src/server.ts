@@ -105,8 +105,8 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
 
 /**
  * Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves.
- * An admin is a person whose verified Cumulus ID is the forever admin (william@cumuluscloud.app,
- * see cid.ts) or an extra admin from HRVST_ADMINS; an admin may also act for a named owner.
+ * An admin is a person whose verified Cumulus ID is in the env allow-list (INFINITUM_ADMIN_EMAILS,
+ * plus HRVST_ADMINS; see cid.ts adminAddresses); an admin may also act for a named owner.
  */
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile; admin: boolean };
 
@@ -278,7 +278,7 @@ export function createHrvstServer(
   }, 60_000);
   sweeper.unref();
   const corsOrigins = usageOrigins();
-  // The forever admin is always in this set; HRVST_ADMINS may add more (cid.ts).
+  // Admins are read from env only: INFINITUM_ADMIN_EMAILS plus HRVST_ADMINS (cid.ts adminAddresses).
   const admins = adminAddresses(options?.env ?? process.env);
   // Once an hour: forget usage events past their retention period.
   const pruner = setInterval(() => {

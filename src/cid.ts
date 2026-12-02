@@ -42,20 +42,23 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
 }
 
 /**
- * The forever admin for every Infinitum product. This identity is always admitted and always an
- * admin; no setting, env var or config file can remove it.
+ * Admins for every Infinitum product ("forever admin" capability: always admitted, may act for any
+ * owner, may call service-only routes). No admin identity is written in source. The allow-list is
+ * read from the deployment's env / secret store, so it can be rotated without a code change:
+ *   INFINITUM_ADMIN_EMAILS  shared allow-list across Infinitum products (comma separated)
+ *   HRVST_ADMINS            optional HRVST-only extras (comma separated)
+ * With neither variable set there are no admins.
  */
-export const FOREVER_ADMIN = "william@cumuluscloud.app";
+export const ADMIN_ENV_VARS = ["INFINITUM_ADMIN_EMAILS", "HRVST_ADMINS"] as const;
 
-/**
- * Admin addresses: the forever admin, plus any extra addresses in HRVST_ADMINS (comma separated).
- * Extra admins can be added or removed; the forever admin is always in the set.
- */
+/** The admin addresses named in env (lowercased; entries that are not an address are ignored). */
 export function adminAddresses(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  const out = new Set<string>([FOREVER_ADMIN]);
-  for (const raw of (env.HRVST_ADMINS ?? "").split(",")) {
-    const address = raw.trim().toLowerCase();
-    if (address.includes("@") && address.length <= 254) out.add(address);
+  const out = new Set<string>();
+  for (const name of ADMIN_ENV_VARS) {
+    for (const raw of (env[name] ?? "").split(",")) {
+      const address = raw.trim().toLowerCase();
+      if (/^[^@\s]+@[^@\s]+$/.test(address) && address.length <= 254) out.add(address);
+    }
   }
   return out;
 }
@@ -68,13 +71,8 @@ function profileAddresses(profile: CidProfile | null | undefined): string[] {
     .map((v) => v.trim().toLowerCase());
 }
 
-/** True for the forever admin (case-insensitive on email, or username/cid equal to that address). */
-export function isForeverAdmin(profile: CidProfile | null | undefined): boolean {
-  return profileAddresses(profile).includes(FOREVER_ADMIN);
-}
-
-/** True for the forever admin or one of the extra admins in `admins` (see adminAddresses). */
+/** True when the verified profile matches an address in `admins` (see adminAddresses), case-insensitively. */
 export function isAdmin(profile: CidProfile | null | undefined, admins: Set<string> = adminAddresses()): boolean {
-  if (isForeverAdmin(profile)) return true;
+  if (admins.size === 0) return false;
   return profileAddresses(profile).some((a) => admins.has(a));
 }
