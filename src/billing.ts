@@ -5,6 +5,7 @@
 // Billing is off when HRVST_BILLING=off; set that on any MIL or defense deployment.
 
 import { HrvstError } from "./domain.ts";
+import { checkSecureBase } from "./cid.ts";
 
 export const DEFAULT_REVENUE_URL = "https://infinitum-revenue.infinitumcorp.workers.dev";
 export const PRODUCT = "hrvst";
@@ -113,16 +114,7 @@ export interface RevenueClient {
  * http only on this machine, for development) and carry no credentials of its own.
  */
 export function checkRevenueUrl(raw: string): string {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    throw new Error("REVENUE_URL is not a valid URL");
-  }
-  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
-  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error("REVENUE_URL must use https");
-  if (u.username || u.password) throw new Error("REVENUE_URL must not contain a user name or password");
-  return u.origin + u.pathname.replace(/\/+$/, "");
+  return checkSecureBase(raw, "REVENUE_URL");
 }
 
 export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {

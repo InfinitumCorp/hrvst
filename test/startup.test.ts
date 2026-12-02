@@ -92,3 +92,17 @@ test("REVENUE_URL must be https, since every billing call carries the person's s
   assert.equal(run.status, 1);
   assert.match(run.stderr, /REVENUE_URL must use https/);
 });
+
+test("CID_ISSUER must be https too: it receives every sign-in token", async () => {
+  const { createCidVerifier } = await import("../src/cid.ts");
+  assert.throws(() => createCidVerifier("http://id.example"), /CID_ISSUER must use https/);
+  assert.ok(createCidVerifier("https://ru.id.example/"));
+  const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+  const run = spawnSync(process.execPath, ["--experimental-strip-types", server], {
+    env: { ...process.env, HRVST_API_TOKEN: "svc", CID_ISSUER: "http://id.example", PORT: "0" },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /CID_ISSUER must use https/);
+});

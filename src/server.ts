@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { CidUnavailableError, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
+import { CidUnavailableError, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -997,6 +997,7 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     const backups = backupSchedule(process.env);
     if (backups && !process.env.HRVST_DATA_FILE) throw new Error("HRVST_BACKUP_DIR needs HRVST_DATA_FILE");
     if (billingEnabled() && process.env.REVENUE_URL) checkRevenueUrl(process.env.REVENUE_URL);
+    if (process.env.CID_ISSUER) checkSecureBase(process.env.CID_ISSUER, "CID_ISSUER");
   } catch (error) {
     console.error(`HRVST refused to start: ${error instanceof Error ? error.message : "bad setting"}`);
     process.exit(1);

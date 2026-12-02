@@ -4,6 +4,23 @@
 
 export const DEFAULT_ISSUER = "https://id.cumuluscloud.app";
 const CACHE_MS = 60_000;
+
+/**
+ * A service base URL that people's tokens are sent to: https only (plain http only on this machine,
+ * for development), no user name or password in it. Returns it without a trailing slash.
+ */
+export function checkSecureBase(raw: string, name: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error(`${name} is not a valid URL`);
+  }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error(`${name} must use https`);
+  if (u.username || u.password) throw new Error(`${name} must not contain a user name or password`);
+  return u.origin + u.pathname.replace(/\/+$/, "");
+}
 /** A token the issuer turned down is not asked about again for this long. */
 const REJECT_MS = 30_000;
 const MAX_CACHE = 1000;
@@ -50,7 +67,7 @@ function boundedCache<V>(max: number) {
 }
 
 export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch): CidVerifier {
-  const base = issuer.replace(/\/+$/, "");
+  const base = checkSecureBase(issuer, "CID_ISSUER");
   const accepted = boundedCache<CidProfile>(MAX_CACHE);
   const rejected = boundedCache<true>(MAX_CACHE);
   /** Several requests with the same token at once share one question to the issuer. */
