@@ -173,6 +173,13 @@ export class UsageLedger {
   private consentsBy = new Map<string, Map<string, UsageConsent>>();
   private eventsBy = new Map<string, UsageEvent[]>();
   private seenBy = new Map<string, { ids: Set<string>; order: string[] }>();
+  /** Ingest counters per app since the process started (memory only, no personal data). */
+  private ingestBy = new Map<string, { batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }>();
+
+  /** What ingestion has taken and refused per app since start: for monitoring a product's collector. */
+  ingest(): Array<{ app: string; batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }> {
+    return [...this.ingestBy].map(([app, s]) => ({ app, ...s, rejected: { ...s.rejected } })).sort((a, b) => a.app.localeCompare(b.app));
+  }
 
   /** Whether this client event id was already taken for the person; remembers it if not. */
   private seen(cid: string, app: string, eid: unknown): boolean {
@@ -327,6 +334,14 @@ export class UsageLedger {
     }
     if (events.length > USAGE_EVENTS_PER_PERSON) this.evict(events);
     if (events.length) this.eventsBy.set(cid, events);
+    const stat = this.ingestBy.get(app) ?? { batches: 0, accepted: 0, dropped: 0, duplicates: 0, rejected: {} };
+    stat.batches++;
+    stat.accepted += accepted;
+    stat.dropped += batch.length - accepted - duplicates;
+    stat.duplicates += duplicates;
+    for (const [k, n] of Object.entries(rejected)) stat.rejected[k] = (stat.rejected[k] ?? 0) + n;
+    // App ids are free-form, so the counters are bounded like everything else kept in memory.
+    if (this.ingestBy.has(app) || this.ingestBy.size < 500) this.ingestBy.set(app, stat);
     return {
       accepted,
       dropped: batch.length - accepted - duplicates,
@@ -510,7 +525,10 @@ export class UsageLedger {
       for (const e of list as Array<Partial<UsageEvent> | null>) {
         if (!e || typeof e.app !== "string" || !APP_ID.test(e.app) || typeof e.name !== "string" || !EVENT_NAME.test(e.name)) continue;
         if (typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) continue;
-        const props = cleanProps(e.props);
+        // Catalogued events are reloaded through their schema (the generic filter would drop, say, results >= 10000).
+        const checked = validateEvent(e.name, e.props);
+        if (checked && !checked.ok) continue;
+        const props = checked ? checked.props : cleanProps(e.props);
         kept.push({ app: e.app, name: e.name, at: e.at, ...(props ? { props } : {}) });
       }
       if (kept.length) ledger.eventsBy.set(cid, kept.slice(-USAGE_EVENTS_PER_PERSON));

@@ -18,6 +18,9 @@ import { searchRoutesFromEnv } from "./search/search.mjs";
 import { CidUnavailableError, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
+import { catalog, RESERVED } from "./harvest-catalog.ts";
+import { buildReport, describeSessions, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
+import { toCsv } from "./export-csv.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { backupDataFile } from "./backup.ts";
 
@@ -214,6 +217,28 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new HrvstError("body must be an object");
   return parsed as Record<string, unknown>;
+}
+
+/**
+ * A harvest report as CSV: the first list of rows found in it (top level or one level down), flattened.
+ * Nested objects become JSON text in their cell.
+ */
+export function reportCsv(report: unknown): string {
+  const sections: Array<[string, unknown[]]> = [];
+  if (Array.isArray(report)) sections.push(["", report]);
+  else if (report && typeof report === "object") for (const [k, v] of Object.entries(report)) if (Array.isArray(v)) sections.push([k, v]);
+  const rows: unknown[][] = [];
+  const keys = new Set<string>();
+  for (const [, list] of sections) for (const r of list) if (r && typeof r === "object") for (const k of Object.keys(r)) keys.add(k);
+  const header = [...(sections.length > 1 ? ["section"] : []), ...keys];
+  for (const [section, list] of sections) {
+    for (const r of list) {
+      const o = (r && typeof r === "object" ? r : { value: r }) as Record<string, unknown>;
+      const cells = [...keys].map((k) => (o[k] !== null && typeof o[k] === "object" ? JSON.stringify(o[k]) : o[k]));
+      rows.push(sections.length > 1 ? [section, ...cells] : cells);
+    }
+  }
+  return toCsv(header, rows);
 }
 
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
@@ -764,6 +789,35 @@ export function createHrvstServer(
       // Built-in usage collection for Infinitum user files (usage.ts). A signed-in person's product
       // creates the collection record by sending events. A service token cannot collect for them.
       // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
+      // The event catalog: the typed, versioned schemas products send. Anyone signed in (or a service) may read it.
+      if (resource === "usage" && id === "catalog" && !action && req.method === "GET") return json(res, 200, { reserved: RESERVED, events: catalog() });
+
+      // Harvest analytics for Infinitum's own services: aggregate reports over people's usage, never a list of
+      // people. Every row covers at least REPORT_MIN_PEOPLE people; smaller rows are left out.
+      if (resource === "harvest") {
+        serviceOnly(who);
+        if (req.method !== "GET") throw new HrvstError("not found", 404);
+        if (!id) return json(res, 200, { reports: REPORTS, minPeople: REPORT_MIN_PEOPLE, apps: store.usage.apps() });
+        if (id === "ingest" && !action) return json(res, 200, store.usage.ingest());
+        const csv = id.endsWith(".csv");
+        const name = csv ? id.slice(0, -4) : id;
+        const app = checkApp(url.searchParams.get("app"));
+        const days = Number(url.searchParams.get("days") ?? 14);
+        if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
+        const within = url.searchParams.get("within");
+        const now = Date.now();
+        const report = buildReport(name, store.usage.peopleEvents(app, days, now), days, now, {
+          steps: url.searchParams.get("steps"),
+          ...(within !== null ? { withinMinutes: Number(within) } : {}),
+          start: url.searchParams.get("start"),
+        });
+        if (csv) {
+          res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-${name}.csv"` });
+          return res.end(reportCsv(report));
+        }
+        return json(res, 200, { app, days, report: name, generatedAt: new Date(now).toISOString(), data: report });
+      }
+
       if (resource === "usage" && id === "cohorts") {
         const days = Number(url.searchParams.get("days") ?? 14);
         if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
@@ -792,6 +846,15 @@ export function createHrvstServer(
         if (sub === "events" && req.method === "POST") {
           const body = await readBody(req);
           return await saved(202, store.usage.record(actor, checkApp(body.app), body.events));
+        }
+        // A person's own journeys: their sessions for one app, step by step.
+        if (sub === "journeys" && req.method === "GET") {
+          const days = Number(url.searchParams.get("days") ?? 14);
+          if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
+          const app = checkApp(url.searchParams.get("app"));
+          const from = Date.now() - days * 24 * 60 * 60 * 1000;
+          const sessions = describeSessions(store.usage.events(actor, app).filter((e) => Date.parse(e.at) >= from));
+          return json(res, 200, { app, days, sessions: sessions.slice(-100) });
         }
         if (sub === "summary" && req.method === "GET") {
           const days = Number(url.searchParams.get("days") ?? 14);

@@ -1,0 +1,165 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { AddressInfo } from "node:net";
+import { validateEvent, parseName, catalog } from "../src/harvest-catalog.ts";
+import { buildReport, describeSessions, parseSteps, REPORTS } from "../src/harvest.ts";
+import { UsageLedger, type UsageEvent } from "../src/usage.ts";
+import { createHrvstServer, reportCsv } from "../src/server.ts";
+import { createCidVerifier } from "../src/cid.ts";
+
+const at = (min: number) => new Date(Date.UTC(2026, 11, 1, 10, 0) + min * 60_000).toISOString();
+const ev = (name: string, min: number, props?: Record<string, string | number | boolean>): UsageEvent => ({ app: "hrvst", name, at: at(min), ...(props ? { props } : {}) });
+
+test("catalog: versioned names, typed props, reject and drop rules", () => {
+  assert.deepEqual(parseName("search.submit:v2"), { base: "search.submit", version: 2 });
+  assert.deepEqual(parseName("search.submit"), { base: "search.submit", version: 1 });
+  assert.equal(validateEvent("sheet.edit", { a: 1 }), null, "non-reserved names use the generic path");
+  assert.deepEqual(validateEvent("search.submit:v9", { results: 1 }), { ok: false, reason: "unknown_version" });
+  assert.deepEqual(validateEvent("search.nope", {}), { ok: false, reason: "unknown_event" });
+  assert.deepEqual(validateEvent("search.submit", {}), { ok: false, reason: "missing_results" });
+  assert.deepEqual(validateEvent("search.submit", { results: 1.5 }), { ok: false, reason: "bad_results" });
+  assert.deepEqual(validateEvent("app.open", { platform: "toaster" }), { ok: false, reason: "bad_platform" });
+  const ok = validateEvent("search.submit", { results: 3, query: "Wheat Prices", extra: "x" });
+  assert.deepEqual(ok, { ok: true, props: { results: 3, query: "wheat prices" } }, "unknown props stripped, text lower-cased");
+  const personal = validateEvent("search.submit", { results: 0, query: "mail me at a@b.com" });
+  assert.deepEqual(personal, { ok: true, props: { results: 0 } }, "personal text drops the value, not the event");
+  assert.deepEqual(validateEvent("search.submit", { results: 0, query: "card 4111111111111111" }), { ok: true, props: { results: 0 } });
+  assert.equal(validateEvent("perf.timing", { metric: "lcp", value: 1200, route: "/market?id=5" })!.ok, false, "routes carry no queries");
+  assert.ok(catalog().every((e) => e.name && e.version >= 1));
+  assert.equal(typeof catalog().find((e) => e.name === "screen.view")!.props.route!.pattern, "string");
+});
+
+test("ledger: catalogued events are validated on ingest and counted per app", () => {
+  const u = new UsageLedger();
+  const r = u.record("cid:a", "hrvst", [
+    { name: "search.submit", props: { results: 2 }, eid: "evt-0001-abcd" },
+    { name: "search.submit", props: { results: 2 }, eid: "evt-0001-abcd" },
+    { name: "search.submit", props: {} },
+    { name: "error.app", props: { kind: "crash", msg_hash: "deadbeef" } },
+    { name: "Bad Name" },
+  ]);
+  assert.equal(r.accepted, 2);
+  assert.equal(r.duplicates, 1);
+  assert.deepEqual(r.rejected, { missing_results: 1 });
+  const [stat] = u.ingest();
+  assert.equal(stat!.app, "hrvst");
+  assert.equal(stat!.accepted, 2);
+  assert.equal(stat!.duplicates, 1);
+  assert.equal(stat!.dropped, 2);
+  assert.deepEqual(stat!.rejected, { missing_results: 1 });
+});
+
+test("sessions split on a 30-minute gap and show screens by route", () => {
+  const s = describeSessions([ev("app.open", 0, { platform: "web" }), ev("screen.view", 5, { route: "/market" }), ev("tab.credits", 90)]);
+  assert.equal(s.length, 2);
+  assert.deepEqual(s[0]!.steps, ["app.open", "screen:/market"]);
+  assert.equal(s[0]!.minutes, 5);
+  assert.throws(() => parseSteps("one"), /2 to 10/);
+  assert.deepEqual(parseSteps("app.open,feature.use[feature=export]")[1], { name: "feature.use", key: "feature", value: "export" });
+});
+
+/** Six people with the same shape of usage, plus one outlier who must never show up in a row. */
+function crowd(): Array<[string, UsageEvent[]]> {
+  const out: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 6; i++) {
+    out.push([`cid:p${i}`, [
+      ev("campaign.touch", 0, { utm_source: "newsletter", referrer_host: "example.org" }),
+      ev("app.open", 0, { platform: i % 2 ? "android" : "web", os: "android", app_version: "1.2.0", build: "42" }),
+      ev("screen.view", 1, { route: "/market" }),
+      ev("search.submit", 2, { results: i === 0 ? 0 : 7, query: "wheat", scope: "market" }),
+      ev("search.click", 3, { position: 1 }),
+      ev("feature.use", 4, { feature: "export" }),
+      ev("exp.exposure", 4, { experiment: "cta", variant: "b" }),
+      ev("exp.convert", 5, { experiment: "cta" }),
+      ev("perf.timing", 5, { metric: "lcp", value: 1000 + i * 100, rating: "good" }),
+      ev("error.app", 6, { kind: "error", code: "E1", source: "app.js" }),
+      ev("screen.view", 7, { route: "/credits" }),
+    ]]);
+  }
+  out.push(["cid:loner", [ev("app.open", 0, { platform: "ios" }), ev("feature.use", 1, { feature: "secret-thing" }), ev("search.submit", 2, { results: 1, query: "only me" })]]);
+  return out;
+}
+
+test("reports aggregate over people and never show a row smaller than the minimum", () => {
+  const people = crowd();
+  const now = Date.parse(at(60));
+  const all = Object.fromEntries(REPORTS.map((r) => [r, buildReport(r, people, 14, now, { steps: "app.open,search.submit,feature.use" })])) as Record<string, any>;
+  assert.doesNotMatch(JSON.stringify(all), /cid:|secret-thing|only me|ios/, "no person and no small group appears");
+  assert.equal(all.overview.people, 7);
+  assert.equal(all.funnel.entered, 7);
+  assert.equal(all.funnel.steps[2].people, 6);
+  assert.deepEqual(all.features[0], { feature: "export", people: 6, uses: 6, adoption: 0.86 });
+  assert.deepEqual(all.experiments[0].variants[0], { variant: "b", people: 6, converted: 6, rate: 1 });
+  assert.equal(all.errors.crashFreeShare, 1);
+  assert.equal(all.errors.groups[0].code, "E1");
+  assert.equal(all.performance[0].metric, "lcp");
+  assert.equal(all.performance[0].goodShare, 1);
+  assert.equal(all.search.searches, 7);
+  assert.equal(all.search.queries[0].query, "wheat");
+  assert.equal(all.search.clickThrough, 0.86);
+  assert.ok(all.navigation.screens.some((s: any) => s.route === "/market" && s.people === 6));
+  assert.deepEqual(all.attribution.source, [{ value: "newsletter", people: 6 }]);
+  assert.deepEqual(all.devices.appVersion, [{ value: "1.2.0", people: 6 }]);
+  assert.ok(all.paths.transitions.length > 0);
+  assert.throws(() => buildReport("nope", people, 14, now), /unknown report/);
+  assert.throws(() => buildReport("funnel", people, 14, now, { steps: "a,b", withinMinutes: 0 }), /within/);
+  // Fewer people than the minimum: suppressed, not shown.
+  assert.equal((buildReport("overview", people.slice(0, 3), 14, now) as any).suppressed, true);
+});
+
+test("report CSV flattens the first lists and quotes nested values", () => {
+  const csv = reportCsv({ source: [{ value: "a", people: 5 }], medium: [{ value: "b,c", people: 6 }] });
+  assert.match(csv, /^section,value,people/);
+  assert.match(csv, /"b,c"/);
+  assert.match(reportCsv([{ x: { y: 1 } }]), /x/);
+});
+
+test("over HTTP: /v1/harvest is service-only, reports and exports CSV; catalog and journeys for people", async () => {
+  const verify = createCidVerifier("https://id.example", async (_url, init) => {
+    const token = String(new Headers(init?.headers).get("authorization")).replace(/^Bearer /, "");
+    const cid = token.startsWith("t-") ? `cid:${token.slice(2)}` : "";
+    return new Response(JSON.stringify(cid ? { cid, username: cid } : {}), { status: cid ? 200 : 401 });
+  });
+  const server = createHrvstServer("svc", verify);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = (path: string, token: string, body?: unknown) =>
+    fetch(`${base}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const APP = "harvest-http-app";
+  try {
+    for (let i = 0; i < 6; i++) {
+      const res = await call("/v1/usage/events", `t-hv${i}`, { app: APP, events: [
+        { name: "app.open", props: { platform: "web", app_version: "2.0.0" } },
+        { name: "feature.use", props: { feature: "export" } },
+        { name: "search.submit", props: {} },
+      ] });
+      assert.equal(res.status, 202);
+      assert.deepEqual((await res.json()).rejected, { missing_results: 1 });
+    }
+    assert.equal((await call("/v1/harvest", "t-hv0")).status, 403, "a person cannot read aggregates");
+    const index = await (await call("/v1/harvest", "svc")).json();
+    assert.ok(index.reports.includes("features"));
+    assert.ok(index.apps.some((a: any) => a.app === APP && a.people === 6));
+    const ingest = await (await call("/v1/harvest/ingest", "svc")).json();
+    assert.equal(ingest.find((s: any) => s.app === APP).rejected.missing_results, 6);
+    const features = await (await call(`/v1/harvest/features?app=${APP}&days=7`, "svc")).json();
+    assert.deepEqual(features.data, [{ feature: "export", people: 6, uses: 6, adoption: 1 }]);
+    const csv = await call(`/v1/harvest/devices.csv?app=${APP}`, "svc");
+    assert.match(csv.headers.get("content-type")!, /text\/csv/);
+    assert.match(await csv.text(), /2\.0\.0/);
+    assert.equal((await call(`/v1/harvest/features?app=${APP}&days=0`, "svc")).status, 400);
+    assert.equal((await call(`/v1/harvest/nope?app=${APP}`, "svc")).status, 404);
+    assert.equal((await call("/v1/harvest/features", "svc", {})).status, 404);
+    const cat = await (await call("/v1/usage/catalog", "t-hv0")).json();
+    assert.ok(cat.events.some((e: any) => e.name === "search.submit"));
+    const journeys = await (await call(`/v1/usage/journeys?app=${APP}`, "t-hv0")).json();
+    assert.equal(journeys.sessions.length, 1);
+    assert.deepEqual(journeys.sessions[0].steps, ["app.open", "feature.use"]);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
