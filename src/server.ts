@@ -84,6 +84,41 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
   };
 }
 
+/**
+ * Failed sign-ins per client address per minute. Each unknown token is a question to the Cumulus ID
+ * issuer, so a client that keeps sending bad tokens is told to wait instead of HRVST asking on its behalf.
+ * HRVST_RATE_AUTH_FAILS overrides the default of 30; 0 turns it off.
+ */
+export function createAuthFailureGuard(limit = 30, now = () => Date.now()) {
+  const windows = new Map<string, { start: number; fails: number }>();
+  const current = (key: string) => {
+    const t = now();
+    let w = windows.get(key);
+    if (!w || t - w.start >= 60_000) {
+      w = { start: t, fails: 0 };
+      windows.set(key, w);
+      if (windows.size > 50_000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+    }
+    return w;
+  };
+  return {
+    blocked: (key: string) => limit > 0 && current(key).fails >= limit,
+    fail: (key: string) => void current(key).fails++,
+  };
+}
+
+/**
+ * The address failed sign-ins are counted against. Behind a reverse proxy set HRVST_TRUST_PROXY=1: the
+ * last X-Forwarded-For entry (the one the proxy itself added) is used. Otherwise the socket address.
+ */
+export function authClientKey(req: IncomingMessage, trustProxy = /^(1|true|on|yes)$/i.test(process.env.HRVST_TRUST_PROXY ?? "")): string {
+  if (trustProxy) {
+    const forwarded = String(req.headers["x-forwarded-for"] ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+    if (forwarded.length) return forwarded[forwarded.length - 1]!;
+  }
+  return clientAddress(req) ?? "unknown";
+}
+
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -273,6 +308,7 @@ export function createHrvstServer(
     }
   }, 60 * 60_000);
   pruner.unref();
+  const authGuard = createAuthFailureGuard(Number(process.env.HRVST_RATE_AUTH_FAILS ?? 30));
   const allow = createRateLimiter(
     Number(process.env.HRVST_RATE_READS ?? 300),
     Number(process.env.HRVST_RATE_WRITES ?? 60),
@@ -311,8 +347,20 @@ export function createHrvstServer(
       if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
       if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
-      const who = await caller(req, token, verifyCid);
-      if (!who) throw new HrvstError("sign in with Cumulus ID, or send the service token", 401);
+      // The service token never counts; only Cumulus ID tokens are checked against the failure budget.
+      const clientKey = authClientKey(req);
+      const who = await caller(req, token, (cidToken) => {
+        if (authGuard.blocked(clientKey)) {
+          res.setHeader("retry-after", "60");
+          throw new HrvstError("too many failed sign-ins; try again in a minute", 429);
+        }
+        return verifyCid(cidToken);
+      });
+      if (!who) {
+        // A request with no token at all asked the issuer nothing, so it does not count.
+        if (req.headers.authorization) authGuard.fail(clientKey);
+        throw new HrvstError("sign in with Cumulus ID, or send the service token", 401);
+      }
       const [, resource, id, action] = parts;
       const actor = actorOf(who);
       if (actor && !allow(actor, req.method !== "GET" && req.method !== "HEAD")) {

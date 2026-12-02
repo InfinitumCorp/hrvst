@@ -4,6 +4,8 @@
 
 export const DEFAULT_ISSUER = "https://id.cumuluscloud.app";
 const CACHE_MS = 60_000;
+/** A token the issuer turned down is not asked about again for this long. */
+const REJECT_MS = 30_000;
 const MAX_CACHE = 1000;
 
 export interface CidProfile {
@@ -14,14 +16,33 @@ export interface CidProfile {
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
+/** A small cache whose oldest entry goes first once it is full. */
+function boundedCache<V>(max: number) {
+  const map = new Map<string, { value: V; until: number }>();
+  return {
+    get(key: string): V | undefined {
+      const hit = map.get(key);
+      if (!hit) return undefined;
+      if (hit.until > Date.now()) return hit.value;
+      map.delete(key);
+      return undefined;
+    },
+    set(key: string, value: V, ms: number) {
+      map.delete(key);
+      if (map.size >= max) map.delete(map.keys().next().value!);
+      map.set(key, { value, until: Date.now() + ms });
+    },
+  };
+}
+
 export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch) {
   const base = issuer.replace(/\/+$/, "");
-  const cache = new Map<string, { profile: CidProfile; until: number }>();
-  /** The profile behind a Cumulus ID token, or null when the issuer does not accept it. */
-  return async function verify(token: string): Promise<CidProfile | null> {
-    if (!token || token.length > 8000) return null;
-    const hit = cache.get(token);
-    if (hit && hit.until > Date.now()) return hit.profile;
+  const accepted = boundedCache<CidProfile>(MAX_CACHE);
+  const rejected = boundedCache<true>(MAX_CACHE);
+  /** Several requests with the same token at once share one question to the issuer. */
+  const inFlight = new Map<string, Promise<CidProfile | null>>();
+
+  async function ask(token: string): Promise<CidProfile | null> {
     let res: Response;
     try {
       res = await fetchImpl(`${base}/api/id/userinfo`, {
@@ -29,14 +50,31 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
+      // The issuer could not be reached: not the token's fault, so it is not remembered as rejected.
+      return null;
+    }
+    if (res.status === 401 || res.status === 403) {
+      rejected.set(token, true, REJECT_MS);
       return null;
     }
     if (!res.ok) return null;
     const body = (await res.json().catch(() => null)) as Partial<CidProfile> | null;
     if (!body || typeof body.cid !== "string" || !body.cid) return null;
     const profile: CidProfile = { cid: body.cid, username: body.username, email: body.email };
-    if (cache.size >= MAX_CACHE) cache.clear();
-    cache.set(token, { profile, until: Date.now() + CACHE_MS });
+    accepted.set(token, profile, CACHE_MS);
     return profile;
+  }
+
+  /** The profile behind a Cumulus ID token, or null when the issuer does not accept it. */
+  return async function verify(token: string): Promise<CidProfile | null> {
+    if (!token || token.length > 8000) return null;
+    const hit = accepted.get(token);
+    if (hit) return hit;
+    if (rejected.get(token)) return null;
+    const pending = inFlight.get(token);
+    if (pending) return pending;
+    const asking = ask(token).finally(() => inFlight.delete(token));
+    inFlight.set(token, asking);
+    return asking;
   };
 }
