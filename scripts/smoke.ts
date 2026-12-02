@@ -5,7 +5,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { checkDataFile, listBackups } from "../src/backup.ts";
 import { fileURLToPath } from "node:url";
 
 const SERVER = fileURLToPath(new URL("../src/server.ts", import.meta.url));
@@ -28,7 +29,7 @@ function check(condition: unknown, what: string): asserts condition {
 
 async function start(port: number, dataFile: string): Promise<ChildProcess> {
   const child = spawn(process.execPath, ["--experimental-strip-types", SERVER], {
-    env: { ...process.env, HRVST_API_TOKEN: TOKEN, HRVST_DATA_FILE: dataFile, PORT: String(port), HRVST_ALLOW_OPEN: "" },
+    env: { ...process.env, HRVST_API_TOKEN: TOKEN, HRVST_DATA_FILE: dataFile, PORT: String(port), HRVST_ALLOW_OPEN: "", HRVST_BACKUP_DIR: join(dirname(dataFile), "backups") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -111,6 +112,13 @@ async function main() {
     check(total === 200, `credits conserved (total ${total})`);
     check(balances["cid:smoke-seller"]! + balances.platform! === 50 && balances["cid:smoke-seller"]! >= 42, "the contributor got about 85%");
     check(existsSync(dataFile), "the data file was written");
+    const stats = await api("GET", "/v1/stats");
+    check(stats.status === 200 && stats.data.ledgerOk === true && stats.data.grants === 1, "service stats");
+    const backups = listBackups(join(dir, "backups"));
+    check(backups.length === 2, `a backup at each start (${backups.length})`);
+    const report = checkDataFile(join(dir, "backups", backups[1]!, "hrvst.json"));
+    check(report.ok && report.grants === 1, `the backup checks clean (${report.problems.join("; ")})`);
+    check(checkDataFile(dataFile).ok, "the data file checks clean");
     console.log(`HRVST smoke passed on port ${port}`);
   } finally {
     await stop(server);
