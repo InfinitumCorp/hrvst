@@ -391,6 +391,12 @@ No mobile target and no AdMob ids existed in the repo, so:
   interstitial at the end of a finished action (one line in `act()`), never in the first minute and
   at most every four minutes. Reaches the plugin through `Capacitor.Plugins` or the bridge's
   `nativePromise`, since the page is remote and has no `@capacitor/core`.
+- **Built and checked.** `./gradlew assembleDebug` builds (APK manifest carries the TEST app id); CI gains
+  an `android` job (admob check + debug APK), green on PR #45. On a TECNO KM4 (Android 15, `adb reverse`
+  to a local server): the app loads the web app, the bridge reaches the plugin, UMP and AdMob initialise
+  and the banner view is created; the ad request timed out (`net::ERR_TIMED_OUT` to Google's ad servers
+  from this network), so no banner filled and the page stayed unpadded, as designed. The network was
+  not changed. The temporary debug app was uninstalled afterwards. iOS was not built (needs a Mac).
 - `test/admob.test.ts` (10): id validation, apply idempotence, repo copies agree, the hook on web /
   Android / iOS / bridge-only, consent refusal, interstitial pacing, serving and CSP.
 
