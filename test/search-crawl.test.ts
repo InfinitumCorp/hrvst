@@ -42,3 +42,16 @@ test("host names are looked up: one that resolves to loopback is refused", async
   assert.equal(await resolvesPublic("::ffff:10.1.2.3"), false);
   assert.equal(await resolvesPublic("93.184.216.34"), true);
 });
+
+test("hostile pages (1.5 MB of '<', unclosed <script> or <meta) are read in linear time", async () => {
+  const { extractText } = await import("../src/search/search.mjs");
+  for (const unit of ["<", "<a ", "<script>", "<meta ", "<title>", "<!--", "<article>"]) {
+    const html = unit.repeat(Math.ceil(1_500_000 / unit.length));
+    const started = performance.now();
+    extractText(html);
+    assert.ok(performance.now() - started < 2_000, `${unit}: ${(performance.now() - started).toFixed(0)} ms`);
+  }
+  const page = extractText(`<title>T &amp; U</title><meta content="ignored"><meta name="description" content="About it">
+    <script>evil()</script ><nav>menu</nav><!-- note --><p>Hello</p><STYLE>x{}</style><p>World</p>`);
+  assert.deepEqual(page, { title: "T & U", description: "About it", text: "T & U \nHello\nWorld" });
+});

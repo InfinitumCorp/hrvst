@@ -348,6 +348,13 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
   the server's one thread. It is now a greedy segment match (prefix, then each piece at its earliest place):
   27 ms for the same file, and identical answers to the old matcher on 50,000 random cases (kept as the
   test's reference). `test/search-robots.test.ts` (+2).
+- **A hostile web page could stall the server for minutes.** `extractText` (every page @search reads, up to
+  1.5 MB) used lazy regexes such as `<script…[\s\S]*?</script>` and `<meta[^>]+…`, which retry from every
+  opening when nothing closes them: 1.5 MB of `<` ran for over ten minutes. Elements are now found with
+  remembered closing positions, comments with `indexOf`, and the tag patterns only run on the text up to
+  the last `>`. Every hostile 1.5 MB page tested takes under 0.5 s, and the output is identical to the old
+  code on 30,000 random documents. (The robots equivalence test's random generator was fixed too: it
+  overflowed double precision and repeated itself.) `test/search-crawl.test.ts` (+1).
 - **Token-carrying URLs must be https.** `REVENUE_URL` (gets each person's Cumulus ID token), `CID_ISSUER`
   (gets every sign-in token), `CONJURE_URL` (the product key) and the @search answer model URL (its API key)
   now refuse plain http except on localhost; the server refuses to start on a bad `REVENUE_URL` or
@@ -390,5 +397,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 341/341 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 342/342 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

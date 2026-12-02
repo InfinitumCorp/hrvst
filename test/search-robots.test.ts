@@ -134,7 +134,7 @@ function referenceMatches(path: string, pattern: string): boolean {
 
 test("robots patterns: the segment matcher agrees with the reference on 50,000 random cases", () => {
   let x = 99;
-  const r = (n: number) => ((x = (x * 1103515245 + 12345) % 2 ** 31), x % n);
+  const r = (n: number) => ((x = (Math.imul(x, 1103515245) + 12345) >>> 0), (x >>> 8) % n);
   const alphabet = "/ab*$";
   for (let i = 0; i < 50_000; i++) {
     const pattern = Array.from({ length: r(8) }, () => alphabet[r(alphabet.length)]).join("");

@@ -264,20 +264,113 @@ export function createPublicOnlyFetch({ lookup: lookupImpl, allow = (ip) => !pri
 const onNode = typeof globalThis.process?.versions?.node === "string" && globalThis.navigator?.userAgent !== "Cloudflare-Workers";
 
 /** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
+/** ASCII lower case only, so every index still lines up with the original text. */
+const asciiLower = (s) => s.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+
+/**
+ * Elements `<name ...>...</name>` for the given names, earliest first and not overlapping, as the lazy
+ * regex `<(names)\b[\s\S]*?<\/\1\s*>` would find them, but in linear time: where a closing tag is
+ * looked for is remembered per name, so a page of unclosed "<script>" tags is not rescanned from each one.
+ * Calls `each(start, innerStart, innerEnd, end)`; stops early when it returns false.
+ */
+function eachElement(src, lower, names, each) {
+  const open = new RegExp(`<(${names.join("|")})\\b`, "gi");
+  const closer = new Map(); // name -> { from, at }: the first valid closing tag at or after `from` (-1: none)
+  const closeFrom = (name, from) => {
+    const known = closer.get(name);
+    if (known && from >= known.from && (known.at === -1 || known.at >= from)) return known.at;
+    let at = from;
+    for (;;) {
+      at = lower.indexOf(`</${name}`, at);
+      if (at < 0) break;
+      const rest = /^\s*>/.exec(lower.slice(at + 2 + name.length, at + 2 + name.length + 64));
+      if (rest) break;
+      at += 2 + name.length;
+    }
+    closer.set(name, { from, at });
+    return at;
+  };
+  let m;
+  while ((m = open.exec(src))) {
+    const name = m[1].toLowerCase();
+    const close = closeFrom(name, m.index + 1 + name.length);
+    if (close < 0) continue;
+    const end = lower.indexOf(">", close) + 1;
+    const innerStart = lower.indexOf(">", m.index) + 1;
+    if (each(m.index, Math.min(innerStart || close, close), close, end) === false) return;
+    open.lastIndex = end;
+  }
+}
+
+/** The text with every such element replaced by a space. */
+function cutElements(src, names) {
+  const lower = asciiLower(src);
+  let out = "";
+  let at = 0;
+  eachElement(src, lower, names, (start, _a, _b, end) => {
+    out += src.slice(at, start) + " ";
+    at = end;
+  });
+  return out + src.slice(at);
+}
+
+/** The inside of the first such element, or null. */
+function firstInner(src, names) {
+  let inner = null;
+  eachElement(src, asciiLower(src), names, (_s, innerStart, innerEnd) => {
+    inner = src.slice(innerStart, innerEnd);
+    return false;
+  });
+  return inner;
+}
+
+/** HTML comments replaced by a space; an unclosed one is left as it is. */
+function cutComments(src) {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = src.indexOf("<!--", at);
+    if (start < 0) break;
+    const end = src.indexOf("-->", start + 4);
+    if (end < 0) break;
+    out += src.slice(at, start) + " ";
+    at = end + 3;
+  }
+  return out + src.slice(at);
+}
+
+/** The text up to and including its last ">": past that, no "<...>" pattern can match. */
+const headTo = (s) => s.slice(0, s.lastIndexOf(">") + 1);
+
+/**
+ * Applies `fn` to the text up to its last ">" and keeps the rest as it is. A "<[^>]*>" search over text
+ * with no ">" after it retries from every "<" to the end (quadratic); cut there, each try stops at the
+ * next ">" and the result is the same.
+ */
+const upToLastGt = (s, fn) => {
+  const cut = s.lastIndexOf(">") + 1;
+  return fn(s.slice(0, cut)) + s.slice(cut);
+};
+
+/**
+ * Title, description and readable text of a page. Every step is linear in the page's length: tag
+ * internals stop at the next "<", and elements are found with remembered closing positions, so a
+ * hostile page (1.5 MB of "<" or of unclosed "<script>") cannot stall the server.
+ */
 export function extractText(html) {
   const src = String(html);
-  const title = clean((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(src) || [])[1] || "");
-  const description = clean((/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(src) || /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i.exec(src) || [])[1] || "");
-  let body = src
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|form|select|button)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  const main = /<(article|main)\b[^>]*>([\s\S]*?)<\/\1\s*>/i.exec(body);
-  if (main && clean(main[2]).length > 400) body = main[2];
-  else body = body.replace(/<(nav|header|footer|aside)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const title = clean(firstInner(src, ["title"]) || "");
+  // Meta tags, each up to its own ">" as before; only text up to the last ">" can hold one.
+  const metas = headTo(src).match(/<meta\b[^>]*>/gi) || [];
+  const pick = (re) => { for (const tag of metas) { const m = re.exec(tag); if (m) return m[1]; } return ""; };
+  const description = clean(pick(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i) || pick(/<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i));
+  let body = cutElements(cutComments(src), ["script", "style", "noscript", "svg", "template", "iframe", "canvas", "form", "select", "button"]);
+  const main = firstInner(body, ["article", "main"]);
+  if (main !== null && clean(main).length > 400) body = main;
+  else body = cutElements(body, ["nav", "header", "footer", "aside"]);
   const text = decodeEntities(
-    body
-      .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")
-      .replace(/<[^>]*>/g, " "),
+    upToLastGt(upToLastGt(body, (head) => head.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")), (head) =>
+      head.replace(/<[^>]*>/g, " ")),
   )
     .replace(/[ \t\f\v\r]+/g, " ")
     .replace(/\n\s*/g, "\n")
