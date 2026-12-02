@@ -397,24 +397,31 @@ export function parseRobots(txt, agents = ["InfinitumSearch"]) {
   return { group: "none", allow: [], disallow: [] };
 }
 
-/** Google's RobotsMatchStrategy::Matches: "*" is a wildcard, a final "$" anchors the end. Linear in path length. */
+/**
+ * Google's RobotsMatchStrategy::Matches: "*" is a wildcard, a final "$" anchors the end. Done as a
+ * greedy segment match: the text before the first "*" is a prefix, and each later piece is found at its
+ * earliest place after the last (the earliest is always the best choice for what follows). Unlike a
+ * set of positions, a hostile "*a*a*a..." pattern cannot make this slow.
+ */
 export function robotsPatternMatches(path, pattern) {
-  let pos = [0];
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (ch === "$" && i === pattern.length - 1) return pos[pos.length - 1] === path.length;
-    if (ch === "*") {
-      const from = pos[0];
-      pos = [];
-      for (let p = from; p <= path.length; p++) pos.push(p);
-    } else {
-      const next = [];
-      for (const p of pos) if (p < path.length && path[p] === ch) next.push(p + 1);
-      if (!next.length) return false;
-      pos = next;
-    }
+  const anchored = pattern.endsWith("$");
+  const pieces = (anchored ? pattern.slice(0, -1) : pattern).split("*");
+  const first = pieces[0];
+  if (!path.startsWith(first)) return false;
+  if (pieces.length === 1) return !anchored || path.length === first.length;
+  let at = first.length;
+  const last = pieces.length - 1;
+  for (let k = 1; k < last; k++) {
+    const piece = pieces[k];
+    if (!piece) continue;
+    const found = path.indexOf(piece, at);
+    if (found < 0) return false;
+    at = found + piece.length;
   }
-  return true;
+  const tail = pieces[last];
+  if (!anchored) return path.indexOf(tail, at) >= 0;
+  // Anchored: the last piece must end the path, after everything matched so far.
+  return path.length - tail.length >= at && path.endsWith(tail);
 }
 
 /** Google's GetPathParamsQuery: the path, params and query of a URL (no fragment), always starting with "/". */

@@ -343,6 +343,11 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
   filter many rows). It now matches only from the start of a run of address characters: the same matches,
   linear time (20,000 characters well under 400 ms in the test). Timed the rest with adversarial input: the
   other filter patterns, CSV import and usage props all scale linearly. `test/privacy-intl.test.ts` (+1).
+- **A hostile robots.txt could stall the server.** The robots pattern matcher kept a set of positions that
+  grew to the whole path after each `*`: 200 KB of `Disallow: /*a*a*a…b` rules took 3.4 s per page check, on
+  the server's one thread. It is now a greedy segment match (prefix, then each piece at its earliest place):
+  27 ms for the same file, and identical answers to the old matcher on 50,000 random cases (kept as the
+  test's reference). `test/search-robots.test.ts` (+2).
 - **Token-carrying URLs must be https.** `REVENUE_URL` (gets each person's Cumulus ID token), `CID_ISSUER`
   (gets every sign-in token), `CONJURE_URL` (the product key) and the @search answer model URL (its API key)
   now refuse plain http except on localhost; the server refuses to start on a bad `REVENUE_URL` or
@@ -385,5 +390,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 339/339 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 341/341 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

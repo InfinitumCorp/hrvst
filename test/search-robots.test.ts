@@ -111,3 +111,42 @@ test("robots helpers: non-ASCII is %-encoded, %xx upper-cased; paths keep the qu
   assert.equal(robotsPath("https://a.example"), "/");
   assert.equal(robotsPath("//a.example/z"), "/z");
 });
+
+/** The previous position-set matcher, kept as the reference the faster one must agree with. */
+function referenceMatches(path: string, pattern: string): boolean {
+  let pos = [0];
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "$" && i === pattern.length - 1) return pos[pos.length - 1] === path.length;
+    if (ch === "*") {
+      const from = pos[0]!;
+      pos = [];
+      for (let p = from; p <= path.length; p++) pos.push(p);
+    } else {
+      const next: number[] = [];
+      for (const p of pos) if (p < path.length && path[p] === ch) next.push(p + 1);
+      if (!next.length) return false;
+      pos = next;
+    }
+  }
+  return true;
+}
+
+test("robots patterns: the segment matcher agrees with the reference on 50,000 random cases", () => {
+  let x = 99;
+  const r = (n: number) => ((x = (x * 1103515245 + 12345) % 2 ** 31), x % n);
+  const alphabet = "/ab*$";
+  for (let i = 0; i < 50_000; i++) {
+    const pattern = Array.from({ length: r(8) }, () => alphabet[r(alphabet.length)]).join("");
+    const path = Array.from({ length: r(9) }, () => "/ab$"[r(4)]).join("");
+    assert.equal(robotsPatternMatches(path, pattern), referenceMatches(path, pattern), `path ${JSON.stringify(path)} pattern ${JSON.stringify(pattern)}`);
+  }
+});
+
+test("a hostile robots.txt full of *a*a*a patterns is checked quickly", () => {
+  const rule = "/" + "*a".repeat(200) + "b";
+  const rules = parseRobots("User-agent: *\n" + `Disallow: ${rule}\n`.repeat(480));
+  const started = performance.now();
+  assert.equal(robotsAllows(rules, "/" + "a".repeat(2000)), true);
+  assert.ok(performance.now() - started < 500, `took ${(performance.now() - started).toFixed(0)} ms`);
+});
