@@ -520,15 +520,23 @@ export function errors(people: People, min: number) {
 
 /** Timings and web vitals: count and percentiles per metric (and per route when given). */
 export function performance(people: People, min: number) {
-  const values = new Map<string, { v: number[]; who: Set<string>; ratings: Map<string, number> }>();
+  const values = new Map<string, { v: number[]; who: Set<string>; ratings: Map<string, number>; ver: Map<string, { v: number[]; who: Set<string> }> }>();
+  const isOpen = ofName("app.open");
   for (const [cid, list] of people) {
+    // Each person counts under their latest app.open version, so a slow release shows up per metric.
+    const version = [...sorted(list)].reverse().find((e) => isOpen(e) && typeof e.props?.app_version === "string")?.props?.app_version as string | undefined;
     for (const e of list) {
       if (!ofName("perf.timing")(e) || typeof e.props?.metric !== "string" || typeof e.props?.value !== "number") continue;
       const keys = [e.props.metric, ...(typeof e.props.route === "string" ? [`${e.props.metric}|${e.props.route}`] : [])];
       for (const k of keys) {
-        const b = values.get(k) ?? values.set(k, { v: [], who: new Set(), ratings: new Map() }).get(k)!;
+        const b = values.get(k) ?? values.set(k, { v: [], who: new Set(), ratings: new Map(), ver: new Map() }).get(k)!;
         b.v.push(e.props.value);
         b.who.add(cid);
+        if (version) {
+          const vb = b.ver.get(version) ?? b.ver.set(version, { v: [], who: new Set() }).get(version)!;
+          vb.v.push(e.props.value);
+          vb.who.add(cid);
+        }
         if (typeof e.props.rating === "string") b.ratings.set(e.props.rating, (b.ratings.get(e.props.rating) ?? 0) + 1);
       }
     }
@@ -538,7 +546,7 @@ export function performance(people: People, min: number) {
     .map(([k, b]) => {
       const [metric, route] = k.split("|");
       const good = b.ratings.get("good") ?? 0;
-      return { metric, ...(route ? { route } : {}), people: b.who.size, samples: b.v.length, p50: percentile(b.v, 50), p75: percentile(b.v, 75), p95: percentile(b.v, 95), goodShare: b.ratings.size ? share(good, [...b.ratings.values()].reduce((a, n) => a + n, 0)) : null };
+      return { metric, ...(route ? { route } : {}), people: b.who.size, samples: b.v.length, p50: percentile(b.v, 50), p75: percentile(b.v, 75), p95: percentile(b.v, 95), goodShare: b.ratings.size ? share(good, [...b.ratings.values()].reduce((a, n) => a + n, 0)) : null, byVersion: [...b.ver].filter(([, x]) => x.who.size >= min).map(([version, x]) => ({ version, people: x.who.size, samples: x.v.length, p75: percentile(x.v, 75) })).sort((x, y) => x.version.localeCompare(y.version, undefined, { numeric: true })) };
     })
     .sort((a, b) => a.metric.localeCompare(b.metric) || String(a.route ?? "").localeCompare(String(b.route ?? "")));
 }

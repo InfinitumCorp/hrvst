@@ -540,6 +540,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Errors report by app version.** `errors` now also returns `byVersion`: crash-free share per app version (each person counted under their latest `app.open` version, versions under the minimum left out, sorted numerically), so a bad release shows up. `test/harvest.test.ts` (+1). 398/398.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` all succeed; debug APK installed on the connected device, launched (`am start`, 1.2 s), process alive, no `FATAL EXCEPTION`. `typecheck` and `lint` (JS) clean.
 
+### Sixteenth pass (3 Dec 2026)
+
+- **Performance report by app version.** Each `performance` row now carries `byVersion` (people, samples, p75 per app version, each person under their latest `app.open` version, versions under the minimum left out), so a slow release shows per metric. `test/harvest.test.ts` (+1). 399/399.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` BUILD SUCCESSFUL; debug APK installed on the connected device, launched (`am start -W` Status ok), no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

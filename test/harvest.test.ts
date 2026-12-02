@@ -206,6 +206,15 @@ test("features: repeat use, time to first use and 7-day retention against everyo
   assert.equal(f.retainedOthers, 0.2);
 });
 
+test("performance report gives p75 per app version, hiding small versions", () => {
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:a${i}`, [ev("app.open", 0, { app_version: "1.9.0" }), ev("perf.timing", 1, { metric: "lcp", value: 1000 })]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:b${i}`, [ev("app.open", 0, { app_version: "1.10.0" }), ev("perf.timing", 1, { metric: "lcp", value: 3000 })]]);
+  people.push(["cid:c", [ev("app.open", 0, { app_version: "2.0.0" }), ev("perf.timing", 1, { metric: "lcp", value: 9000 })]]);
+  const r = (buildReport("performance", people, 14, Date.parse(at(60))) as any[]).find((x) => x.metric === "lcp" && !x.route);
+  assert.deepEqual(r.byVersion.map((v: any) => [v.version, v.people, v.p75]), [["1.9.0", 5, 1000], ["1.10.0", 5, 3000]]);
+});
+
 test("errors report crash-free share per app version, hiding small versions", () => {
   const people: Array<[string, UsageEvent[]]> = [];
   for (let i = 0; i < 6; i++) people.push([`cid:a${i}`, [ev("app.open", 0, { app_version: "1.9.0" }), ...(i < 2 ? [ev("error.app", 1, { kind: "crash", code: "C1" })] : [])]]);
