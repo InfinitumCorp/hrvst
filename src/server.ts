@@ -137,6 +137,13 @@ export function authClientKey(req: IncomingMessage, trustProxy = /^(1|true|on|ye
  * (comma separated) or HRVST_RETURN_URL set, only those origins are accepted, so HRVST cannot be used to
  * bounce someone to another site. With neither set, any http(s) address is accepted (development).
  */
+/** An organisation name for buyer access: optional, but text of at most 120 characters when given. */
+export function orgNameOf(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !value.trim() || value.trim().length > 120) throw new HrvstError("orgName must be text of at most 120 characters");
+  return value.trim();
+}
+
 export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.env): string {
   let url: URL;
   try {
@@ -145,7 +152,15 @@ export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.e
     throw new HrvstError("returnUrl is required");
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
-  const allowed = new Set((env.HRVST_RETURN_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+  // Each entry as a real origin, so "https://ru.hrvst.app:443" or capitals still match; bad entries add nothing.
+  const allowed = new Set<string>();
+  for (const entry of (env.HRVST_RETURN_ORIGINS ?? "").split(",")) {
+    try {
+      if (entry.trim()) allowed.add(new URL(entry.trim()).origin);
+    } catch {
+      // not a URL
+    }
+  }
   if (env.HRVST_RETURN_URL) {
     try {
       allowed.add(new URL(env.HRVST_RETURN_URL).origin);
@@ -488,7 +503,7 @@ export function createHrvstServer(
       let routingNote: string | undefined;
       if (geo) {
         try {
-          const annotation = geo.annotate(clientAddress(req), headerHost(req));
+          const annotation = geo.annotate(authClientKey(req), headerHost(req));
           geoLog(formatGeoLog(req.method ?? "GET", url.pathname, annotation));
           const note = geoRoutingNote(annotation);
           if (note) {
@@ -584,10 +599,10 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = checkReturnUrl(String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? ""));
+          const returnUrl = checkReturnUrl(String((typeof body.returnUrl === "string" ? body.returnUrl.trim() : body.returnUrl) || process.env.HRVST_RETURN_URL || ""));
           if (action === "checkout") {
             const planId = String(body.planId ?? "");
-            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));
+            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, orgNameOf(body.orgName)));
             return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
           }
           if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));

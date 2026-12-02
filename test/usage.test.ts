@@ -50,8 +50,10 @@ test("properties that could identify or locate someone are dropped", () => {
       nested: { a: 1 },
       long_text: "y".repeat(81),
     }),
-    { screen: "inbox", count: 3.142, dark_mode: true },
+    { screen: "inbox", dark_mode: true },
   );
+  // Numbers follow the text rule: 5+ digits (a phone, an id) or more than 2 decimals (a coordinate) go.
+  assert.deepEqual(cleanProps({ count: 79161234567, x: 55.75582, y: 37.6173, n: 42, share: 0.25, neg: -3.5 }), { n: 42, share: 0.25, neg: -3.5 });
   assert.equal(cleanProps({ email: "x" }), undefined);
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));

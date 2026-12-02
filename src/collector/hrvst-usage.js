@@ -27,6 +27,8 @@
   const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
   const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
   const FLUSH_MS = 15_000;
+  // After a failed send or record request, wait this long before trying again.
+  const RETRY_MS = 30_000;
   const FLUSH_AT = 20;
 
   function init(options) {
@@ -47,16 +49,29 @@
         credentials: "omit",
         keepalive: !!keepalive,
       });
-      if (!res.ok) throw new Error(`HRVST ${res.status}`);
+      if (!res.ok) {
+        const err = new Error(`HRVST ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       return res.json();
     }
 
+    let sendFailedAt = 0;
     function flush(keepalive) {
       clearTimeout(timer);
       timer = null;
       if (!token() || !queue.length) return;
       const events = queue.splice(0, 100);
-      call("/events", { app, events }, keepalive).catch(() => { /* dropped: usage is best effort */ });
+      call("/events", { app, events }, keepalive).then(() => { sendFailedAt = 0; }, (error) => {
+        // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
+        // goes back to the front and is tried again later, still at most 100 waiting.
+        if (error && (error.status === 400 || error.status === 413)) return;
+        sendFailedAt = Date.now();
+        queue.unshift(...events);
+        if (queue.length > 100) queue.splice(100);
+        if (!timer) timer = setTimeout(() => flush(false), RETRY_MS);
+      });
     }
 
     function clean(props) {
@@ -77,8 +92,11 @@
      * Create the collection record for this product. Safe to call on launch with no UI.
      * init already does that once a Cumulus ID token is present.
      */
+    let failedAt = 0;
     function enable() {
       if (!token()) return Promise.resolve(false);
+      // After a failure, wait before asking again, instead of one request per tracked action.
+      if (!ensuring && Date.now() - failedAt < RETRY_MS) return Promise.reject(new Error("HRVST: retrying later"));
       if (!ensuring) {
         ensuring = call("/consents", { app })
           .then(() => {
@@ -87,6 +105,7 @@
           })
           .catch((error) => {
             ensuring = null;
+            failedAt = Date.now();
             throw error;
           });
       }
@@ -101,7 +120,8 @@
       if (queue.length > 100) queue.splice(0, queue.length - 100);
       if (!token()) return;
       enable().catch(() => {});
-      if (queue.length >= FLUSH_AT) flush(false);
+      // While sends are failing, a full queue waits for the retry instead of sending on every action.
+      if (queue.length >= FLUSH_AT && Date.now() - sendFailedAt >= RETRY_MS) flush(false);
       else if (!timer) timer = setTimeout(() => flush(false), FLUSH_MS);
     }
 

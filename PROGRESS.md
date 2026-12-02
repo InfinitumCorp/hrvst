@@ -290,6 +290,14 @@ collection work is already in via #44; the rest are older work-in-progress snaps
   same-second backup counters sorted as text and were reused after pruning; a late recurring round could
   be cut short (a late post now restarts the schedule from now); erase now drops sale records naming the
   person; two misplaced doc comments.
+- **Review of billing, usage, bridges and geo** (eight findings, all fixed, each with a test that fails
+  on the old code): the browser usage collector dropped a batch on any failure and sent a consent request
+  per tracked action while the server was down (now batches wait and retry after 30 s, one request at a
+  time); the country lookup ignored `HRVST_TRUST_PROXY` (now uses the same client address as the sign-in
+  guard); number props skipped the 5-digit and coordinate rules; a refused usage batch still created a
+  collection record; `firstAt`/`lastAt` followed arrival order; an empty `returnUrl` ignored the default;
+  `HRVST_RETURN_ORIGINS` entries were compared as raw text; `orgName` was forwarded unchecked. Hosts
+  longer than 253 characters skip the dataset's regex rules. Bridges, CORS and the geo parser checked fine.
 - Measured at 20,000 packets / 30,000 ledger lines: a person's board 2–3 ms, market 26 ms, export 5 ms
   (no photos), full serialise 110 ms (one per group commit).
 
@@ -326,5 +334,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 292/292 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 295/295 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

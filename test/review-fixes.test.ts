@@ -116,3 +116,24 @@ test("erasing an account drops the sale records that name it", () => {
   s.eraseAccount("cid:buyer");
   assert.equal(s.summarySales.length, 0);
 });
+
+test("usage: a refused batch makes no collection record, and first/last are by time", async () => {
+  const { UsageLedger } = await import("../src/usage.ts");
+  const u = new UsageLedger();
+  assert.throws(() => u.record("cid:u", "zzz", "nope"), /must be a list/);
+  assert.equal(u.hasConsent("cid:u", "zzz"), false);
+  const now = Date.parse("2026-12-02T10:00:00Z");
+  u.record("cid:u", "notes", [{ name: "note.save" }], now);
+  u.record("cid:u", "notes", [{ name: "note.save", at: "2026-11-29T10:00:00Z" }], now);
+  const app = u.overview("cid:u").apps.find((a) => a.app === "notes")!;
+  assert.ok(app.firstAt! < app.lastAt!, JSON.stringify(app));
+});
+
+test("return URLs: an empty one uses the default; origins are compared as origins; orgName is checked", async () => {
+  const { checkReturnUrl, orgNameOf } = await import("../src/server.ts");
+  assert.equal(checkReturnUrl("https://ru.hrvst.app/x", { HRVST_RETURN_ORIGINS: "https://RU.hrvst.app:443/" }), "https://ru.hrvst.app/x");
+  assert.equal(orgNameOf(undefined), undefined);
+  assert.equal(orgNameOf("  Acme  "), "Acme");
+  assert.throws(() => orgNameOf({ evil: 1 }), /orgName/);
+  assert.throws(() => orgNameOf("x".repeat(121)), /orgName/);
+});

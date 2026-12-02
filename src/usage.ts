@@ -139,7 +139,11 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
     if (!PROP_KEY.test(key)) continue;
     if (blockedKey(key)) continue;
     if (typeof value === "boolean") out[key] = value;
-    else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
+    else if (typeof value === "number" && Number.isFinite(value)) {
+      // Same rule as text: 5+ digits could be a phone or an id; more than 2 decimals could be a coordinate.
+      if (Math.abs(value) >= 10_000 || Math.round(value * 100) !== value * 100) continue;
+      out[key] = value;
+    }
     else if (typeof value === "string") {
       if (value.length > MAX_PROP_TEXT || /\d{5,}/.test(value)) continue;
       const { text, redactions } = privacyFilter(value);
@@ -266,9 +270,10 @@ export class UsageLedger {
    */
   record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
     checkApp(app);
-    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    // Checked before the record is made, so a refused batch leaves nothing behind.
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
     for (const raw of batch) {
@@ -311,8 +316,9 @@ export class UsageLedger {
       apps: [...byApp].map(([app, events]) => ({
         app,
         events: events.length,
-        firstAt: events[0]?.at ?? null,
-        lastAt: events.at(-1)?.at ?? null,
+        // Events may arrive stamped earlier than ones already kept, so not insertion order.
+        firstAt: events.reduce<string | null>((min, e) => (min === null || e.at < min ? e.at : min), null),
+        lastAt: events.reduce<string | null>((max, e) => (max === null || e.at > max ? e.at : max), null),
       })),
     };
   }

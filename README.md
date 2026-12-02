@@ -37,7 +37,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | GET | `/v1/stats` | service only: uptime, requests by status class, rate-limited count, save timings, board counts and whether the credits add up; no account ids |
 | POST | `/v1/credits` | service only: issue Harvest Credits after payment, `{ account, credits, reason }` |
 | GET | `/v1/account/plan` | person only: the plan card, with the HRVST plans, the current plan, and a note after a return from Checkout (`?billing=success|cancelled`) |
-| POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` returns `{ status: "checkout", url }` for Stripe Checkout |
+| POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` (an empty `returnUrl` uses `HRVST_RETURN_URL`; `orgName` is text up to 120 characters) returns `{ status: "checkout", url }` for Stripe Checkout |
 | POST | `/v1/account/plan/portal` | person only: `{ returnUrl }` returns `{ url }` for the Stripe customer portal (Manage billing) |
 | GET | `/v1/firm` | the FIRM Suite card (FIRM, FIRM Wallet, Firmament Network, $HRVST; settlement `coming_soon`); with `?owner=`, that account's Harvest Credits |
 | POST | `/v1/conjure` | `@conjure` forecast for the signed-in person (`{ text, context?, source? }`); `GET /v1/conjure/<ticket>` reads it. Off until `CONJURE_URL` and `CONJURE_PRODUCT_KEY` are set; see `src/conjure/README.md` |
@@ -48,7 +48,7 @@ A person only acts on what they own: refine their own captures, keep, list, dele
 
 ## Plans and billing
 
-The plans are [HRVST] Free, Pro Contributor (`hrvst_pro`, self-serve) and Buyer Access (`hrvst_buyer`, sales-assisted, for organisations only). Payment runs through Infinitum's revenue Worker (`REVENUE_URL`, default `https://infinitum-revenue.infinitumcorp.workers.dev`). HRVST forwards the person's Cumulus ID token to it and never holds a Stripe key. A product renders the plan card from `GET /v1/account/plan`. Subscribe opens the `url` from `/checkout`. Manage billing opens the `url` from `/portal`. Buyer Access first switches the person's account to a business (`POST /v1/me/org`). Checkout opens once Infinitum approves the organisation. Until then the answer is `{ status: "pending_approval", message }`. Set `HRVST_RETURN_ORIGINS` (comma separated, for example the main site and its Russian mirror) so `returnUrl` must be on one of HRVST's own sites; the origin of `HRVST_RETURN_URL` is always allowed. With neither set, any http(s) address is accepted, which is for development only. Set `HRVST_BILLING=off` on any MIL or defense deployment to hide billing.
+The plans are [HRVST] Free, Pro Contributor (`hrvst_pro`, self-serve) and Buyer Access (`hrvst_buyer`, sales-assisted, for organisations only). Payment runs through Infinitum's revenue Worker (`REVENUE_URL`, default `https://infinitum-revenue.infinitumcorp.workers.dev`). HRVST forwards the person's Cumulus ID token to it and never holds a Stripe key. A product renders the plan card from `GET /v1/account/plan`. Subscribe opens the `url` from `/checkout`. Manage billing opens the `url` from `/portal`. Buyer Access first switches the person's account to a business (`POST /v1/me/org`). Checkout opens once Infinitum approves the organisation. Until then the answer is `{ status: "pending_approval", message }`. Set `HRVST_RETURN_ORIGINS` (comma separated, for example the main site and its Russian mirror; each entry is compared as an origin, so a default port or capitals still match) so `returnUrl` must be on one of HRVST's own sites; the origin of `HRVST_RETURN_URL` is always allowed. With neither set, any http(s) address is accepted, which is for development only. Set `HRVST_BILLING=off` on any MIL or defense deployment to hide billing.
 
 ## Web app
 
@@ -300,7 +300,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 | GET | `/v1/usage/cohorts?days=` | group reports on sale (10+ people only) |
 | POST | `/v1/usage/cohorts/:app/buy` | `{ days?, buyer? }`: buy one; a service may name the buyer |
 | POST | `/v1/usage/consents/:app/revoke` | delete stored events for that product. The next send collects again. |
-| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing. |
+| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing (a refused batch creates nothing). A number prop with 5 or more digits, or more than 2 decimals, is dropped like text that could be a phone or a coordinate. |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
 | POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
 
@@ -309,7 +309,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 **Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated, exact). Only those get CORS headers, and only on `/v1/usage/`.
 
 **For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`.
-- `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action.
+- `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action. A batch that fails (offline, server busy, signed out) goes back in the queue (at most 100 waiting) and is tried again after 30 seconds; a batch the server calls malformed is dropped.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
 
 What each Infinitum product already collects, and what of that enters the user file versus the marketplace, is in [docs/infinitum-data-inventory.md](docs/infinitum-data-inventory.md).
