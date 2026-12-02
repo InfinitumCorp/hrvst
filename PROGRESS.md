@@ -329,11 +329,29 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
   buyer could accept (and pay for) an expired packet. All three now retire it the way the sweep does
   (`expirePacket`), which notifies the owner and reopens the mission. `test/expiry.test.ts` (+2).
 
+- **Photos could smuggle metadata (found by fuzzing).** The JPEG cleaner dropped APPn and comments but
+  copied every other segment whole, so EXIF/IPTC text under a reserved marker (`FFBB`, `JPGn`, `DHP`, `EXP`)
+  reached buyers. Only the segments a decoder needs are kept now (SOFn, DHT, DAC, DQT, DRI, DNL, SOS), and
+  each must be exactly its standard size, so nothing can be padded after a table (refused as damaged). PNG
+  chunks on the keep list must be their standard size too (an oversized `pHYs` etc. is dropped).
+  `test/photo-fuzz.test.ts`: 4,000 mangled JPEG/PNG files are either refused with a 4xx or come out with
+  none of the planted metadata; plus both regressions.
+- **Geo datasets fuzzed.** 1,500 corrupted `geoip.dat`/`geosite.dat` files only ever raise `GeoDataError`,
+  and any that load still answer lookups. `test/geo-fuzz.test.ts`.
+- **Token-carrying URLs must be https.** `REVENUE_URL` (gets each person's Cumulus ID token), `CID_ISSUER`
+  (gets every sign-in token), `CONJURE_URL` (the product key) and the @search answer model URL (its API key)
+  now refuse plain http except on localhost; the server refuses to start on a bad `REVENUE_URL` or
+  `CID_ISSUER`, and the bridges turn themselves off. The Architect bridge command is left alone: it often
+  talks to HRVST over a private container network.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
   protocol (shared with the other Infinitum products' button). Fixing it needs the issuer to end
   sessions by POST or cookie; left for the issuer side rather than inventing an endpoint here.
+- **Pixel data is not re-encoded.** The photo cleaner removes every metadata place it knows, but bytes
+  inside the entropy-coded JPEG data or after the end of the PNG deflate stream are copied with the
+  picture. Closing that needs a full decode and re-encode (an image library), which HRVST does not ship.
 - **Single-file store.** Every change rewrites the whole JSON data file (photos are now separate).
   Fine for one node and modest volume; past that it needs a database or a journal. One process
   per data file.
@@ -362,5 +380,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 330/330 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 338/338 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
