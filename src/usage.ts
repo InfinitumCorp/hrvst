@@ -116,6 +116,8 @@ export interface UsageState {
   events: Record<string, UsageEvent[]>;
   /** Daily rollups per app (harvest-daily.ts): no person in them, kept past the raw-event retention. */
   daily?: DailyState;
+  /** The latest client event ids and batch keys per person (at most USAGE_DEDUP_SAVED), so a retry after a restart is still dropped. */
+  seen?: Record<string, string[]>;
 }
 
 /**
@@ -162,6 +164,8 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
 
 /** Client event ids remembered per person to drop a retried batch's repeats (memory only). */
 export const USAGE_DEDUP_WINDOW = 2_000;
+/** How many of those ids per person are written to the data file (the most recent). */
+export const USAGE_DEDUP_SAVED = 300;
 const EVENT_ID = /^[A-Za-z0-9_-]{8,40}$/;
 
 /** See UsageLedger.checkpoint. */
@@ -558,6 +562,7 @@ ${lines.length}
       consents: Object.fromEntries([...this.consentsBy].map(([cid, m]) => [cid, [...m.values()]])),
       events: Object.fromEntries(this.eventsBy),
       ...(Object.keys(this.daily).length ? { daily: this.daily } : {}),
+      ...(this.seenBy.size ? { seen: Object.fromEntries([...this.seenBy].map(([cid, m]) => [cid, m.order.slice(-USAGE_DEDUP_SAVED)])) } : {}),
     };
   }
 
@@ -591,6 +596,12 @@ ${lines.length}
         kept.push({ app: e.app, name: e.name, at: e.at, ...(props ? { props } : {}) });
       }
       if (kept.length) ledger.eventsBy.set(cid, kept.slice(-USAGE_EVENTS_PER_PERSON));
+    }
+    // Only for people who still have a usage record: an erased person's ids are not brought back.
+    for (const [cid, list] of entries(state?.seen)) {
+      if (!Array.isArray(list) || !(ledger.consentsBy.has(cid) || ledger.eventsBy.has(cid))) continue;
+      const order = (list as unknown[]).filter((k): k is string => typeof k === "string" && /^[a-z0-9][a-z0-9_.:-]{0,63}\/(batch:)?[A-Za-z0-9_-]{8,40}$/.test(k)).slice(-USAGE_DEDUP_SAVED);
+      if (order.length) ledger.seenBy.set(cid, { ids: new Set(order), order });
     }
     return ledger;
   }

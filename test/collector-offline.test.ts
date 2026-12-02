@@ -79,3 +79,22 @@ test("old or damaged entries are dropped; sign-out and clear() empty the device 
   q.fire("pagehide");
   await q.settle();
 });
+
+test("server: event ids and batch keys survive a restart, so a device resend after it is still dropped", async () => {
+  const { UsageLedger, USAGE_DEDUP_SAVED } = await import("../src/usage.ts");
+  const a = new UsageLedger();
+  a.record("cid:ada", "veil", [{ name: "connect", eid: "evt-aaaa-0001" }], Date.now(), "batch-key-01");
+  a.record("cid:bob", "veil", [{ name: "connect", eid: "evt-bbbb-0001" }]);
+  a.erase("cid:bob");
+  const saved = JSON.parse(JSON.stringify(a.toJSON()));
+  assert.equal(saved.seen["cid:bob"], undefined, "an erased person's ids are not written");
+  const b = UsageLedger.fromJSON(saved);
+  assert.equal(b.record("cid:ada", "veil", [{ name: "connect", eid: "evt-aaaa-0001" }]).duplicates, 1);
+  assert.equal(b.record("cid:ada", "veil", [{ name: "x" }], Date.now(), "batch-key-01").duplicate, true);
+  assert.equal(b.events("cid:ada", "veil").length, 1);
+  for (let i = 0; i < USAGE_DEDUP_SAVED + 50; i++) b.record("cid:ada", "veil", [{ name: "tick", eid: `evt-many-${String(i).padStart(4, "0")}` }]);
+  assert.equal(b.toJSON().seen!["cid:ada"]!.length, USAGE_DEDUP_SAVED, "only the latest are written");
+  const damaged = UsageLedger.fromJSON({ ...saved, seen: { "cid:ada": ["../x", 5, "veil/evt-aaaa-0001"], "cid:ghost": ["veil/evt-cccc-0001"] } });
+  assert.equal(damaged.toJSON().seen!["cid:ada"]!.length, 1);
+  assert.equal(damaged.toJSON().seen!["cid:ghost"], undefined);
+});

@@ -479,7 +479,9 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   app closed while offline or while HRVST was unreachable (common on phones). Waiting events are now kept in
   the device's storage (`hrvst-usage:q:<app>`, 100 max, 7 days max), written before a closing send and after
   a failed one, and sent on the next launch with their original `eid`s (server dedup). Sign-out and `clear()`
-  empty it, so nothing is sent under the next person's sign-in. `test/collector-offline.test.ts` (2).
+  empty it, so nothing is sent under the next person's sign-in. The server's dedup window was memory only, so
+  a resend after an HRVST restart was stored twice; the latest 300 event ids / batch keys per person are now
+  written to the data file (not for erased people). `test/collector-offline.test.ts` (3).
 
 ### Known limits (not changed)
 
