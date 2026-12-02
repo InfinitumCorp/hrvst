@@ -522,6 +522,13 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Revoke forgets dedup keys.** Turning an app off also drops its kept event ids and batch keys.
 - Tests: `collector-offline` (+2), `forever-admin` (updated). 396/396.
 
+- **Feature report: stickiness.** The features report now also gives each feature `repeat` (share of its users who
+  came back in another session), `medianHoursToFirstUse`, and `retained` vs `retainedOthers` (7-day retention of
+  its users against everyone else; `null` when either side is under the minimum or the person is under 7 days old).
+  `test/harvest.test.ts` (+1). 397/397.
+- **Android gate (2 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` all BUILD SUCCESSFUL;
+  debug APK installed on the connected device, launched, no `FATAL EXCEPTION` in logcat.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

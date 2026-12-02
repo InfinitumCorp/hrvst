@@ -360,11 +360,67 @@ export function overview(people: People, min: number) {
   };
 }
 
-/** Feature adoption: of the people active in the window, the share who used each feature. */
-export function features(people: People, min: number) {
+/**
+ * Feature adoption: of the people active in the window, the share who used each feature; `repeat` is the
+ * share of its users who came back to it in another session, `medianHoursToFirstUse` how long after a
+ * person's first event in the window they first used it, and `retained` / `retainedOthers` the share of its
+ * users and of everyone else still active 7 days or more after their first event (a person whose first event
+ * is under 7 days before `now` is not counted in either). A retention pair with either side under `min`
+ * people shows `null`.
+ */
+export function features(people: People, min: number, now = Date.now()) {
   const active = people.length;
-  return peopleBy(people, (e) => (ofName("feature.use")(e) && typeof e.props?.feature === "string" ? e.props.feature : null), min)
-    .map(({ key, people: p, events }) => ({ feature: key, people: p, uses: events, adoption: share(p, active) }));
+  const stats = new Map<string, { users: number; uses: number; repeat: number; hours: number[]; ret: number; eligible: number }>();
+  const eligibleAll: Array<{ retained: boolean; used: Set<string> }> = [];
+  for (const [, list] of people) {
+    if (!list.length) continue;
+    const ordered = sorted(list);
+    const first = t(ordered[0]!);
+    const last = t(ordered[ordered.length - 1]!);
+    const eligible = now - first >= 7 * DAY;
+    const retained = last - first >= 7 * DAY;
+    const sessionsOf = new Map<string, Set<number>>();
+    const firstUse = new Map<string, number>();
+    const usesOf = new Map<string, number>();
+    sessionize(list).forEach((s, i) => {
+      for (const e of s) {
+        if (!ofName("feature.use")(e) || typeof e.props?.feature !== "string") continue;
+        const f = e.props.feature;
+        (sessionsOf.get(f) ?? sessionsOf.set(f, new Set()).get(f)!).add(i);
+        if (!firstUse.has(f)) firstUse.set(f, t(e));
+        usesOf.set(f, (usesOf.get(f) ?? 0) + 1);
+      }
+    });
+    for (const [f, ss] of sessionsOf) {
+      const st = stats.get(f) ?? stats.set(f, { users: 0, uses: 0, repeat: 0, hours: [], ret: 0, eligible: 0 }).get(f)!;
+      st.users++;
+      st.uses += usesOf.get(f)!;
+      if (ss.size >= 2) st.repeat++;
+      st.hours.push((firstUse.get(f)! - first) / 3_600_000);
+      if (eligible) {
+        st.eligible++;
+        if (retained) st.ret++;
+      }
+    }
+    if (eligible) eligibleAll.push({ retained, used: new Set(sessionsOf.keys()) });
+  }
+  return [...stats]
+    .filter(([, s]) => s.users >= min)
+    .sort(([a, x], [b, y]) => y.users - x.users || y.uses - x.uses || a.localeCompare(b))
+    .map(([feature, s]) => {
+      const others = eligibleAll.filter((p) => !p.used.has(feature));
+      const shown = s.eligible >= min && others.length >= min;
+      return {
+        feature,
+        people: s.users,
+        uses: s.uses,
+        adoption: share(s.users, active),
+        repeat: share(s.repeat, s.users),
+        medianHoursToFirstUse: median(s.hours),
+        retained: shown ? share(s.ret, s.eligible) : null,
+        retainedOthers: shown ? share(others.filter((p) => p.retained).length, others.length) : null,
+      };
+    });
 }
 
 /**
@@ -607,7 +663,7 @@ export function buildReport(name: string, people: People, days: number, now: num
     case "cohorts": return cohorts(people, now, min, params.by);
     case "sessions": return sessions(people, now, days, min);
     case "paths": return paths(people, min, params.start ?? undefined);
-    case "features": return features(people, min);
+    case "features": return features(people, min, now);
     case "experiments": return experiments(people, min);
     case "errors": return errors(people, min);
     case "performance": return performance(people, min);

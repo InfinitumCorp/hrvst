@@ -88,7 +88,7 @@ test("reports aggregate over people and never show a row smaller than the minimu
   assert.equal(all.overview.people, 7);
   assert.equal(all.funnel.entered, 7);
   assert.equal(all.funnel.steps[2].people, 6);
-  assert.deepEqual(all.features[0], { feature: "export", people: 6, uses: 6, adoption: 0.86 });
+  assert.deepEqual(all.features[0], { feature: "export", people: 6, uses: 6, adoption: 0.86, repeat: 0, medianHoursToFirstUse: 0.07, retained: null, retainedOthers: null });
   assert.deepEqual(all.experiments[0].variants[0], { variant: "b", people: 6, converted: 6, rate: 1 });
   assert.equal(all.errors.crashFreeShare, 1);
   assert.equal(all.errors.groups[0].code, "E1");
@@ -150,7 +150,7 @@ test("over HTTP: /v1/harvest is service-only, reports and exports CSV; catalog a
     const ingest = await (await call("/v1/harvest/ingest", "svc")).json();
     assert.equal(ingest.find((s: any) => s.app === APP).rejected.missing_results, 6);
     const features = await (await call(`/v1/harvest/features?app=${APP}&days=7`, "svc")).json();
-    assert.deepEqual(features.data, [{ feature: "export", people: 6, uses: 6, adoption: 1 }]);
+    assert.deepEqual(features.data, [{ feature: "export", people: 6, uses: 6, adoption: 1, repeat: 0, medianHoursToFirstUse: 0, retained: null, retainedOthers: null }]);
     const csv = await call(`/v1/harvest/devices.csv?app=${APP}`, "svc");
     assert.match(csv.headers.get("content-type")!, /text\/csv/);
     assert.match(await csv.text(), /2\.0\.0/);
@@ -188,4 +188,20 @@ test("experiment assignment is stable per person, spread across variants, and ho
   assert.throws(() => assignVariant("cid:x", "hrvst", "e", ["a"]), /2 to 10/);
   assert.throws(() => assignVariant("cid:x", "hrvst", "e", ["a", "a"]), /distinct/);
   assert.throws(() => assignVariant("cid:x", "hrvst", "e", ["a", "b"], [0, 0]), /weights/);
+});
+
+test("features: repeat use, time to first use and 7-day retention against everyone else", () => {
+  const day = 1440;
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) {
+    people.push([`cid:u${i}`, [ev("app.open", 0), ev("feature.use", 60, { feature: "export" }), ev("app.open", 8 * day), ev("feature.use", 8 * day + 1, { feature: "export" })]]);
+    people.push([`cid:o${i}`, [ev("app.open", 0), ev("app.open", i < 1 ? 8 * day : 30)]]);
+  }
+  const now = Date.parse(at(20 * day));
+  const [f] = buildReport("features", people, 30, now, {}) as any[];
+  assert.equal(f.feature, "export");
+  assert.equal(f.repeat, 1);
+  assert.equal(f.medianHoursToFirstUse, 1);
+  assert.equal(f.retained, 1);
+  assert.equal(f.retainedOthers, 0.2);
 });
