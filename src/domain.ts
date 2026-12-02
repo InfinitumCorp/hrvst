@@ -1502,11 +1502,6 @@ export class HrvstBackend {
   }
 
   /**
-   * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person in
-   * it; the platform keeps its 15% and the rest is split equally among those people (any remainder from
-   * the split goes to the platform). Each of them sees the sale in their activity, without the buyer.
-   */
-  /**
    * The listed packets a checklist summary would cover: the market search narrowed to one category with a
    * checklist, packets with at least one answer, the newest SUMMARY_MAX_PACKETS, and never the buyer's own.
    */
@@ -1567,6 +1562,11 @@ export class HrvstBackend {
     return { summary, priceCredits: price };
   }
 
+  /**
+   * Sell a group report on `app` to `buyer`. The price is cohortPrice of the rounded group size; the
+   * platform keeps exactly its 15% and the rest is split evenly among the people in it. Each of them
+   * sees the sale in their activity, without the buyer.
+   */
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
     account(buyer, "buyer");
     const since = now - Math.max(days, 14) * 24 * 60 * 60 * 1000;
