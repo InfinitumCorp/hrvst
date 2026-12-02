@@ -154,6 +154,10 @@ test("over HTTP: /v1/harvest is service-only, reports and exports CSV; catalog a
     assert.equal((await call(`/v1/harvest/features?app=${APP}&days=0`, "svc")).status, 400);
     assert.equal((await call(`/v1/harvest/nope?app=${APP}`, "svc")).status, 404);
     assert.equal((await call("/v1/harvest/features", "svc", {})).status, 404);
+    const daily = await call(`/v1/harvest/daily?app=${APP}&days=30`, "svc");
+    assert.equal(daily.status, 200);
+    assert.deepEqual((await daily.json()).series, [], "today is not a complete day yet");
+    assert.equal((await call(`/v1/harvest/daily?app=${APP}&days=0`, "svc")).status, 400);
     const cat = await (await call("/v1/usage/catalog", "t-hv0")).json();
     assert.ok(cat.events.some((e: any) => e.name === "search.submit"));
     const journeys = await (await call(`/v1/usage/journeys?app=${APP}`, "t-hv0")).json();

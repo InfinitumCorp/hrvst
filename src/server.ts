@@ -21,6 +21,7 @@ import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
 import { buildReport, describeSessions, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv } from "./export-csv.ts";
+import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { backupDataFile } from "./backup.ts";
 
@@ -494,7 +495,8 @@ export function createHrvstServer(
   // Once an hour: forget usage events past their retention period.
   const pruner = setInterval(() => {
     try {
-      if (store.usage.prune() + store.pruneCohortSales()) store.save();
+      // Roll up first, so the days about to leave raw retention are counted before their events go.
+      if (store.usage.rollup() + store.usage.prune() + store.pruneCohortSales()) store.save();
     } catch (error) {
       console.error("HRVST usage prune failed:", error);
     }
@@ -799,6 +801,14 @@ export function createHrvstServer(
         if (req.method !== "GET") throw new HrvstError("not found", 404);
         if (!id) return json(res, 200, { reports: REPORTS, minPeople: REPORT_MIN_PEOPLE, apps: store.usage.apps() });
         if (id === "ingest" && !action) return json(res, 200, store.usage.ingest());
+        // Daily trends from the rollups, which outlive the raw events (up to DAILY_KEEP_DAYS).
+        if (id === "daily" && !action) {
+          const app = checkApp(url.searchParams.get("app"));
+          const days = Number(url.searchParams.get("days") ?? 90);
+          if (!Number.isInteger(days) || days < 1 || days > DAILY_KEEP_DAYS) throw new HrvstError(`days must be 1 to ${DAILY_KEEP_DAYS}`);
+          store.usage.rollup();
+          return json(res, 200, { app, days, minPeople: DAILY_MIN_PEOPLE, ...store.usage.dailyReport(app, days) });
+        }
         const csv = id.endsWith(".csv");
         const name = csv ? id.slice(0, -4) : id;
         const app = checkApp(url.searchParams.get("app"));

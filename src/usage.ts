@@ -1,5 +1,6 @@
 import { HrvstError, privacyFilter } from "./domain.ts";
 import { validateEvent } from "./harvest-catalog.ts";
+import { dailyReport, loadDaily, rollupAll, type DailyState } from "./harvest-daily.ts";
 
 /**
  * Built-in usage collection for Infinitum user files.
@@ -112,6 +113,8 @@ export interface UsageOverview {
 export interface UsageState {
   consents: Record<string, UsageConsent[]>;
   events: Record<string, UsageEvent[]>;
+  /** Daily rollups per app (harvest-daily.ts): no person in them, kept past the raw-event retention. */
+  daily?: DailyState;
 }
 
 /**
@@ -174,6 +177,7 @@ export class UsageLedger {
   private eventsBy = new Map<string, UsageEvent[]>();
   private seenBy = new Map<string, { ids: Set<string>; order: string[] }>();
   /** Ingest counters per app since the process started (memory only, no personal data). */
+  private daily: DailyState = {};
   private ingestBy = new Map<string, { batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }>();
 
   /** What ingestion has taken and refused per app since start: for monitoring a product's collector. */
@@ -406,6 +410,16 @@ export class UsageLedger {
     events.length = w;
   }
 
+  /** Bring the daily rollups up to date from the raw events. Returns how many stored days changed. */
+  rollup(now = Date.now()): number {
+    return rollupAll(this.daily, this.eventsBy, USAGE_RETENTION_DAYS, now);
+  }
+
+  /** One app's daily rollups over the last `days` days (up to the rollup keep period). */
+  dailyReport(app: string, days: number, now = Date.now()) {
+    return dailyReport(this.daily, app, days, now);
+  }
+
   /** Forget events older than the retention period. Returns how many went. */
   prune(now = Date.now()): number {
     const cutoff = now - USAGE_RETENTION_DAYS * DAY;
@@ -500,6 +514,7 @@ export class UsageLedger {
     return {
       consents: Object.fromEntries([...this.consentsBy].map(([cid, m]) => [cid, [...m.values()]])),
       events: Object.fromEntries(this.eventsBy),
+      ...(Object.keys(this.daily).length ? { daily: this.daily } : {}),
     };
   }
 
@@ -509,6 +524,7 @@ export class UsageLedger {
    */
   static fromJSON(state: UsageState | undefined): UsageLedger {
     const ledger = new UsageLedger();
+    ledger.daily = loadDaily(state?.daily);
     const entries = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>) : []);
     for (const [cid, list] of entries(state?.consents)) {
       if (!Array.isArray(list)) continue;
