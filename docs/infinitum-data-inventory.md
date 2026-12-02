@@ -17,7 +17,7 @@ This inventory is what each product can collect or already collects. It is not a
 | Data | User file via HRVST | Commercial sale side | Already in the product |
 |---|---|---|---|
 | Cumulus ID of the signed-in person | Account the events are filed under | Owner on packets the person keeps; hidden from buyers | Session token in the tab only |
-| Usage events (`app.open` and any `track` name, minute, small props) | Always on for `app: hrvst` and every other product id | A summary of at least 20 actions can be packaged only when the person asks | Collector queue in the browser until flush |
+| Usage events (`app.open` and any `track` name, minute, small props) | Always on for `app: hrvst` and every other product id | A summary of at least 20 actions can be packaged only when the person asks | Collector queue in the browser until flush; unsent events (at most 100, 7 days) wait in the device's localStorage across closes and are cleared on sign-out |
 | Capture notes, place label, place class, category, tags, severity | Not copied as usage events | Privacy-filtered into a packet; owner chooses keep, list or delete | Silo until refined or erased |
 | Restricted-place notes | Same | Refine into a private packet only with `optedIn`; never sold | On device until that refine |
 | Approximate area (0.01° grid), photo, checklist facts, barcode, noise level, follow-up text, observed time | No | Travel onto a non-restricted packet and its listing; area is refused on restricted places | Device measurement or file, then the capture |

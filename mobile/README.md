@@ -35,3 +35,16 @@ no ads when consent says ads may not be requested; an adaptive banner at the bot
 padded by its height); an interstitial after an action finishes, at most once every four minutes
 and never in the first minute. In a browser the script does nothing and the web app's
 Content-Security-Policy is unchanged.
+
+## HRVST's own telemetry (Android)
+
+The app embeds HRVST's official usage collector as app `hrvst` (always on once signed in with Cumulus ID).
+A small native plugin, `HrvstExitPlugin` (`android/app/src/main/java/com/infinitumcorp/hrvst/`), adds:
+
+- `pending()`: crashes, native crashes and ANRs of earlier runs (Android 11+, `ApplicationExitInfo`), kind
+  and time only, each reported once as an `error.app` event.
+- `info()`: the installed app's `versionName`, `versionCode` (`build`) and install source (`store`,
+  `sideload`, `unknown`), sent on `app.open`.
+
+No stack, message, trace file or device identifier leaves the phone through it. `testDebugUnitTest` runs
+`HrvstExitPluginTest`. iOS has no counterpart yet (it needs a Mac to build); the iOS app sends the page's version.
