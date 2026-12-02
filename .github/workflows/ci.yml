@@ -20,3 +20,25 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+  container:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t hrvst:ci .
+      - name: Refuses to start without a token
+        run: |
+          if docker run --rm hrvst:ci; then echo "started without HRVST_API_TOKEN"; exit 1; fi
+      - name: Serves /healthz, the web app and an authenticated API call
+        run: |
+          docker run -d --name hrvst -p 7340:7340 -e HRVST_API_TOKEN=ci-only-token \
+            -e HRVST_DATA_FILE=/data/hrvst.json hrvst:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:7340/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:7340/healthz | grep -q '"storage":"file"'
+          curl -fsS http://127.0.0.1:7340/ | grep -qi '<html'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7340/v1/board)" = 401
+          curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7340/v1/market
+          docker exec hrvst test -s /data/hrvst.json
+          test "$(docker inspect -f '{{.Config.User}}' hrvst)" = node
+      - if: always()
+        run: docker logs hrvst || true
