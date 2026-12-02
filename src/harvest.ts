@@ -611,6 +611,27 @@ export function activity(people: People, min: number) {
   return { people: people.length >= min ? people.length : 0, byHour: show(hours, "hour"), byWeekday: show(weekdays, "weekday") };
 }
 
+/**
+ * Engagement depth: how many different UTC days each person was active in the window, as a distribution
+ * of people (each person counts once), and the share active on 4 or more days (`regulars`). A row under
+ * `min` people is left out; a window under `min` people shows no distribution.
+ */
+export function engagement(people: People, min: number) {
+  if (people.length < min) return { suppressed: true };
+  const who = new Map<string, Set<string>>();
+  let regulars = 0;
+  for (const [cid, list] of people) {
+    const dayset = new Set<number>();
+    for (const e of list) if (!Number.isNaN(t(e))) dayset.add(Math.floor(t(e) / DAY));
+    if (!dayset.size) continue;
+    if (dayset.size >= 4) regulars++;
+    const k = bucket(dayset.size, [1, 2, 4, 7], " days");
+    (who.get(k) ?? who.set(k, new Set()).get(k)!).add(cid);
+  }
+  const activeDays = [...who].filter(([, w]) => w.size >= min).map(([key, w]) => ({ key, people: w.size })).sort((a, b) => b.people - a.people || a.key.localeCompare(b.key));
+  return { suppressed: false, people: people.length, activeDays, regulars: regulars >= min ? share(regulars, people.length) : null };
+}
+
 /** In-app search: submissions, zero-result share, median result count, click-through, common queries. */
 export function search(people: People, min: number) {
   const isSubmit = ofName("search.submit");
@@ -721,7 +742,7 @@ export function live(people: People, now: number, min: number) {
   return { windows, topEvents: peopleBy(hour, (e) => e.name.replace(/:v\d{1,3}$/, ""), min).slice(0, 15).map(({ key, people: p, events }) => ({ name: key, people: p, events })) };
 }
 
-export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend", "activity"] as const;
+export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend", "activity", "engagement"] as const;
 export type ReportName = (typeof REPORTS)[number];
 
 export interface ReportParams {
@@ -755,6 +776,7 @@ export function buildReport(name: string, people: People, days: number, now: num
     case "devices": return devices(people, min);
     case "trend": return trend(people, now, days, min);
     case "activity": return activity(people, min);
+    case "engagement": return engagement(people, min);
     default: throw new HrvstError(`unknown report; one of ${REPORTS.join(", ")}`, 404);
   }
 }

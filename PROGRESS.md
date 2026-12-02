@@ -560,6 +560,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Activity report.** New `activity` report (also in the export): people and events per UTC hour of day and per weekday, slots under the minimum suppressed. Test in `test/harvest.test.ts`. 401/401.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Twentieth pass (3 Dec 2026)
+
+- **Engagement report.** New `engagement` report (also in the export): people by number of different UTC days active in the window (0-1, 2, 3-4, 5-7, 8+ days) and the share active on 4 or more days (`regulars`); rows and the share under the minimum are left out. Test in `test/harvest.test.ts`. 402/402.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

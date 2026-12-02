@@ -270,3 +270,19 @@ test("activity: people and events per UTC hour and weekday, small slots suppress
   assert.deepEqual(small, { people: 0, byHour: [], byWeekday: [] });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("engagement: people by active days, small rows suppressed", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  const e = (iso: string): UsageEvent => ({ app: "hrvst", name: "app.open", at: iso, props: {} } as UsageEvent);
+  const days = (n: number) => Array.from({ length: n }, (_, i) => e(`2026-12-0${i + 1}T09:00:00Z`));
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:one${i}`, days(1)]);
+  for (let i = 0; i < 5; i++) people.push([`cid:five${i}`, days(5)]);
+  people.push(["cid:two", days(2)]);
+  const r = buildReport("engagement", people, 7, now) as any;
+  assert.equal(r.people, 11);
+  assert.deepEqual(r.activeDays, [{ key: "0-1 days", people: 5 }, { key: "5-7 days", people: 5 }]);
+  assert.equal(r.regulars, 0.45);
+  assert.deepEqual(buildReport("engagement", people.slice(0, 2), 7, now), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
