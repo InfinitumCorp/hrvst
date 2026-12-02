@@ -113,6 +113,30 @@ call, that `/data/hrvst.json` was written, and that it runs as `node`. Docker/Po
 available locally (the Podman VM belongs to OpenBot and was left alone), so CI is where the image
 is verified. Draft PR #45 opened so CI runs on this branch; not to be merged without William's OK.
 
+### Further fixes (second review pass)
+
+Findings from a review of the smaller modules; each was confirmed (most by an existing test that
+encoded the wrong behaviour) before fixing.
+
+- **Contributors underpaid.** Group reports and checklist summaries floored each share and sent the
+  leftover to the platform: 20% of a group report, up to 25% of a summary, instead of 15%. Shares now
+  use `splitEvenly`; the platform keeps exactly its fee.
+- **Group size leak.** A group report's price was `people × 10` on the exact count, undoing the
+  rounding of `people` to a multiple of 5. Now priced on the rounded count (`cohortPrice`).
+- **Usage props.** Joined identity keys (`firstname`, `homeaddress`, `devicemodel`) passed the
+  whole-word filter. Blocked words of 4+ letters are now refused anywhere in a key.
+- **Photo APP0/APP14.** Kept whole, so a JFIF thumbnail / JFXX extension (a copy of the uncropped
+  picture) or hidden bytes survived. Rebuilt from their standard fields only.
+- **CSV numbers.** Negative coordinates were prefixed with `'` by the formula guard. Numbers are now
+  written as numbers; text is still guarded.
+- **Billing.** `returnUrl` was an open redirect; `HRVST_RETURN_ORIGINS` / `HRVST_RETURN_URL` now
+  restrict it. A Worker answering JSON `null` crashed with a 500; now an empty answer.
+- **Bridges.** `@conjure/@scalvs/@search` bodies over 64 KB gave 500; now 413, with API headers.
+- **Caps.** 10 claimed-unsubmitted missions per person (one account could freeze the board for 7
+  days); 5,000 live captures per person; usage kept for 50 apps per person; `threadSize` counts
+  only listed packets (it revealed private follow-ups).
+- **Settings.** Mistyped `HRVST_RATE_*` / `PORT` stop the server instead of silently disabling a limit.
+
 ## Audit notes (reviewed, no change needed)
 
 Checked the highest-risk paths; all sound:
@@ -137,5 +161,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 183/183 · `npm start` boots (with a token) · Docker
-image defined · all open `feat/*` branches are behind HEAD (nothing to merge in).
+`npm run typecheck` clean · `npm test` 216/216 · CI (Node 22.18 tests + container build/smoke) green on
+draft PR #45 · `npm start` boots (with a token).
