@@ -535,6 +535,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - Reviewed open `origin/*` branches (`always-on-user-file-collection`, `hrvst-forever-admin-usage`, `hrvst-full-build`, and the old single-feature branches): all are earlier versions of work already on this branch; merging would remove newer code, so nothing was brought in.
 - No product code changed this pass, so the Android gate result from the thirteenth pass stands (nothing to rebuild).
 
+### Fifteenth pass (3 Dec 2026)
+
+- **Errors report by app version.** `errors` now also returns `byVersion`: crash-free share per app version (each person counted under their latest `app.open` version, versions under the minimum left out, sorted numerically), so a bad release shows up. `test/harvest.test.ts` (+1). 398/398.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` all succeed; debug APK installed on the connected device, launched (`am start`, 1.2 s), process alive, no `FATAL EXCEPTION`. `typecheck` and `lint` (JS) clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

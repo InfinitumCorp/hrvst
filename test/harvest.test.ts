@@ -205,3 +205,15 @@ test("features: repeat use, time to first use and 7-day retention against everyo
   assert.equal(f.retained, 1);
   assert.equal(f.retainedOthers, 0.2);
 });
+
+test("errors report crash-free share per app version, hiding small versions", () => {
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 6; i++) people.push([`cid:a${i}`, [ev("app.open", 0, { app_version: "1.9.0" }), ...(i < 2 ? [ev("error.app", 1, { kind: "crash", code: "C1" })] : [])]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:b${i}`, [ev("app.open", 0, { app_version: "1.10.0" })]]);
+  people.push(["cid:c", [ev("app.open", 0, { app_version: "2.0.0-beta" }), ev("error.app", 1, { kind: "crash" })]]);
+  const r = buildReport("errors", people, 14, Date.parse(at(60))) as any;
+  assert.deepEqual(r.byVersion, [
+    { version: "1.9.0", people: 6, crashFreeShare: 0.67 },
+    { version: "1.10.0", people: 5, crashFreeShare: 1 },
+  ]);
+});

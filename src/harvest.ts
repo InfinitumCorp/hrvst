@@ -501,7 +501,21 @@ export function errors(people: People, min: number) {
     const [kind, code, source] = key.split("|");
     return { kind, code, source, people: p, events };
   });
-  return { people: people.length, crashFreeShare: people.length >= min ? share(people.length - crashed, people.length) : null, groups: groups.slice(0, 50) };
+  // Crash-free share per app version (each person counts under their latest app.open version), to spot a bad release.
+  const isOpen = ofName("app.open");
+  const byVer = new Map<string, { people: number; crashed: number }>();
+  for (const [, list] of people) {
+    const ver = [...sorted(list)].reverse().find((e) => isOpen(e) && typeof e.props?.app_version === "string")?.props?.app_version as string | undefined;
+    if (!ver) continue;
+    const b = byVer.get(ver) ?? byVer.set(ver, { people: 0, crashed: 0 }).get(ver)!;
+    b.people++;
+    if (list.some((e) => isErr(e) && (e.props?.kind === "crash" || e.props?.kind === "anr" || e.props?.fatal === true))) b.crashed++;
+  }
+  const byVersion = [...byVer]
+    .filter(([, b]) => b.people >= min)
+    .map(([version, b]) => ({ version, people: b.people, crashFreeShare: share(b.people - b.crashed, b.people) }))
+    .sort((a, b) => a.version.localeCompare(b.version, undefined, { numeric: true }));
+  return { people: people.length, crashFreeShare: people.length >= min ? share(people.length - crashed, people.length) : null, groups: groups.slice(0, 50), byVersion };
 }
 
 /** Timings and web vitals: count and percentiles per metric (and per route when given). */
