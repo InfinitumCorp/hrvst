@@ -361,3 +361,16 @@ test("activation: people by days to first feature use or never, small rows suppr
   assert.deepEqual(buildReport("activation", people.slice(0, 2), 30, 0), { suppressed: true });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("gaps: people by longest gap between consecutive events, small rows suppressed", () => {
+  const e = (at: string): UsageEvent => ({ app: "hrvst", name: "a", at, props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:tight${i}`, [e("2026-12-02T09:00:00Z"), e("2026-12-02T10:00:00Z")]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:wide${i}`, [e("2026-12-20T09:00:00Z"), e("2026-12-01T09:00:00Z"), e("2026-12-02T09:00:00Z")]]);
+  people.push(["cid:single", [e("2026-12-01T09:00:00Z")]]);
+  const r = buildReport("gaps", people, 30, 0) as any;
+  assert.equal(r.people, 11);
+  assert.deepEqual(r.longestGapDays.map((x: any) => x.key).sort(), ["0 days", "8+ days"]);
+  assert.deepEqual(buildReport("gaps", people.slice(0, 2), 30, 0), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
