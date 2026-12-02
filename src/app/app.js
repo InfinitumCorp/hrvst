@@ -656,6 +656,7 @@
         }, t("Buy for {n} credits", { n: l.priceCredits })),
       ),
     )), t("Nothing listed right now."));
+    return listings.length;
   }
 
   function renderMissions() {
@@ -1145,7 +1146,10 @@
         endpoint: configured || new URL("/v1/usage", location.origin).href,
         token: () => (window.CumulusID && window.CumulusID.token()) || null,
       });
-      usage.track("app.open", { platform: appPlatform() });
+      const platform = appPlatform();
+      usage.track("app.open", { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}) });
+      // UTM tags and the referring site, when the page was opened from a link elsewhere.
+      if (usage.campaign) usage.campaign();
     }
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
     for (const sel of document.querySelectorAll(".category-select")) {
@@ -1283,7 +1287,9 @@
 
     $("market-filter").addEventListener("submit", (ev) => {
       ev.preventDefault();
-      renderMarket().catch((e) => status(e.message, true));
+      // A submitted search (never keystrokes): the query text and how many listings came back.
+      const q = String(new FormData($("market-filter")).get("q") || "");
+      renderMarket().then((n) => { if (usage && usage.search) usage.search(q, n, "market"); }).catch((e) => status(e.message, true));
     });
 
     $("purchases-csv").addEventListener("click", () => act(t("Download"), async () => {
