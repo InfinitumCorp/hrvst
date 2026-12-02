@@ -313,3 +313,16 @@ test("intensity: people by events produced, small rows suppressed", () => {
   assert.deepEqual(buildReport("intensity", people.slice(0, 2), 14, 0), { suppressed: true });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("breadth: people by different event names, small rows suppressed", () => {
+  const e = (name: string): UsageEvent => ({ app: "hrvst", name, at: "2026-12-02T09:00:00Z", props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:one${i}`, [e("app.open"), e("app.open:v2")]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:many${i}`, ["a", "b", "c", "d", "e", "f"].map(e)]);
+  people.push(["cid:two", [e("a"), e("b")]]);
+  const r = buildReport("breadth", people, 14, 0) as any;
+  assert.equal(r.people, 11);
+  assert.equal(r.eventNames.length, 2);
+  assert.deepEqual(buildReport("breadth", people.slice(0, 2), 14, 0), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
