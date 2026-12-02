@@ -163,3 +163,15 @@ test("one person keeps at most CAPTURE_LIMIT captures; deleting frees room; the 
   store.eraseAccount("cid:busy");
   store.capture({ owner: "cid:busy", note: "fresh start", placeLabel: "p", placeClass: "street" });
 });
+
+test("a thread's size counts only listed packets, not the owner's private follow-ups", () => {
+  const store = new HrvstBackend();
+  const p1 = keptPacket(store, "cid:a");
+  store.decide(p1.id, "list", 20, "cid:a");
+  const c2 = store.followUp(p1.id, { note: "Wider now.", status: "worse" }, "cid:a");
+  const p2 = store.refine(c2.id, false, "cid:a").packet!;
+  store.decide(p2.id, "keep", undefined, "cid:a");
+  assert.deepEqual(store.market({ thread: p1.id }).map((l) => l.threadSize), [1]);
+  store.decide(p2.id, "list", 20, "cid:a");
+  assert.deepEqual(store.market({ thread: p1.id }).map((l) => l.threadSize), [2, 2]);
+});
