@@ -9,8 +9,8 @@ import {
   type UsageState,
   type UsageSummary,
 } from "./usage.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { StrippedPhoto } from "./photo.ts";
 import {
   CONTRIBUTOR_SHARE_BPS,
@@ -1572,8 +1572,8 @@ export class HrvstBackend {
   }
 
   /** Everything needed to rebuild the store, including the proof-chain tip. */
-  toJSON(): StoredState {
-    const photos = [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type, data: p.bytes.toString("base64") }));
+  toJSON(withPhotos = true): StoredState {
+    const photos = withPhotos ? [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type, data: p.bytes.toString("base64") })) : [];
     return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales, photos };
   }
 
@@ -1596,16 +1596,58 @@ export class HrvstBackend {
     return store;
   }
 
-  /** Write the store to disk atomically (temp file, then rename). No-op without a data file. */
+  /**
+   * Write the store to disk atomically (temp file, then rename). No-op without a data file. Photos are
+   * kept as their own files next to it (`<file>.photos/<capture id>`), written once when added, so a
+   * change to the board does not rewrite every picture. New photo files are written before the data
+   * file that names them; files no longer named are removed after it.
+   */
   save(file = this.file) {
     if (!file) return;
     mkdirSync(dirname(file), { recursive: true });
+    const dir = photoDir(file);
+    const written = this.photoFilesWritten.get(file) ?? new Set<string>();
+    this.photoFilesWritten.set(file, written);
+    for (const [captureId, photo] of this.photos) {
+      if (written.has(captureId)) continue;
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const target = join(dir, captureId);
+      const part = `${target}.${process.pid}.tmp`;
+      writeFileSync(part, photo.bytes, { mode: 0o600 });
+      renameSync(part, target);
+      written.add(captureId);
+    }
+    const { photos: _inline, ...state } = this.toJSON(false);
+    const photoFiles = [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type }));
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.toJSON()), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ ...state, photoFiles }), { mode: 0o600 });
     renameSync(tmp, file);
+    for (const captureId of [...written]) {
+      if (this.photos.has(captureId)) continue;
+      rmSync(join(dir, captureId), { force: true });
+      written.delete(captureId);
+    }
   }
 
   file?: string;
+  /** Per data file, the photo files already on disk, so each is written only once. */
+  private photoFilesWritten = new Map<string, Set<string>>();
+
+  /** Load the photo files a saved data file names; a data file from before this keeps them inline. */
+  static readPhotoFiles(file: string, state: StoredState): StoredState {
+    if (!state.photoFiles?.length) return state;
+    const dir = photoDir(file);
+    const photos = state.photoFiles.map(({ captureId, type }) => {
+      if (!/^cap_[0-9a-f-]{1,60}$/.test(captureId)) throw new Error(`HRVST data file names a bad photo id ${captureId}`);
+      return { captureId, type, data: readFileSync(join(dir, captureId)).toString("base64") };
+    });
+    return { ...state, photos: [...(state.photos ?? []), ...photos] };
+  }
+
+  /** Mark the photos just loaded from `file` as already on disk there. */
+  notePhotosOnDisk(file: string, state: StoredState) {
+    this.photoFilesWritten.set(file, new Set((state.photoFiles ?? []).map((p) => p.captureId)));
+  }
 
   private requireCapture(id: string): Capture {
     const capture = this.captures.get(id);
@@ -1633,9 +1675,16 @@ export type StoredState = Omit<Board, "activity"> & {
   cohortSales?: Array<{ buyer: string; app: string; at: string }>;
   /** Photo files by capture, base64. Files written before photos have none. */
   photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
+  /** Photos kept as files beside the data file (`<file>.photos/<captureId>`). */
+  photoFiles?: Array<{ captureId: string; type: PhotoRef["type"] }>;
   version: 1;
   chainTip: string | null;
 };
+
+/** Where a data file's photos live. */
+export function photoDir(file: string): string {
+  return `${file}.photos`;
+}
 
 let backend: HrvstBackend | null = null;
 
@@ -1645,7 +1694,9 @@ let backend: HrvstBackend | null = null;
  */
 export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
   if (file && existsSync(file)) {
-    const store = HrvstBackend.fromJSON(JSON.parse(readFileSync(file, "utf8")) as StoredState);
+    const state = JSON.parse(readFileSync(file, "utf8")) as StoredState;
+    const store = HrvstBackend.fromJSON(HrvstBackend.readPhotoFiles(file, state));
+    store.notePhotosOnDisk(file, state);
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);
