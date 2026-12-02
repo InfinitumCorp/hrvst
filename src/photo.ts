@@ -60,6 +60,18 @@ function stripJpeg(src: Buffer): StrippedPhoto {
       i = end;
       continue;
     }
+    // APP0 and APP14 are kept only as their bare standard fields, rebuilt here: a JFIF thumbnail (a small
+    // copy of the uncropped picture), a JFXX extension or any extra bytes hidden in them do not survive.
+    if (marker === 0xe0 || marker === 0xee) {
+      const kept = marker === 0xe0 ? bareJfif(src.subarray(i + 4, end)) : bareAdobe(src.subarray(i + 4, end));
+      if (!kept) removed.add(marker === 0xe0 ? "thumbnail" : "other metadata");
+      else {
+        if (kept.trimmed) removed.add(marker === 0xe0 ? "thumbnail" : "other metadata");
+        out.push(kept.segment);
+      }
+      i = end;
+      continue;
+    }
     // Start of frame (baseline, progressive, ...): the picture's size.
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       if (length < 7) throw bad();
@@ -78,6 +90,27 @@ function stripJpeg(src: Buffer): StrippedPhoto {
     }
   }
   return finish("image/jpeg", Buffer.concat(out), width, height, removed);
+}
+
+function segment(marker: number, payload: Buffer): Buffer {
+  const head = Buffer.from([0xff, marker, 0, 0]);
+  head.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([head, payload]);
+}
+
+/** JFIF: identifier, version, density units and X/Y density; thumbnail size forced to 0x0 with no pixels. */
+function bareJfif(body: Buffer): { segment: Buffer; trimmed: boolean } | null {
+  if (body.length < 14 || body.subarray(0, 5).toString("latin1") !== "JFIF\0") return null;
+  const payload = Buffer.from(body.subarray(0, 14));
+  payload[12] = 0;
+  payload[13] = 0;
+  return { segment: segment(0xe0, payload), trimmed: body.length > 14 || body[12] !== 0 || body[13] !== 0 };
+}
+
+/** Adobe: identifier, version, two flag words and the colour transform, nothing else. */
+function bareAdobe(body: Buffer): { segment: Buffer; trimmed: boolean } | null {
+  if (body.length < 12 || body.subarray(0, 5).toString("latin1") !== "Adobe") return null;
+  return { segment: segment(0xee, Buffer.from(body.subarray(0, 12))), trimmed: body.length > 12 };
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
