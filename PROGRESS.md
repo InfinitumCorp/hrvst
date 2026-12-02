@@ -570,6 +570,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Recency report.** New `recency` report (also in the export): people by whole days since they were last active (0, 1, 2-3, 4-7, 8-14, 15+), rows under the minimum left out. Test in `test/harvest.test.ts`. 403/403.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Twenty-second pass (3 Dec 2026)
+
+- **Intensity report.** New `intensity` report (also in the export): people by number of events produced in the window (1, 2-5, 6-20, 21-100, 101+), rows under the minimum left out. Test in `test/harvest.test.ts`. 404/404.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own

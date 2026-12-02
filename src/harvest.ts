@@ -650,6 +650,22 @@ export function recency(people: People, now: number, min: number) {
   return { suppressed: false, people: people.length, lastSeen };
 }
 
+/**
+ * Intensity: how many events each person produced in the window, as a distribution of people (each person
+ * counts once). A row under `min` people is left out; a window under `min` people shows none.
+ */
+export function intensity(people: People, min: number) {
+  if (people.length < min) return { suppressed: true };
+  const who = new Map<string, Set<string>>();
+  for (const [cid, list] of people) {
+    if (!list.length) continue;
+    const k = bucket(list.length, [1, 5, 20, 100], " events");
+    (who.get(k) ?? who.set(k, new Set()).get(k)!).add(cid);
+  }
+  const eventsPerPerson = [...who].filter(([, w]) => w.size >= min).map(([key, w]) => ({ key, people: w.size })).sort((a, b) => b.people - a.people || a.key.localeCompare(b.key));
+  return { suppressed: false, people: people.length, eventsPerPerson };
+}
+
 /** In-app search: submissions, zero-result share, median result count, click-through, common queries. */
 export function search(people: People, min: number) {
   const isSubmit = ofName("search.submit");
@@ -760,7 +776,7 @@ export function live(people: People, now: number, min: number) {
   return { windows, topEvents: peopleBy(hour, (e) => e.name.replace(/:v\d{1,3}$/, ""), min).slice(0, 15).map(({ key, people: p, events }) => ({ name: key, people: p, events })) };
 }
 
-export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend", "activity", "engagement", "recency"] as const;
+export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend", "activity", "engagement", "recency", "intensity"] as const;
 export type ReportName = (typeof REPORTS)[number];
 
 export interface ReportParams {
@@ -796,6 +812,7 @@ export function buildReport(name: string, people: People, days: number, now: num
     case "activity": return activity(people, min);
     case "engagement": return engagement(people, min);
     case "recency": return recency(people, now, min);
+    case "intensity": return intensity(people, min);
     default: throw new HrvstError(`unknown report; one of ${REPORTS.join(", ")}`, 404);
   }
 }
