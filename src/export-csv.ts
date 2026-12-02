@@ -7,6 +7,8 @@ import type { Delivery } from "./types.ts";
  */
 export function csvCell(value: unknown): string {
   if (value === undefined || value === null) return "";
+  // Numbers (a negative longitude, a count) are written as numbers; only text can carry a formula.
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
   let text = typeof value === "string" ? value : String(value);
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
