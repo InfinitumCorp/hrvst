@@ -63,3 +63,13 @@ test("the access log is on unless HRVST_ACCESS_LOG turns it off", () => {
   assert.equal(accessLogEnabled({ HRVST_ACCESS_LOG: "on" }), true);
   for (const off of ["off", "0", "false", "NO"]) assert.equal(accessLogEnabled({ HRVST_ACCESS_LOG: off }), false);
 });
+
+test("HEAD on an API read answers like GET, without a body", () =>
+  withServer(async (base, lines) => {
+    const res = await fetch(`${base}/v1/market`, { method: "HEAD", headers: { authorization: "Bearer person-token" } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.equal(await res.text(), "");
+    await settle();
+    assert.equal(JSON.parse(lines.at(-1)!).method, "HEAD");
+  }));

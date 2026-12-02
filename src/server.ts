@@ -459,6 +459,9 @@ export function createHrvstServer(
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
     const t0 = performance.now();
+    const method = req.method;
+    // HEAD on the API answers like GET without a body (Node drops the body: the reply was made for HEAD).
+    if (method === "HEAD" && parts[0] === "v1") req.method = "GET";
     let callerKind = "none";
     res.once("close", () => {
       const status = res.headersSent ? res.statusCode : 0;
@@ -470,7 +473,7 @@ export function createHrvstServer(
       try {
         accessLog(JSON.stringify({
           t: new Date().toISOString(),
-          method: req.method,
+          method,
           path: url.pathname.length > 200 ? `${url.pathname.slice(0, 200)}…` : url.pathname,
           status,
           ms: Math.round(performance.now() - t0),
