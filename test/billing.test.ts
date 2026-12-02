@@ -150,3 +150,8 @@ test("a revenue Worker answering null or a non-list is an empty answer, not a cr
   const failing = createRevenueClient("https://revenue.example", async () => new Response("null", { status: 400 }));
   await assert.rejects(failing.catalog(), (e: Error & { status?: number }) => e.status === 400 && /billing request failed/.test(e.message));
 });
+
+test("a 401 from the revenue Worker is a 502, so a product does not sign the person out", async () => {
+  const client = createRevenueClient("https://rev.example", async () => new Response(JSON.stringify({ error: { message: "bad token" } }), { status: 401 }));
+  await assert.rejects(client.entitlement("cid-token"), (e: Error & { status?: number }) => e.status === 502);
+});

@@ -131,7 +131,10 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as { error?: { message?: string; code?: string } | string };
     if (!res.ok) {
       const err = typeof data.error === "object" ? data.error : { message: data.error };
-      throw new RevenueError(err?.message || `billing request failed (${res.status})`, res.status >= 500 ? 502 : res.status, err?.code);
+      // HRVST already accepted the person's sign-in; a 401 from the Worker is the Worker's problem, and passing
+      // it on would make a product end the session.
+      const status = res.status >= 500 || res.status === 401 ? 502 : res.status;
+      throw new RevenueError(err?.message || `billing request failed (${res.status})`, status, err?.code);
     }
     return data as T;
   }
