@@ -220,6 +220,7 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - **Memory-only by accident.** The image now defaults `HRVST_DATA_FILE=/data/hrvst.json`, and the server
   warns at start when it is unset (memory only, demo data, lost on restart).
 - **Fuzzed** every write route with 8,000 requests of wrong-typed bodies, as a service and as a person: no 5xx.
+- **`npm run lint`** syntax-checks the browser and bridge scripts, which `tsc` does not cover; it runs in CI.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
