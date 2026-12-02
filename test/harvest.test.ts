@@ -286,3 +286,17 @@ test("engagement: people by active days, small rows suppressed", () => {
   assert.deepEqual(buildReport("engagement", people.slice(0, 2), 7, now), { suppressed: true });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("recency: people by days since last active, small rows suppressed", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  const e = (iso: string): UsageEvent => ({ app: "hrvst", name: "app.open", at: iso, props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:today${i}`, [e("2026-12-01T09:00:00Z"), e("2026-12-08T09:00:00Z")]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:old${i}`, [e("2026-12-02T09:00:00Z")]]);
+  people.push(["cid:mid", [e("2026-12-06T09:00:00Z")]]);
+  const r = buildReport("recency", people, 14, now) as any;
+  assert.equal(r.people, 11);
+  assert.deepEqual(r.lastSeen, [{ key: "0 days ago", people: 5 }, { key: "4-7 days ago", people: 5 }]);
+  assert.deepEqual(buildReport("recency", people.slice(0, 2), 14, now), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
