@@ -181,6 +181,32 @@ The filter missed personal data common in Russian and international notes. Now a
 
 `test/privacy-intl.test.ts` (6 tests), including counts, prices, times and addresses that must stay.
 
+### Data rights, money and scale (sixth pass, 2 Dec 2026)
+
+Re-surveyed every `origin/feat/*` and `origin/cursor/*` branch with `git cherry`: the few with patches
+not in this branch are older snapshots that would delete current work. Nothing to bring in.
+
+- **Expired packets could not be deleted.** `decide delete` refused any retired packet, and expiry
+  retires, so an expired packet's text stayed until a whole-account erase. Now an expired packet can be
+  deleted (`409` only for one already deleted); the web app shows Delete on it.
+- **Paying twice for one packet.** A claimer could send the buyer a packet the buyer already licensed,
+  or the same packet to two of the buyer's missions. Refused (`409`).
+- **Erase left words behind.** Deleting a packet kept its place label, tags and the Architect fault
+  report, whose `goal` quotes the observation. Now the label and tags go (unless licensed), a fault not
+  yet handed over is withdrawn, and HRVST's copy of one already delivered keeps only the packet id.
+- **One waiting fault per packet**, so Architect cannot be flooded with copies (`409`).
+- **Durable saves.** The data file and photo files are flushed (`fsync`) before being renamed into
+  place, so a power cut cannot leave an empty file where the last good one was.
+- **Group commit.** At 20,000 packets one save took ~400 ms and every write did one. Writes that arrive
+  together now share one save; each reply still waits until its change is on disk, and its body is
+  fixed before the wait so a later change cannot alter it.
+- **Market paging.** `GET /v1/market` returned every listing (≈10 MB at 20,000). Now `limit` (1–500,
+  default 200) and `offset`, with the match count in `X-Total-Count`; only the page is built.
+- **Proof chain walk reused.** Collecting a licence walked the whole chain each time (~100–230 ms at
+  20,000 packets). The walk is kept until a packet is made or erased; `GET /v1/proof` still walks afresh.
+- `.env.example` now lists every setting the server reads.
+- Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (5).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -214,5 +240,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 228/228 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 243/243 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

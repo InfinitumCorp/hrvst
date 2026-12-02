@@ -255,6 +255,30 @@ function marketFilter(params: URLSearchParams): MarketFilter {
   };
 }
 
+/**
+ * Group commit: every call made before the pending save runs shares that one save, so many writes at
+ * once cost one rewrite of the data file instead of one each. The promise settles once the save is done;
+ * a failed save rejects every call that was waiting on it. With nothing to save it resolves at once.
+ */
+export function createCommitter(save: () => void, enabled: () => boolean = () => true): () => Promise<void> {
+  let pending: Promise<void> | null = null;
+  return () => {
+    if (!enabled()) return Promise.resolve();
+    pending ??= new Promise<void>((resolve, reject) => {
+      setImmediate(() => {
+        pending = null;
+        try {
+          save();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    return pending;
+  };
+}
+
 /** The market answers in pages: ?limit= (1 to 500, default 200) and ?offset= (from 0). */
 export const MARKET_PAGE = 200;
 export const MARKET_PAGE_MAX = 500;
@@ -352,25 +376,8 @@ export function createHrvstServer(
   // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
   // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
   const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
-  // Group commit: changes made while a write is pending share one save of the data file, so many
-  // writes at once cost one rewrite instead of one each. Each reply still waits for its change to be on
-  // disk. A failed save fails every request that was waiting on it.
-  let pendingCommit: Promise<void> | null = null;
-  const commit = (): Promise<void> => {
-    if (!store.file) return Promise.resolve();
-    pendingCommit ??= new Promise<void>((resolve, reject) => {
-      setImmediate(() => {
-        pendingCommit = null;
-        try {
-          store.save();
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
-      });
-    });
-    return pendingCommit;
-  };
+  // Each reply waits until its change is on disk; changes made meanwhile share one save.
+  const commit = createCommitter(() => store.save(), () => Boolean(store.file));
   // The web app: GET / and /app/*, signed in with Cumulus ID in the browser.
   const web = createWebApp();
   // Once a minute: retire expired packets, lapse overdue missions and post repeating missions that fell

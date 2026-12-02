@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { getBackend, HrvstBackend } from "../src/domain.ts";
-import { createHrvstServer, MARKET_PAGE } from "../src/server.ts";
+import { createCommitter, createHrvstServer, MARKET_PAGE } from "../src/server.ts";
 
 async function withServer(fn: (base: string) => Promise<void>) {
   const server = createHrvstServer("svc", async () => null);
@@ -57,20 +57,31 @@ test("over HTTP the market answers in pages with the total in x-total-count", as
   });
 });
 
-test("writes that arrive together share one save, and every one of them is on disk before its reply", async () => {
+test("calls made before a pending save share it; later calls get the next one; a failure reaches every waiter", async () => {
+  let saves = 0;
+  let fail = false;
+  const commit = createCommitter(() => {
+    saves++;
+    if (fail) throw new Error("disk full");
+  });
+  await Promise.all(Array.from({ length: 20 }, () => commit()));
+  assert.equal(saves, 1);
+  await commit();
+  assert.equal(saves, 2);
+  fail = true;
+  const results = await Promise.allSettled([commit(), commit()]);
+  assert.deepEqual(results.map((r) => r.status), ["rejected", "rejected"]);
+  assert.equal(saves, 3);
+  let off = 0;
+  await createCommitter(() => void off++, () => false)();
+  assert.equal(off, 0, "nothing to save without a data file");
+});
+
+test("every write is on disk before its reply", async () => {
   const dir = mkdtempSync(join(tmpdir(), "hrvst-commit-"));
   const store = getBackend();
   const before = store.file;
-  const save = store.save;
-  let saves = 0;
   store.file = join(dir, "hrvst.json");
-  store.save = function (this: HrvstBackend, ...args: Parameters<HrvstBackend["save"]>) {
-    saves++;
-    // A slow disk: requests that arrive meanwhile must wait for, and share, the next save.
-    const until = Date.now() + 40;
-    while (Date.now() < until);
-    return save.apply(this, args);
-  };
   try {
     await withServer(async (base) => {
       const replies = await Promise.all(Array.from({ length: 20 }, (_, i) =>
@@ -78,16 +89,16 @@ test("writes that arrive together share one save, and every one of them is on di
           method: "POST",
           headers: { authorization: "Bearer svc", "content-type": "application/json" },
           body: JSON.stringify({ owner: "cid:burst", note: `Burst capture ${i}: loose paving.`, placeLabel: `Burst ${i}`, placeClass: "street" }),
+        }).then(async (r) => {
+          const { id } = (await r.json()) as { id: string };
+          // Read the file as soon as this reply arrives: its capture must already be there.
+          const onDisk = JSON.parse(readFileSync(store.file!, "utf8")) as { captures: Array<{ id: string }> };
+          return { status: r.status, id, saved: onDisk.captures.some((c) => c.id === id) };
         })));
       assert.deepEqual(replies.map((r) => r.status), Array(20).fill(201));
-      const ids = await Promise.all(replies.map(async (r) => ((await r.json()) as { id: string }).id));
-      assert.ok(saves >= 1 && saves <= 10, `expected shared saves, got ${saves}`);
-      const onDisk = JSON.parse(readFileSync(store.file!, "utf8")) as { captures: Array<{ id: string }> };
-      const saved = new Set(onDisk.captures.map((c) => c.id));
-      for (const id of ids) assert.ok(saved.has(id), `capture ${id} is on disk`);
+      assert.ok(replies.every((r) => r.saved));
     });
   } finally {
-    store.save = save;
     store.file = before;
     rmSync(dir, { recursive: true, force: true });
   }
