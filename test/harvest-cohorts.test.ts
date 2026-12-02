@@ -114,3 +114,29 @@ test("the export bundles every report (funnel only with steps), with the same 5-
   assert.equal(withFunnel.funnel.entered, 10);
   assert.deepEqual(exportReports(people.slice(0, 3), 30, NOW).overview, { suppressed: true, people: 0, events: 0, sessions: 0, medianSessionMinutes: 0, medianEventsPerPerson: 0, topEvents: [] });
 });
+
+test("experiments: lift and a two-proportion z-test against the control", async () => {
+  const { compareRates } = await import("../src/harvest.ts");
+  // 200/1000 vs 260/1000: z ≈ 3.2, p ≈ 0.0013.
+  const r = compareRates({ exposed: 1000, converted: 200 }, { exposed: 1000, converted: 260 });
+  assert.equal(r.lift, 0.3);
+  assert.ok(r.pValue! > 0.0010 && r.pValue! < 0.0016, String(r.pValue));
+  assert.equal(r.significant, true);
+  const same = compareRates({ exposed: 100, converted: 10 }, { exposed: 100, converted: 11 });
+  assert.ok(same.pValue! > 0.5);
+  assert.equal(same.significant, false);
+  assert.deepEqual(compareRates({ exposed: 10, converted: 0 }, { exposed: 10, converted: 0 }), { lift: null, pValue: null, significant: false });
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 40; i++) {
+    const variant = i % 2 ? "control" : "big_button";
+    const events = [ev("exp.exposure", BASE + i * 1000, { experiment: "cta", variant })];
+    if (variant === "big_button" ? i % 4 === 0 || i % 4 === 2 : i % 4 === 1 && i < 20) events.push(ev("exp.convert", BASE + i * 1000 + 500, { experiment: "cta", goal: "signup" }));
+    people.push([`cid:x${i}`, events]);
+  }
+  const [exp] = buildReport("experiments", people, 30, NOW) as Array<{ baseline: string; variants: Array<Record<string, unknown>> }>;
+  assert.equal(exp!.baseline, "control");
+  const big = exp!.variants.find((v) => v.variant === "big_button")!;
+  assert.equal(big.rate, 1);
+  assert.equal(big.significant, true);
+  assert.equal("pValue" in exp!.variants.find((v) => v.variant === "control")!, false);
+});

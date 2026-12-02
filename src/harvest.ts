@@ -395,15 +395,45 @@ export function experiments(people: People, min: number) {
     }
   }
   return [...byExp]
-    .map(([experiment, m]) => ({
-      experiment,
-      variants: [...m]
-        .filter(([, v]) => v.exposed >= min)
-        .map(([variant, v]) => ({ variant, people: v.exposed, converted: v.converted >= min || v.converted === 0 ? v.converted : null, rate: v.converted >= min || v.converted === 0 ? share(v.converted, v.exposed) : null }))
-        .sort((a, b) => a.variant.localeCompare(b.variant)),
-    }))
+    .map(([experiment, m]) => {
+      const shown = [...m].filter(([, v]) => v.exposed >= min).sort((a, b) => a[0].localeCompare(b[0]));
+      // The baseline is the variant named "control" when there is one, otherwise the first by name.
+      const base = shown.find(([name]) => name === "control") ?? shown[0];
+      const known = (v: { converted: number }) => v.converted >= min || v.converted === 0;
+      return {
+        experiment,
+        ...(base ? { baseline: base[0] } : {}),
+        variants: shown.map(([variant, v]) => {
+          const row: Record<string, unknown> = { variant, people: v.exposed, converted: known(v) ? v.converted : null, rate: known(v) ? share(v.converted, v.exposed) : null };
+          // Against the baseline: relative lift and a two-sided two-proportion z-test, when both counts are shown.
+          if (base && variant !== base[0] && known(v) && known(base[1])) Object.assign(row, compareRates(base[1], v));
+          return row;
+        }),
+      };
+    })
     .filter((x) => x.variants.length)
     .sort((a, b) => a.experiment.localeCompare(b.experiment));
+}
+
+/** Standard normal CDF (Abramowitz-Stegun 7.1.26 erf, error < 1.5e-7). */
+function normalCdf(z: number): number {
+  const x = Math.abs(z) / Math.SQRT2;
+  const k = 1 / (1 + 0.3275911 * x);
+  const erf = 1 - ((((1.061405429 * k - 1.453152027) * k + 1.421413741) * k - 0.284496736) * k + 0.254829592) * k * Math.exp(-x * x);
+  return z >= 0 ? (1 + erf) / 2 : (1 - erf) / 2;
+}
+
+/** Lift of `b` over `a` and the two-sided p-value of a pooled two-proportion z-test. */
+export function compareRates(a: { exposed: number; converted: number }, b: { exposed: number; converted: number }): { lift: number | null; pValue: number | null; significant: boolean } {
+  const pa = a.converted / a.exposed;
+  const pb = b.converted / b.exposed;
+  const pooled = (a.converted + b.converted) / (a.exposed + b.exposed);
+  const se = Math.sqrt(pooled * (1 - pooled) * (1 / a.exposed + 1 / b.exposed));
+  const lift = pa > 0 ? Math.round(((pb - pa) / pa) * 1000) / 1000 : null;
+  if (!se) return { lift, pValue: null, significant: false };
+  const p = 2 * (1 - normalCdf(Math.abs((pb - pa) / se)));
+  const pValue = Math.round(Math.max(0, Math.min(1, p)) * 10000) / 10000;
+  return { lift, pValue, significant: pValue < 0.05 };
 }
 
 /** Errors, crashes and ANRs grouped by kind and code, and the share of people with no crash. */

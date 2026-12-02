@@ -506,6 +506,10 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   one JSON download, for a dashboard or a nightly export job; the funnel is included when `steps=` is given.
   `test/harvest-cohorts.test.ts` (+1).
 
+- **Experiment significance.** The experiments report names a `baseline` (`control`, else the first variant)
+  and gives every other variant its `lift`, a two-sided pooled two-proportion z-test `pValue` and
+  `significant` (p < 0.05), when both conversion counts are shown (≥ 5 or 0). `test/harvest-cohorts.test.ts` (+1).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
