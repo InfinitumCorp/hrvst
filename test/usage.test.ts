@@ -116,6 +116,29 @@ test("HRVST_USAGE_ORIGINS entries are compared as origins and bad ones are refus
   }
 });
 
+test("a damaged usage section loads what is well formed and leaves the rest out", () => {
+  const state = {
+    consents: { "cid:a": [{ app: "veil", grantedAt: "2026-11-01T00:00:00.000Z", pooled: true }, { app: "Bad App", grantedAt: "x" }, null], "cid:b": "nope" },
+    events: {
+      "cid:a": [
+        { app: "veil", name: "connect", at: "2026-11-28T12:00:00.000Z", props: { protocol: "wg", firstname: "Ada" } },
+        { app: "veil", name: "Bad Name", at: "2026-11-28T12:00:00.000Z" },
+        { app: "veil", name: "connect", at: "never" },
+        7,
+      ],
+      "cid:b": { not: "a list" },
+    },
+  } as unknown as Parameters<typeof UsageLedger.fromJSON>[0];
+  const u = UsageLedger.fromJSON(state);
+  assert.deepEqual(u.consents("cid:a"), [{ app: "veil", grantedAt: "2026-11-01T00:00:00.000Z", pooled: true }]);
+  assert.deepEqual(u.events("cid:a"), [{ app: "veil", name: "connect", at: "2026-11-28T12:00:00.000Z", props: { protocol: "wg" } }]);
+  assert.deepEqual(u.overview("cid:b"), { consents: [], apps: [] });
+  assert.equal(u.summarise("cid:a", "veil", 30, Date.parse("2026-11-29T00:00:00Z")).events, 1);
+  assert.deepEqual(UsageLedger.fromJSON(undefined).toJSON(), { consents: {}, events: {} });
+  // What toJSON writes comes back unchanged.
+  assert.deepEqual(UsageLedger.fromJSON(u.toJSON()).toJSON(), u.toJSON());
+});
+
 test("old events are pruned after 30 days", () => {
   const u = new UsageLedger();
   const now = Date.now();

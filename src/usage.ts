@@ -415,12 +415,33 @@ export class UsageLedger {
     };
   }
 
+  /**
+   * Load what toJSON wrote. Anything that is not the shape it writes (a hand-edited or damaged data file)
+   * is left out instead of loaded, so one bad entry cannot make that person's usage requests fail later.
+   */
   static fromJSON(state: UsageState | undefined): UsageLedger {
     const ledger = new UsageLedger();
-    for (const [cid, list] of Object.entries(state?.consents ?? {})) {
-      ledger.consentsBy.set(cid, new Map(list.map((c) => [c.app, c])));
+    const entries = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>) : []);
+    for (const [cid, list] of entries(state?.consents)) {
+      if (!Array.isArray(list)) continue;
+      const mine = new Map<string, UsageConsent>();
+      for (const c of list as Array<Partial<UsageConsent> | null>) {
+        if (!c || typeof c.app !== "string" || !APP_ID.test(c.app) || typeof c.grantedAt !== "string") continue;
+        mine.set(c.app, { app: c.app, grantedAt: c.grantedAt, ...(c.pooled === true ? { pooled: true } : {}) });
+      }
+      if (mine.size) ledger.consentsBy.set(cid, mine);
     }
-    for (const [cid, list] of Object.entries(state?.events ?? {})) ledger.eventsBy.set(cid, list);
+    for (const [cid, list] of entries(state?.events)) {
+      if (!Array.isArray(list)) continue;
+      const kept: UsageEvent[] = [];
+      for (const e of list as Array<Partial<UsageEvent> | null>) {
+        if (!e || typeof e.app !== "string" || !APP_ID.test(e.app) || typeof e.name !== "string" || !EVENT_NAME.test(e.name)) continue;
+        if (typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) continue;
+        const props = cleanProps(e.props);
+        kept.push({ app: e.app, name: e.name, at: e.at, ...(props ? { props } : {}) });
+      }
+      if (kept.length) ledger.eventsBy.set(cid, kept.slice(-USAGE_EVENTS_PER_PERSON));
+    }
     return ledger;
   }
 }

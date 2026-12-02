@@ -425,7 +425,9 @@ No mobile target and no AdMob ids existed in the repo, so:
   usage survives a restart, is in the export with identity keys dropped, summarises, and is gone after erase.
 - **Checked live in a browser** (Playwright, local server, stand-in issuer): signing in creates the `hrvst`
   record (201) and sends events (202); `app.open {platform: web}`, `tab.market`, `tab.credits` reach the user file.
-- Tests: `test/hrvst-own-usage.test.ts` (6), `test/usage.test.ts` (+2).
+- **Damaged usage section.** Loading the data file kept the usage section as written, so a bad entry made that
+  person's usage requests fail later. Only well-formed consents and events load now (props re-filtered).
+- Tests: `test/hrvst-own-usage.test.ts` (6), `test/usage.test.ts` (+3).
 
 ### Known limits (not changed)
 
@@ -463,5 +465,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 363/363 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 364/364 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
