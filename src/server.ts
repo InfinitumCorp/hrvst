@@ -255,6 +255,20 @@ function marketFilter(params: URLSearchParams): MarketFilter {
   };
 }
 
+/** The market answers in pages: ?limit= (1 to 500, default 200) and ?offset= (from 0). */
+export const MARKET_PAGE = 200;
+export const MARKET_PAGE_MAX = 500;
+function pageOf(params: URLSearchParams): { offset: number; limit: number } {
+  const whole = (name: string, fallback: number, min: number, max: number) => {
+    const raw = params.get(name);
+    if (raw === null || raw.trim() === "") return fallback;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < min || value > max) throw new HrvstError(`${name} must be a whole number from ${min} to ${max}`);
+    return value;
+  };
+  return { limit: whole("limit", MARKET_PAGE, 1, MARKET_PAGE_MAX), offset: whole("offset", 0, 0, 10_000_000) };
+}
+
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
@@ -338,6 +352,25 @@ export function createHrvstServer(
   // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
   // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
   const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
+  // Group commit: changes made while a write is pending share one save of the data file, so many
+  // writes at once cost one rewrite instead of one each. Each reply still waits for its change to be on
+  // disk. A failed save fails every request that was waiting on it.
+  let pendingCommit: Promise<void> | null = null;
+  const commit = (): Promise<void> => {
+    if (!store.file) return Promise.resolve();
+    pendingCommit ??= new Promise<void>((resolve, reject) => {
+      setImmediate(() => {
+        pendingCommit = null;
+        try {
+          store.save();
+          resolve();
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
+    return pendingCommit;
+  };
   // The web app: GET / and /app/*, signed in with Cumulus ID in the browser.
   const web = createWebApp();
   // Once a minute: retire expired packets, lapse overdue missions and post repeating missions that fell
@@ -420,10 +453,13 @@ export function createHrvstServer(
         res.setHeader("retry-after", "60");
         throw new HrvstError("too many requests; try again in a minute", 429);
       }
-      // Every successful change is written to HRVST_DATA_FILE (when set) before the reply goes out.
-      const saved = (status: number, data: unknown) => {
-        store.save();
-        json(res, status, data);
+      // Every successful change is written to HRVST_DATA_FILE (when set) before the reply goes out. The
+      // reply is fixed now, so a later change by another request cannot alter what this one says.
+      const saved = async (status: number, data: unknown) => {
+        const body = JSON.stringify(data);
+        await commit();
+        res.writeHead(status, API_HEADERS);
+        res.end(body);
       };
 
       if (resource === "conjure") {
@@ -479,19 +515,24 @@ export function createHrvstServer(
         if (body.confirm !== "erase") throw new HrvstError('send { "confirm": "erase" } to erase your data');
         const owner = ownerFor(who, body.owner);
         if (!owner) throw new HrvstError("owner is required");
-        return saved(200, store.eraseAccount(owner));
+        return await saved(200, store.eraseAccount(owner));
       }
 
       // A service sees the whole board; a person sees their own silo, credits and grants, and open missions.
       if (resource === "board" && req.method === "GET") return json(res, 200, actor ? store.snapshotFor(actor) : store.snapshot());
 
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
-      if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      if (resource === "market" && req.method === "GET" && !id) {
+        const { offset, limit } = pageOf(url.searchParams);
+        const page = store.marketPage(marketFilter(url.searchParams), offset, limit);
+        res.setHeader("x-total-count", String(page.total));
+        return json(res, 200, page.listings);
+      }
       // Checklist summaries over a market search (same query parameters; category required).
       if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
       if (resource === "summaries" && id === "buy" && req.method === "POST") {
         const body = await readBody(req);
-        return saved(201, store.buySummary(marketFilter(url.searchParams), ownerFor(who, body.buyer)));
+        return await saved(201, store.buySummary(marketFilter(url.searchParams), ownerFor(who, body.buyer)));
       }
       // The checklist fields per category, for clients that build their own forms.
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
@@ -511,22 +552,22 @@ export function createHrvstServer(
       }
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
-      if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));
+      if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return await saved(200, store.askFollowUp(id, actor));
       if (resource === "packets" && id && action === "remind" && req.method === "POST") {
         const body = await readBody(req);
         const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
-        return saved(200, store.remindMe(id, days, actor));
+        return await saved(200, store.remindMe(id, days, actor));
       }
 
       // A photo on a capture not yet refined. HRVST rewrites the file without its metadata (EXIF, GPS,
       // XMP, comments, trailing bytes) before keeping it; the reply says what was taken out.
       if (resource === "captures" && id && action === "photo") {
         if (req.method === "GET") return image(res, store.photoOfCapture(id, actor));
-        if (req.method === "DELETE") return saved(200, store.removePhoto(id, actor));
+        if (req.method === "DELETE") return await saved(200, store.removePhoto(id, actor));
         if (req.method === "POST") {
           const body = await readBody(req, PHOTO_BODY_LIMIT);
           const photo = stripPhoto(decodePhoto(body.image));
-          return saved(201, store.addPhoto(id, photo, body.confirmClear === true, actor));
+          return await saved(201, store.addPhoto(id, photo, body.confirmClear === true, actor));
         }
       }
 
@@ -565,7 +606,7 @@ export function createHrvstServer(
             throw error;
           }
         });
-        return saved(201, store.importCaptures(owner, prepared, body.refine === true));
+        return await saved(201, store.importCaptures(owner, prepared, body.refine === true));
       }
 
       // Built-in usage collection for Infinitum user files (usage.ts). A signed-in person's product
@@ -577,7 +618,7 @@ export function createHrvstServer(
         if (action && parts[4] === "buy" && req.method === "POST") {
           const body = await readBody(req);
           const buyDays = body.days === undefined ? 14 : Number(body.days);
-          return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
+          return await saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
         }
         throw new HrvstError("not found", 404);
       }
@@ -587,18 +628,18 @@ export function createHrvstServer(
         if (!sub && req.method === "GET") return json(res, 200, store.usage.overview(actor));
         if (sub === "consents" && req.method === "POST" && !action) {
           const body = await readBody(req);
-          return saved(201, store.usage.grant(actor, checkApp(body.app)));
+          return await saved(201, store.usage.grant(actor, checkApp(body.app)));
         }
         if (sub === "consents" && action && parts[4] === "pool" && req.method === "POST") {
           const body = await readBody(req);
-          return saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
+          return await saved(200, store.usage.setPooled(actor, checkApp(action), body.pooled === true));
         }
         if (sub === "consents" && action && parts[4] === "revoke" && req.method === "POST") {
-          return saved(200, store.usage.revoke(actor, checkApp(action)));
+          return await saved(200, store.usage.revoke(actor, checkApp(action)));
         }
         if (sub === "events" && req.method === "POST") {
           const body = await readBody(req);
-          return saved(202, store.usage.record(actor, checkApp(body.app), body.events));
+          return await saved(202, store.usage.record(actor, checkApp(body.app), body.events));
         }
         if (sub === "summary" && req.method === "GET") {
           const days = Number(url.searchParams.get("days") ?? 14);
@@ -608,7 +649,7 @@ export function createHrvstServer(
           const body = await readBody(req);
           const days = body.days === undefined ? 14 : Number(body.days);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
-          return saved(201, store.packageUsage(actor, checkApp(body.app), days));
+          return await saved(201, store.packageUsage(actor, checkApp(body.app), days));
         }
         throw new HrvstError("not found", 404);
       }
@@ -627,19 +668,19 @@ export function createHrvstServer(
           ...(body.observedAt !== undefined ? { observedAt: body.observedAt as string } : {}),
         });
         // A resend of a capture HRVST already has answers 200 with the first one.
-        return saved(created ? 201 : 200, capture);
+        return await saved(created ? 201 : 200, capture);
       }
 
       if (resource === "captures" && id && action === "refine" && req.method === "POST") {
         const body = await readBody(req);
-        return saved(200, store.refine(id, body.optedIn === true, actor));
+        return await saved(200, store.refine(id, body.optedIn === true, actor));
       }
 
       // A later look at one of the person's own packets: what changed, and what they see now.
       if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
         const body = await readBody(req);
         const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
-        return saved(201, capture);
+        return await saved(201, capture);
       }
 
       if (resource === "packets" && id && action === "decide" && req.method === "POST") {
@@ -649,16 +690,16 @@ export function createHrvstServer(
           throw new HrvstError("action must be keep, list, or delete");
         }
         const price = body.priceCredits === undefined ? undefined : Number(body.priceCredits);
-        return saved(200, store.decide(id, decision, price, actor));
+        return await saved(200, store.decide(id, decision, price, actor));
       }
 
       if (resource === "packets" && id && action === "license" && req.method === "POST") {
         const body = await readBody(req);
-        return saved(201, store.license(id, ownerFor(who, body.licensee)));
+        return await saved(201, store.license(id, ownerFor(who, body.licensee)));
       }
 
       if (resource === "packets" && id && action === "signal" && req.method === "POST") {
-        return saved(202, store.signalArchitect(id, actor, routingNote));
+        return await saved(202, store.signalArchitect(id, actor, routingNote));
       }
 
       if (resource === "missions" && req.method === "POST" && !id) {
@@ -680,26 +721,26 @@ export function createHrvstServer(
         if (!blank(body.everyDays) || !blank(body.times)) {
           if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
           const { recurrence, mission } = store.postRecurring(input, Number(body.everyDays), Number(body.times));
-          return saved(201, { recurrence, mission: store.missionFor(mission, actor) });
+          return await saved(201, { recurrence, mission: store.missionFor(mission, actor) });
         }
         // Several copies come back as { batch, missions }; one stays the mission itself, as before.
-        if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
+        if (copies === 1) return await saved(201, store.missionFor(store.postMission(input), actor));
         const missions = store.postMissionBatch(input, copies);
-        return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+        return await saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
       }
 
-      if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return saved(200, store.stopRecurring(id, actor));
+      if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return await saved(200, store.stopRecurring(id, actor));
 
       if (resource === "missions" && id && action === "submission" && req.method === "GET") return json(res, 200, store.submissionPreview(id, actor));
 
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
-        if (action === "claim") return saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
-        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
-        if (action === "accept") return saved(200, store.missionFor(store.acceptMission(id, actor), actor));
-        if (action === "cancel") return saved(200, store.missionFor(store.cancelMission(id, actor), actor));
-        if (action === "release") return saved(200, store.missionFor(store.releaseMission(id, actor), actor));
-        if (action === "reject") return saved(200, store.missionFor(store.rejectMission(id, actor), actor));
+        if (action === "claim") return await saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
+        if (action === "submit") return await saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
+        if (action === "accept") return await saved(200, store.missionFor(store.acceptMission(id, actor), actor));
+        if (action === "cancel") return await saved(200, store.missionFor(store.cancelMission(id, actor), actor));
+        if (action === "release") return await saved(200, store.missionFor(store.releaseMission(id, actor), actor));
+        if (action === "reject") return await saved(200, store.missionFor(store.rejectMission(id, actor), actor));
       }
 
       // The Architect bridge marks a fault as handed over, with Architect's run or score id.
@@ -707,7 +748,7 @@ export function createHrvstServer(
         serviceOnly(who);
         const body = await readBody(req);
         const scoreId = body.architectScoreId === undefined ? undefined : String(body.architectScoreId);
-        return saved(200, store.markDelivered(id, scoreId));
+        return await saved(200, store.markDelivered(id, scoreId));
       }
 
       // Settlement issues Harvest Credits once a buyer has paid outside HRVST.
@@ -715,7 +756,7 @@ export function createHrvstServer(
         serviceOnly(who);
         const body = await readBody(req);
         const balance = store.topUp(String(body.account ?? ""), Number(body.credits), String(body.reason ?? ""));
-        return saved(200, { account: String(body.account).trim(), balance });
+        return await saved(200, { account: String(body.account).trim(), balance });
       }
 
       throw new HrvstError("not found", 404);

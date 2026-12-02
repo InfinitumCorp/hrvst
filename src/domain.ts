@@ -1242,50 +1242,61 @@ export class HrvstBackend {
 
   /** Listed, unexpired packets as a buyer sees them before paying. */
   market(filter: MarketFilter = {}): Listing[] {
+    return this.marketPage(filter).listings;
+  }
+
+  /**
+   * One page of the market: the matching packets are filtered and sorted first, and only the page is
+   * turned into listings. `total` is how many match.
+   */
+  marketPage(filter: MarketFilter = {}, offset = 0, limit = Infinity): { total: number; listings: Listing[] } {
     const now = Date.now();
     const q = filter.q?.trim().toLowerCase();
     // A thread can be asked for by any packet in it.
     const asked = filter.thread ? this.packets.get(filter.thread) : undefined;
     const threadWanted = asked ? this.threadOf(asked) : filter.thread;
     // A thread's size counts only what a buyer can find in the market, never the owner's private packets.
-    const onSale = [...this.packets.values()].filter((p) => p.status === "listed" && new Date(p.expiresAt).getTime() >= now && !restrictedSalePlace(p));
+    const onSale = [...this.packets.values()].filter((p) => p.status === "listed" && Date.parse(p.expiresAt) >= now && !restrictedSalePlace(p));
     const sizes = new Map<string, number>();
     for (const p of onSale) sizes.set(this.threadOf(p), (sizes.get(this.threadOf(p)) ?? 0) + 1);
-    const listings = onSale
-      .filter((p) => !q || p.placeLabel.toLowerCase().includes(q))
-      .filter((p) => filter.minQuality === undefined || p.quality >= filter.minQuality)
-      .filter((p) => filter.maxPrice === undefined || p.priceCredits <= filter.maxPrice)
-      .filter((p) => !filter.use || p.permittedUses.includes(filter.use))
-      .filter((p) => !filter.category || (p.category ?? "other") === filter.category)
-      .filter((p) => !filter.tag || (p.tags ?? []).includes(filter.tag))
-      .filter((p) => filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity)
-      .filter((p) => !filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5)))
-      .filter((p) => !filter.withPhoto || p.photo !== undefined)
-      .filter((p) => !filter.fact || (p.facts !== undefined && filter.fact in p.facts))
-      .filter((p) => !filter.barcode || p.facts?.barcode === filter.barcode)
-      .filter((p) => !filter.thread || this.threadOf(p) === threadWanted)
-      .map((p) => {
-        const { id, placeLabel, category, tags, severity, area, facts, photo, followsUp, observedAt, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
-        const thread = this.threadOf(p);
-        return {
-          id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
-          // Which fields are filled, never their values: those are what the buyer pays for.
-          ...(facts ? { facts: Object.keys(facts) } : {}),
-          ...(photo ? { hasPhoto: true } : {}),
-          thread,
-          threadSize: sizes.get(thread) ?? 1,
-          ...(followsUp ? { followUp: followsUp.status } : {}),
-          ...(observedAt ? { observedAt } : {}),
-          quality, permittedUses, priceCredits, createdAt, expiresAt,
-        };
-      });
-    const by: Record<MarketSort, (a: Listing, b: Listing) => number> = {
-      newest: (a, b) => b.createdAt.localeCompare(a.createdAt),
-      cheapest: (a, b) => a.priceCredits - b.priceCredits || b.createdAt.localeCompare(a.createdAt),
+    const matching = onSale.filter((p) =>
+      (!q || p.placeLabel.toLowerCase().includes(q)) &&
+      (filter.minQuality === undefined || p.quality >= filter.minQuality) &&
+      (filter.maxPrice === undefined || p.priceCredits <= filter.maxPrice) &&
+      (!filter.use || p.permittedUses.includes(filter.use)) &&
+      (!filter.category || (p.category ?? "other") === filter.category) &&
+      (!filter.tag || (p.tags ?? []).includes(filter.tag)) &&
+      (filter.minSeverity === undefined || (p.severity ?? 0) >= filter.minSeverity) &&
+      (!filter.near || (p.area !== undefined && distanceKm(filter.near, p.area) <= (filter.withinKm ?? 5))) &&
+      (!filter.withPhoto || p.photo !== undefined) &&
+      (!filter.fact || (p.facts !== undefined && filter.fact in p.facts)) &&
+      (!filter.barcode || p.facts?.barcode === filter.barcode) &&
+      (!filter.thread || this.threadOf(p) === threadWanted));
+    // ISO times compare as plain strings.
+    const later = (a: string, b: string) => (a < b ? 1 : a > b ? -1 : 0);
+    const by: Record<MarketSort, (a: Packet, b: Packet) => number> = {
+      newest: (a, b) => later(a.createdAt, b.createdAt),
+      cheapest: (a, b) => a.priceCredits - b.priceCredits || later(a.createdAt, b.createdAt),
       quality: (a, b) => b.quality - a.quality || a.priceCredits - b.priceCredits,
-      urgent: (a, b) => (b.severity ?? 0) - (a.severity ?? 0) || b.createdAt.localeCompare(a.createdAt),
+      urgent: (a, b) => (b.severity ?? 0) - (a.severity ?? 0) || later(a.createdAt, b.createdAt),
     };
-    return listings.sort(by[filter.sort ?? "newest"]);
+    matching.sort(by[filter.sort ?? "newest"]);
+    const listings = matching.slice(offset, offset + limit).map((p): Listing => {
+      const { id, placeLabel, category, tags, severity, area, facts, photo, followsUp, observedAt, quality, permittedUses, priceCredits, createdAt, expiresAt } = p;
+      const thread = this.threadOf(p);
+      return {
+        id, placeLabel, category: category ?? "other", tags: tags ?? [], ...(severity ? { severity } : {}), ...(area ? { area } : {}),
+        // Which fields are filled, never their values: those are what the buyer pays for.
+        ...(facts ? { facts: Object.keys(facts) } : {}),
+        ...(photo ? { hasPhoto: true } : {}),
+        thread,
+        threadSize: sizes.get(thread) ?? 1,
+        ...(followsUp ? { followUp: followsUp.status } : {}),
+        ...(observedAt ? { observedAt } : {}),
+        quality, permittedUses, priceCredits, createdAt, expiresAt,
+      };
+    });
+    return { total: matching.length, listings };
   }
 
   /** The licensee collects what they paid for. The contributor stays anonymous. */

@@ -1,0 +1,91 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import { getBackend, HrvstBackend } from "../src/domain.ts";
+import { createHrvstServer, MARKET_PAGE } from "../src/server.ts";
+
+async function withServer(fn: (base: string) => Promise<void>) {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    await fn(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+}
+
+function listMany(store: HrvstBackend, n: number, owner = "cid:pager") {
+  const ids: string[] = [];
+  for (let i = 0; i < n; i++) {
+    const cap = store.capture({ owner, note: `Paging check ${i}: cracked kerb by the stop.`, placeLabel: `Pager ${i}`, placeClass: "street" });
+    const packet = store.refine(cap.id).packet!;
+    store.decide(packet.id, "list", 10 + i);
+    ids.push(packet.id);
+  }
+  return ids;
+}
+
+test("marketPage sorts every match, then turns only the page into listings", () => {
+  const store = new HrvstBackend();
+  listMany(store, 30);
+  const all = store.market({ sort: "cheapest" });
+  const page = store.marketPage({ sort: "cheapest" }, 10, 5);
+  assert.equal(page.total, 30);
+  assert.deepEqual(page.listings.map((l) => l.id), all.slice(10, 15).map((l) => l.id));
+  assert.deepEqual(page.listings.map((l) => l.priceCredits), [20, 21, 22, 23, 24]);
+  assert.equal(store.marketPage({}, 40, 5).listings.length, 0);
+});
+
+test("over HTTP the market answers in pages with the total in x-total-count", async () => {
+  const store = getBackend();
+  const mine = new Set(listMany(store, MARKET_PAGE + 5));
+  await withServer(async (base) => {
+    const get = (q: string) => fetch(`${base}/v1/market?q=pager${q}`, { headers: { authorization: "Bearer svc" } });
+    const first = await get("");
+    assert.equal(first.status, 200);
+    assert.equal(Number(first.headers.get("x-total-count")), MARKET_PAGE + 5);
+    const one = (await first.json()) as Array<{ id: string }>;
+    assert.equal(one.length, MARKET_PAGE);
+    const rest = (await (await get(`&offset=${MARKET_PAGE}`)).json()) as Array<{ id: string }>;
+    assert.equal(rest.length, 5);
+    assert.deepEqual(new Set([...one, ...rest].map((l) => l.id)), mine);
+    assert.equal(((await (await get("&limit=3")).json()) as unknown[]).length, 3);
+    for (const bad of ["&limit=0", "&limit=501", "&limit=2.5", "&offset=-1", "&offset=x"]) assert.equal((await get(bad)).status, 400, bad);
+  });
+});
+
+test("writes that arrive together share one save, and every one of them is on disk before its reply", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-commit-"));
+  const store = getBackend();
+  const before = store.file;
+  const save = store.save;
+  let saves = 0;
+  store.file = join(dir, "hrvst.json");
+  store.save = function (this: HrvstBackend, ...args: Parameters<HrvstBackend["save"]>) {
+    saves++;
+    return save.apply(this, args);
+  };
+  try {
+    await withServer(async (base) => {
+      const replies = await Promise.all(Array.from({ length: 20 }, (_, i) =>
+        fetch(`${base}/v1/captures`, {
+          method: "POST",
+          headers: { authorization: "Bearer svc", "content-type": "application/json" },
+          body: JSON.stringify({ owner: "cid:burst", note: `Burst capture ${i}: loose paving.`, placeLabel: `Burst ${i}`, placeClass: "street" }),
+        })));
+      assert.deepEqual(replies.map((r) => r.status), Array(20).fill(201));
+      const ids = await Promise.all(replies.map(async (r) => ((await r.json()) as { id: string }).id));
+      assert.ok(saves >= 1 && saves < 20, `expected shared saves, got ${saves}`);
+      const onDisk = JSON.parse(readFileSync(store.file!, "utf8")) as { captures: Array<{ id: string }> };
+      const saved = new Set(onDisk.captures.map((c) => c.id));
+      for (const id of ids) assert.ok(saved.has(id), `capture ${id} is on disk`);
+    });
+  } finally {
+    store.save = save;
+    store.file = before;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
