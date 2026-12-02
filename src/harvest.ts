@@ -551,6 +551,41 @@ export function performance(people: People, min: number) {
     .sort((a, b) => a.metric.localeCompare(b.metric) || String(a.route ?? "").localeCompare(String(b.route ?? "")));
 }
 
+/**
+ * This window against the one before it (both `days` long, ending at `now`): people, events and sessions in
+ * each, the change between them, and how many people were active in both. The caller supplies events for
+ * both windows (twice `days`). A window under `min` people shows no counts, and no change is given then.
+ */
+export function trend(people: People, now: number, days: number, min: number) {
+  const DAY_MS = 86_400_000;
+  const split = now - days * DAY_MS;
+  const from = split - days * DAY_MS;
+  const cur = { who: new Set<string>(), events: 0, sessions: 0 };
+  const prev = { who: new Set<string>(), events: 0, sessions: 0 };
+  let both = 0;
+  for (const [cid, list] of people) {
+    const a = list.filter((e) => t(e) > split && t(e) <= now + 60_000);
+    const b = list.filter((e) => t(e) > from && t(e) <= split);
+    for (const [w, evs] of [[cur, a], [prev, b]] as const) {
+      if (!evs.length) continue;
+      w.who.add(cid);
+      w.events += evs.length;
+      w.sessions += sessionize(evs).length;
+    }
+    if (a.length && b.length) both++;
+  }
+  const show = (w: typeof cur) => (w.who.size >= min ? { people: w.who.size, events: w.events, sessions: w.sessions } : { suppressed: true });
+  const change = (a: number, b: number) => (b > 0 ? Math.round(((a - b) / b) * 100) / 100 : null);
+  const ok = cur.who.size >= min && prev.who.size >= min;
+  return {
+    days,
+    current: show(cur),
+    previous: show(prev),
+    change: ok ? { people: change(cur.who.size, prev.who.size), events: change(cur.events, prev.events), sessions: change(cur.sessions, prev.sessions) } : null,
+    returning: ok && both >= min ? both : null,
+  };
+}
+
 /** In-app search: submissions, zero-result share, median result count, click-through, common queries. */
 export function search(people: People, min: number) {
   const isSubmit = ofName("search.submit");
@@ -661,7 +696,7 @@ export function live(people: People, now: number, min: number) {
   return { windows, topEvents: peopleBy(hour, (e) => e.name.replace(/:v\d{1,3}$/, ""), min).slice(0, 15).map(({ key, people: p, events }) => ({ name: key, people: p, events })) };
 }
 
-export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices"] as const;
+export const REPORTS = ["overview", "live", "funnel", "retention", "cohorts", "sessions", "paths", "features", "experiments", "errors", "performance", "search", "navigation", "attribution", "devices", "trend"] as const;
 export type ReportName = (typeof REPORTS)[number];
 
 export interface ReportParams {
@@ -693,6 +728,7 @@ export function buildReport(name: string, people: People, days: number, now: num
     case "navigation": return navigation(people, min);
     case "attribution": return attribution(people, min);
     case "devices": return devices(people, min);
+    case "trend": return trend(people, now, days, min);
     default: throw new HrvstError(`unknown report; one of ${REPORTS.join(", ")}`, 404);
   }
 }
@@ -701,11 +737,13 @@ export function buildReport(name: string, people: People, days: number, now: num
  * Every report for one app in one answer, for a dashboard or an export job: each report with its default
  * parameters (a funnel only when `steps` is given). Same rules as one report: no row under `min` people.
  */
-export function exportReports(people: People, days: number, now: number, params: ReportParams = {}, min = REPORT_MIN_PEOPLE): Record<string, unknown> {
+export function exportReports(people: People, days: number, now: number, params: ReportParams = {}, min = REPORT_MIN_PEOPLE, wide?: People): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const name of REPORTS) {
     if (name === "funnel" && !params.steps) continue;
-    out[name] = buildReport(name, people, days, now, params, min);
+    // The trend needs the window before this one too (`wide`, twice the days); without it, it is left out.
+    if (name === "trend" && !wide) continue;
+    out[name] = buildReport(name, name === "trend" ? wide! : people, days, now, params, min);
   }
   return out;
 }

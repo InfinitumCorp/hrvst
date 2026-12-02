@@ -226,3 +226,23 @@ test("errors report crash-free share per app version, hiding small versions", ()
     { version: "1.10.0", people: 5, crashFreeShare: 1 },
   ]);
 });
+
+test("trend compares this window with the one before, suppressing small windows", () => {
+  const DAY = 86_400_000;
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const e = (daysAgo: number): UsageEvent => ({ app: "hrvst", name: "app.open", at: new Date(now - daysAgo * DAY).toISOString(), props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 6; i++) people.push([`cid:t${i}`, [e(10), e(2), ...(i < 3 ? [e(1)] : [])]]);
+  for (let i = 0; i < 2; i++) people.push([`cid:u${i}`, [e(9)]]);
+  const r = buildReport("trend", people, 7, now) as any;
+  assert.deepEqual(r.current, { people: 6, events: 9, sessions: 9 });
+  assert.equal(r.previous.suppressed, undefined);
+  assert.equal(r.previous.people, 8);
+  assert.equal(r.change.people, -0.25);
+  assert.equal(r.returning, 6);
+  // A window under the minimum shows no counts and no change.
+  const small = buildReport("trend", people.slice(0, 3), 7, now) as any;
+  assert.deepEqual(small.current, { suppressed: true });
+  assert.equal(small.change, null);
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});

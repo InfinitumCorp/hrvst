@@ -844,14 +844,16 @@ export function createHrvstServer(
         if (name === "export") {
           if (csv) throw new HrvstError("the export is JSON; ask for one report as CSV", 400);
           const now = Date.now();
-          const data = exportReports(store.usage.peopleEvents(app, days, now), days, now, params);
+          const data = exportReports(store.usage.peopleEvents(app, days, now), days, now, params, REPORT_MIN_PEOPLE, days * 2 <= USAGE_RETENTION_DAYS ? store.usage.peopleEvents(app, days * 2, now) : undefined);
           res.writeHead(200, { ...API_HEADERS, "content-type": "application/json; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-export.json"` });
           return res.end(JSON.stringify({ app, days, generatedAt: new Date(now).toISOString(), minPeople: REPORT_MIN_PEOPLE, reports: data }));
         }
+        // The trend compares this window with the one before it, so it reads twice the days.
+        if (name === "trend" && days * 2 > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${Math.floor(USAGE_RETENTION_DAYS / 2)} for the trend`);
         const cacheKey = JSON.stringify([name, app, days, params]);
         const hit = name === "live" ? undefined : reportCache.get(cacheKey);
         const now = hit && hit.at > Date.now() - REPORT_CACHE_MS ? hit.at : Date.now();
-        const report = hit && hit.at === now ? hit.report : buildReport(name, store.usage.peopleEvents(app, days, now), days, now, params);
+        const report = hit && hit.at === now ? hit.report : buildReport(name, store.usage.peopleEvents(app, name === "trend" ? days * 2 : days, now), days, now, params);
         if (name !== "live" && !(hit && hit.at === now)) {
           reportCache.delete(cacheKey);
           reportCache.set(cacheKey, { at: now, report });

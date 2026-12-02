@@ -109,7 +109,9 @@ test("the export bundles every report (funnel only with steps), with the same 5-
   const { exportReports } = await import("../src/harvest.ts");
   const people = group("e", 10, 6, "newsletter", "android");
   const all = exportReports(people, 30, NOW);
-  assert.deepEqual(Object.keys(all), REPORTS.filter((r) => r !== "funnel"));
+  assert.deepEqual(Object.keys(all), REPORTS.filter((r) => r !== "funnel" && r !== "trend"));
+  // The trend needs the window before too, so it is bundled only when that wider read is given.
+  assert.ok((exportReports(people, 30, NOW, {}, 5, people) as Record<string, any>).trend);
   const withFunnel = exportReports(people, 30, NOW, { steps: "campaign.touch,feature.use" }) as Record<string, any>;
   assert.equal(withFunnel.funnel.entered, 10);
   assert.deepEqual(exportReports(people.slice(0, 3), 30, NOW).overview, { suppressed: true, people: 0, events: 0, sessions: 0, medianSessionMinutes: 0, medianEventsPerPerson: 0, topEvents: [] });
