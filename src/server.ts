@@ -872,6 +872,8 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   const stop = (signal: string) => {
     console.log(`HRVST stopping (${signal})`);
     server.close();
+    // Idle keep-alive connections would otherwise hold the process until the timer below.
+    server.closeIdleConnections();
     try {
       getBackend().save();
     } catch (error) {
