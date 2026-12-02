@@ -186,6 +186,8 @@
   }
   /** The checklist fields per category, fetched once from the server. */
   let checklists = null;
+  /** HRVST's own usage collector (hrvst-usage.js), set up in setup(). */
+  let usage = null;
   /** Inputs for one category's checklist; read() returns only what was filled in. */
   function factForm(category) {
     const fields = (checklists && checklists[category]) || [];
@@ -319,11 +321,13 @@
     const token = window.CumulusID && window.CumulusID.token();
     // The token ran out while the page was open: end the session the same way a 401 does.
     if (!token) return signedOut(beforeSignOut);
+    const verb = method || (body === undefined ? "GET" : "POST");
     const res = await fetch(path, {
-      method: method || (body === undefined ? "GET" : "POST"),
+      method: verb,
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    trackCall(verb, path, res.status);
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) return signedOut(beforeSignOut);
     if (!res.ok) {
@@ -1101,7 +1105,28 @@
   }
   const factsIfAny = (facts) => (Object.keys(facts).length ? { facts } : {});
 
+  /** "android" or "ios" inside the mobile app, "web" in a browser. */
+  function appPlatform() {
+    const cap = window.Capacitor;
+    const native = !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
+    return native && typeof cap.getPlatform === "function" ? String(cap.getPlatform()) : "web";
+  }
+
+  /**
+   * HRVST's own usage: which kind of action a person took, never what was in it. The event name is the
+   * API route with every id removed ("POST /v1/packets/pk_1a2b/decide" is "do.packets.decide"); the only
+   * properties are whether it worked and the HTTP status.
+   */
+  function trackCall(method, path, status) {
+    if (!usage || method === "GET") return;
+    const route = String(path).split("?")[0].split("/").filter((seg) => /^[a-z]+(-[a-z]+)*$/.test(seg) && seg !== "v1");
+    // An erase empties the user file; recording it there would put something straight back.
+    if (!route.length || route.join(".") === "me.erase") return;
+    usage.track(`do.${route.join(".")}`.slice(0, 64), { ok: status >= 200 && status < 300, status });
+  }
+
   function showTab(name) {
+    if (usage) usage.track(`tab.${name}`);
     for (const b of document.querySelectorAll("[data-tab]")) {
       if (b.dataset.tab === name) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
@@ -1111,13 +1136,16 @@
 
   function setup() {
     // Collection into the Infinitum user file is built in. It starts once the Cumulus ID token is present.
+    // The endpoint is this server's /v1/usage unless the server sets HRVST_USAGE_ENDPOINT (the script's data-endpoint).
     if (window.HRVSTUsage) {
-      const usage = window.HRVSTUsage.init({
+      const script = document.querySelector("script[src$='/hrvst-usage.js']");
+      const configured = script && script.dataset.endpoint;
+      usage = window.HRVSTUsage.init({
         app: "hrvst",
-        endpoint: new URL("/v1/usage", location.origin).href,
+        endpoint: configured || new URL("/v1/usage", location.origin).href,
         token: () => (window.CumulusID && window.CumulusID.token()) || null,
       });
-      usage.track("app.open");
+      usage.track("app.open", { platform: appPlatform() });
     }
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
     for (const sel of document.querySelectorAll(".category-select")) {
@@ -1287,6 +1315,7 @@
       if (typed !== "erase") return;
       act(t("Erase"), async () => {
         const done = await api("/v1/me/erase", { confirm: "erase" });
+        if (usage) usage.clear();
         writeQueue([]);
         writeTemplates([]);
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });

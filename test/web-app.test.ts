@@ -38,5 +38,6 @@ test("client and issuer come from the environment; the issuer can be a mirror", 
   assert.deepEqual(webAppConfigFromEnv({ HRVST_CID_CLIENT: "hrvst-ru", CID_ISSUER: "https://ru.id.cumuluscloud.app/" }), {
     cidClient: "hrvst-ru",
     cidIssuer: "https://ru.id.cumuluscloud.app",
+    usageEndpoint: "",
   });
 });

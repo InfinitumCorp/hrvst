@@ -312,6 +312,8 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 
 **Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated, exact). Only those get CORS headers, and only on `/v1/usage/`.
 
+**HRVST's own usage.** The HRVST web app (and the Android and iOS apps, which load it) embeds the same collector as app `hrvst`: `app.open` (with `platform`), `tab.<name>`, and `do.<route>` for each change a person makes, with ids removed and only `ok`/`status` as properties. It sends to this server's `/v1/usage` unless `HRVST_USAGE_ENDPOINT` names another HRVST server (https, ending in `/v1/usage`; the page's CSP then allows that origin, and that server must list this site in `HRVST_USAGE_ORIGINS`). A bad value stops the server at start.
+
 **For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`.
 - `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action. A batch that fails (offline, server busy, signed out) goes back in the queue (at most 100 waiting) and is tried again after 30 seconds; a batch the server calls malformed is dropped.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.

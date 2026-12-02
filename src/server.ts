@@ -16,7 +16,7 @@ import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/c
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
 import { CidUnavailableError, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
-import { createWebApp } from "./web-app.ts";
+import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { backupDataFile } from "./backup.ts";
@@ -1021,6 +1021,7 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     if (backups && !process.env.HRVST_DATA_FILE) throw new Error("HRVST_BACKUP_DIR needs HRVST_DATA_FILE");
     if (billingEnabled() && process.env.REVENUE_URL) checkRevenueUrl(process.env.REVENUE_URL);
     if (process.env.CID_ISSUER) checkSecureBase(process.env.CID_ISSUER, "CID_ISSUER");
+    checkUsageEndpoint(process.env.HRVST_USAGE_ENDPOINT);
   } catch (error) {
     console.error(`HRVST refused to start: ${error instanceof Error ? error.message : "bad setting"}`);
     process.exit(1);
