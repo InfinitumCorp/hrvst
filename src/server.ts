@@ -358,6 +358,27 @@ export interface HrvstServerOptions {
   env?: NodeJS.ProcessEnv;
   /** Receives one geo log line per request while the hook is open. */
   geoLog?: (line: string) => void;
+  /**
+   * Receives one JSON line per finished request: time, method, path (never the query, which can hold
+   * search text or a position), status, milliseconds and the kind of caller (never who). Off when omitted.
+   */
+  accessLog?: ((line: string) => void) | null;
+}
+
+/** Counters behind GET /v1/stats. */
+export type ServerStats = {
+  startedAt: number;
+  requests: number;
+  byStatus: Record<"2xx" | "3xx" | "4xx" | "5xx", number>;
+  rateLimited: number;
+  saves: number;
+  lastSaveMs: number;
+  maxSaveMs: number;
+};
+
+/** The access log is on by default for the server command; HRVST_ACCESS_LOG=off turns it off. */
+export function accessLogEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !/^(0|off|false|no)$/i.test(env.HRVST_ACCESS_LOG?.trim() ?? "");
 }
 
 export function createHrvstServer(
@@ -377,8 +398,17 @@ export function createHrvstServer(
   // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
   // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
   const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
+  const stats: ServerStats = { startedAt: Date.now(), requests: 0, byStatus: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 }, rateLimited: 0, saves: 0, lastSaveMs: 0, maxSaveMs: 0 };
+  const accessLog = options?.accessLog ?? null;
   // Each reply waits until its change is on disk; changes made meanwhile share one save.
-  const commit = createCommitter(() => store.save(), () => Boolean(store.file));
+  const commit = createCommitter(() => {
+    const t0 = performance.now();
+    store.save();
+    const ms = Math.round((performance.now() - t0) * 10) / 10;
+    stats.saves++;
+    stats.lastSaveMs = ms;
+    stats.maxSaveMs = Math.max(stats.maxSaveMs, ms);
+  }, () => Boolean(store.file));
   // The web app: GET / and /app/*, signed in with Cumulus ID in the browser.
   const web = createWebApp();
   // Once a minute: retire expired packets, lapse overdue missions and post repeating missions that fell
@@ -424,6 +454,29 @@ export function createHrvstServer(
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const parts = url.pathname.split("/").filter(Boolean);
+    const t0 = performance.now();
+    let callerKind = "none";
+    res.once("close", () => {
+      const status = res.headersSent ? res.statusCode : 0;
+      stats.requests++;
+      const cls = `${Math.floor(status / 100)}xx`;
+      if (cls in stats.byStatus) stats.byStatus[cls as keyof ServerStats["byStatus"]]++;
+      if (status === 429) stats.rateLimited++;
+      if (!accessLog) return;
+      try {
+        accessLog(JSON.stringify({
+          t: new Date().toISOString(),
+          method: req.method,
+          path: url.pathname.length > 200 ? `${url.pathname.slice(0, 200)}…` : url.pathname,
+          status,
+          ms: Math.round(performance.now() - t0),
+          caller: callerKind,
+          ...(res.writableFinished ? {} : { aborted: true }),
+        }));
+      } catch {
+        // A log that cannot be written must not take the server down.
+      }
+    });
     try {
       let routingNote: string | undefined;
       if (geo) {
@@ -472,6 +525,7 @@ export function createHrvstServer(
           throw new HrvstError("Cumulus ID cannot be reached right now; try again shortly", 503);
         });
       });
+      if (who) callerKind = who.kind;
       if (!who) {
         // A request with no token at all asked the issuer nothing, so it does not count.
         if (req.headers.authorization) authGuard.fail(clientKey);
@@ -788,6 +842,31 @@ export function createHrvstServer(
         return await saved(200, store.markDelivered(id, scoreId));
       }
 
+      // Operations: counts and timings for monitoring. No personal data.
+      if (resource === "stats" && !id && req.method === "GET") {
+        serviceOnly(who);
+        const money = store.verifyLedger();
+        return json(res, 200, {
+          uptimeSeconds: Math.round((Date.now() - stats.startedAt) / 1000),
+          storage: store.file ? "file" : "memory",
+          requests: stats.requests,
+          byStatus: stats.byStatus,
+          rateLimited: stats.rateLimited,
+          saves: stats.saves,
+          lastSaveMs: stats.lastSaveMs,
+          maxSaveMs: stats.maxSaveMs,
+          captures: store.captures.size,
+          packets: store.packets.size,
+          listed: [...store.packets.values()].filter((p) => p.status === "listed").length,
+          missions: store.missions.size,
+          grants: store.grants.length,
+          photos: store.photos.size,
+          signalsPending: store.signals.filter((s) => !s.delivered).length,
+          creditsIssued: money.issued,
+          ledgerOk: money.ok,
+        });
+      }
+
       // Settlement issues Harvest Credits once a buyer has paid outside HRVST.
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
@@ -891,7 +970,7 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   if (startup.warn) console.warn(`HRVST warning: ${startup.warn}`);
   const storage = startupStorageWarning(process.env);
   if (storage) console.warn(`HRVST warning: ${storage}`);
-  const server = createHrvstServer();
+  const server = createHrvstServer(undefined, undefined, undefined, { accessLog: accessLogEnabled() ? (line) => console.log(line) : null });
   // One backup at start, before anything changes the data file.
   const backups = backupSchedule(process.env);
   const dataFile = getBackend().file;
