@@ -519,6 +519,8 @@ export class HrvstBackend {
   usage = new UsageLedger();
   /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
   cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
+  /** Recent summary sales, by the packets each covered, so overlapping summaries cannot be subtracted. */
+  summarySales: Array<{ buyer: string; category: Category; at: string; packets: string[] }> = [];
   /** Photo files by capture id, metadata already stripped. Kept apart from the board, which only shows PhotoRef. */
   photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
@@ -833,8 +835,12 @@ export class HrvstBackend {
     packet.status = "listed";
     // Buyers who asked for a follow-up on the earlier packet hear that one is on the market.
     if (firstListing && packet.followsUp) {
+      // Any packet earlier in the same history counts: the owner usually follows up the newest one.
+      const thread = this.threadOf(packet);
       for (const g of this.grants) {
-        if (g.packetId !== packet.followsUp.packetId || !g.followUpAskedAt) continue;
+        if (!g.followUpAskedAt || g.packetId === packet.id) continue;
+        const bought = this.packets.get(g.packetId);
+        if (!bought || this.threadOf(bought) !== thread || bought.createdAt > packet.createdAt) continue;
         delete g.followUpAskedAt;
         this.notify(g.licensee, "follow_up_listed", packet.placeLabel, { packetId: packet.id });
       }
@@ -1019,6 +1025,9 @@ export class HrvstBackend {
     for (const recurrence of this.recurrences.values()) {
       if (recurrence.status !== "active" || !recurrence.nextAt || Date.parse(recurrence.nextAt) > now) continue;
       const { template } = recurrence;
+      // A sweep that ran late posts one occurrence, not a backlog; the next is a full gap away.
+      let next = Date.parse(recurrence.nextAt) + recurrence.everyDays * DAY_MS;
+      if (next <= now) next = now + recurrence.everyDays * DAY_MS;
       let mission: Mission;
       try {
         mission = this.postMission({ buyer: recurrence.buyer, ...template }, now);
@@ -1035,10 +1044,9 @@ export class HrvstBackend {
       posted++;
       if (recurrence.posted >= recurrence.times) this.endRecurrence(recurrence);
       else {
-        // A sweep that ran late posts one occurrence, not a backlog; the next is a full gap away.
-        let next = Date.parse(recurrence.nextAt) + recurrence.everyDays * DAY_MS;
-        if (next <= now) next = now + recurrence.everyDays * DAY_MS;
         recurrence.nextAt = iso(next);
+        // A round lapses before the next one comes, even one posted late: one reward held at a time.
+        if (!mission.deadline || Date.parse(mission.deadline) > next) mission.deadline = iso(next);
       }
     }
     return posted;
@@ -1570,9 +1578,11 @@ export class HrvstBackend {
 
   /** Drop group report sale records older than 30 days; past that, no limit depends on them. */
   pruneCohortSales(now = Date.now()): number {
-    const before = this.cohortSales.length;
-    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > now - 30 * 24 * 60 * 60 * 1000);
-    return before - this.cohortSales.length;
+    const since = now - 30 * 24 * 60 * 60 * 1000;
+    const before = this.cohortSales.length + this.summarySales.length;
+    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > since);
+    this.summarySales = this.summarySales.filter((s) => Date.parse(s.at) > since);
+    return before - this.cohortSales.length - this.summarySales.length;
   }
 
   /**
@@ -1620,6 +1630,18 @@ export class HrvstBackend {
     if (summary.packets < SUMMARY_MIN_PACKETS || summary.contributors < SUMMARY_MIN_PEOPLE) {
       throw new HrvstError(`a summary needs at least ${SUMMARY_MIN_PACKETS} packets from ${SUMMARY_MIN_PEOPLE} people`, 409);
     }
+    // Two summaries whose packets differ by only a few would, subtracted, give those few packets' answers.
+    const ids = new Set(packets.map((p) => p.id));
+    for (const sale of this.summarySales) {
+      if (sale.buyer !== buyer || sale.category !== category) continue;
+      let differ = 0;
+      for (const id of sale.packets) if (!ids.has(id)) differ++;
+      const before = new Set(sale.packets);
+      for (const id of ids) if (!before.has(id)) differ++;
+      if (differ > 0 && differ < SUMMARY_MIN_PACKETS) {
+        throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet(s); widen or narrow the search so at least ${SUMMARY_MIN_PACKETS} differ`, 409);
+      }
+    }
     const price = summary.packets * SUMMARY_PRICE_PER_PACKET;
     if (this.balance(buyer) < price) throw new HrvstError(`a summary of ${summary.packets} packets costs ${price} credits`, 402);
     const fee = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
@@ -1633,6 +1655,7 @@ export class HrvstBackend {
       this.notify(owner, "summary_sold", category, { credits });
     }
     this.credit("platform", fee, `${label} fee`);
+    this.summarySales.push({ buyer, category, at: iso(), packets: [...ids] });
     return { summary, priceCredits: price };
   }
 
@@ -1708,6 +1731,9 @@ export class HrvstBackend {
         delete packet.remindAt;
         continue;
       }
+      // erasePacket wipes the capture too, so count it here; the loop below skips it.
+      const capture = this.captures.get(packet.captureId);
+      if (capture && !(capture.status === "deleted" && !capture.note)) captures++;
       this.erasePacket(packet);
       packets++;
     }
@@ -1809,7 +1835,7 @@ export class HrvstBackend {
   /** Everything needed to rebuild the store, including the proof-chain tip. */
   toJSON(withPhotos = true): StoredState {
     const photos = withPhotos ? [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type, data: p.bytes.toString("base64") })) : [];
-    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales, photos };
+    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales, summarySales: this.summarySales, photos };
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
@@ -1827,6 +1853,7 @@ export class HrvstBackend {
     store.activity = state.activity ?? [];
     store.usage = UsageLedger.fromJSON(state.usage);
     store.cohortSales = state.cohortSales ?? [];
+    store.summarySales = state.summarySales ?? [];
     store.photos = new Map((state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(p.data, "base64") }]));
     store.chainTip = state.chainTip;
     return store;
@@ -1910,6 +1937,7 @@ export type StoredState = Omit<Board, "activity"> & {
   activity?: Activity[];
   usage?: UsageState;
   cohortSales?: Array<{ buyer: string; app: string; at: string }>;
+  summarySales?: Array<{ buyer: string; category: Category; at: string; packets: string[] }>;
   /** Photo files by capture, base64. Files written before photos have none. */
   photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   /** Photos kept as files beside the data file (`<file>.photos/<captureId>`). */

@@ -144,8 +144,9 @@ A capture or follow-up sends the answers as `facts: { field: value }`.
 
 A buyer can buy figures over many listed packets instead of reading them one by one, for example the median queue at supermarkets near them this week. A summary covers one category with a checklist and takes the same search parameters as the market (`q`, `tag`, `minSeverity`, `near` and `within`, `barcode`).
 - **Offer.** `GET /v1/summaries?category=queue&...` is free. It says how many packets and people it would cover, how many answered each field, and the price, with no figures.
-- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max; yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
-- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times shows only its count. The newest 500 packets count, never the buyer's own.
+- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max (the lowest and highest values at least two people reached, so a lone outlier never shows); yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
+- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times, or by fewer than 3 people, shows only its count.
+- **No subtracting.** A buyer cannot buy a summary whose packets differ from one they bought in the last 30 days by 1 to 4 packets (`409`); the difference would give those packets' answers. The same pool again, or one that differs by 5 or more, is fine. The newest 500 packets count, never the buyer's own.
 - **Payment.** The price is 4 credits per packet. After the platform fee (15%), all the rest goes to the packets' owners, an equal share per packet (credits left over from the split go to some of them, never to the platform) and an Activity line, without learning who bought.
 
 ### Purchases as CSV
@@ -192,7 +193,7 @@ A buyer can ask for the same observation again and again, for example the queue 
 
 Things change, and repeat observations of the same place are worth more than one look.
 - **Reminders.** The owner of a kept or listed packet can ask to be reminded to look again with `POST /v1/packets/:id/remind` and `{ days }` (1 to 90; `null` clears it). When it is due, the minute sweep puts a "look again" line in their Activity, once. Buyers never see the reminder, and erasing the packet drops it.
-- **Follow-up requests.** A licensee can ask the contributor for a follow-up with `POST /v1/grants/:id/ask-follow-up`, at most once a week per licence. The contributor sees "a buyer would like a follow-up" without learning who asked. When the contributor lists a follow-up to that packet, the buyer gets an Activity line pointing at it, and can ask again. Nothing can be asked once the contributor erased the packet.
+- **Follow-up requests.** A licensee can ask the contributor for a follow-up with `POST /v1/grants/:id/ask-follow-up`, at most once a week per licence. The contributor sees "a buyer would like a follow-up" without learning who asked. When the contributor lists a follow-up anywhere later in that packet's history, the buyer gets an Activity line pointing at it, and can ask again. Nothing can be asked once the contributor erased the packet.
 - **Web app.** Packets get "Remind me" (in 1 day, 3 days, a week or a month). Purchases get "Ask for a follow-up".
 
 ## Missions in an area
