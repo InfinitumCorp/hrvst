@@ -86,6 +86,44 @@
     let timer = null;
     let ensuring = null;
 
+    // Events that could not be sent before the page or app closed (offline, server busy) wait in this
+    // device's storage and go out on the next launch. Each keeps its random event id, so one that did
+    // reach the server before closing is dropped there as a repeat. At most 100, none older than 7 days;
+    // cleared on sign-out and by clear(). Storage that is missing or full just means memory only.
+    const STORE_KEY = `hrvst-usage:q:${app}`;
+    const storage = (() => {
+      try {
+        return options.storage === null ? null : options.storage || window.localStorage || null;
+      } catch {
+        return null;
+      }
+    })();
+    function persist() {
+      if (!storage) return;
+      try {
+        if (queue.length) storage.setItem(STORE_KEY, JSON.stringify(queue.slice(-100)));
+        else storage.removeItem(STORE_KEY);
+      } catch {
+        // full or blocked: keep going from memory
+      }
+    }
+    (function restore() {
+      if (!storage) return;
+      try {
+        const saved = JSON.parse(storage.getItem(STORE_KEY) || "[]");
+        const oldest = Date.now() - 7 * 24 * 60 * 60 * 1000;
+        if (Array.isArray(saved)) {
+          for (const e of saved) {
+            if (e && typeof e === "object" && NAME.test(String(e.name)) && Date.parse(e.at) >= oldest) queue.push(e);
+          }
+        }
+        if (queue.length > 100) queue.splice(0, queue.length - 100);
+      } catch {
+        // a damaged entry is dropped
+      }
+      persist();
+    })();
+
     async function call(path, body, keepalive) {
       const t = token();
       if (!t) throw new Error("not signed in");
@@ -110,13 +148,24 @@
       timer = null;
       if (!token() || !queue.length) return;
       const events = queue.splice(0, 100);
-      call("/events", { app, events }, keepalive).then(() => { sendFailedAt = 0; }, (error) => {
+      // Written down before sending: a page closed mid-send still has them on the next launch.
+      if (keepalive) {
+        const pending = queue;
+        queue = events.concat(pending);
+        persist();
+        queue = pending;
+      }
+      call("/events", { app, events }, keepalive).then(() => {
+        sendFailedAt = 0;
+        persist();
+      }, (error) => {
         // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
         // goes back to the front and is tried again later, still at most 100 waiting.
-        if (error && (error.status === 400 || error.status === 413)) return;
+        if (error && (error.status === 400 || error.status === 413)) return persist();
         sendFailedAt = Date.now();
         queue.unshift(...events);
         if (queue.length > 100) queue.splice(100);
+        persist();
         if (!timer) timer = setTimeout(() => flush(false), RETRY_MS);
       });
     }
@@ -173,9 +222,12 @@
       else if (!timer) timer = setTimeout(() => flush(false), FLUSH_MS);
     }
 
-    window.addEventListener("pagehide", () => flush(true));
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(true); });
-    window.addEventListener("cumulus-id", () => { if (token()) enable().catch(() => {}); });
+    // Closing with nothing sendable (signed out, or a send already failing) still keeps what waits.
+    const away = () => (token() && queue.length ? flush(true) : persist());
+    window.addEventListener("pagehide", away);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") away(); });
+    // Signing out drops what waits, so nothing is sent later under the next person's sign-in.
+    window.addEventListener("cumulus-id", () => (token() ? enable().catch(() => {}) : clear()));
     if (token()) enable().catch(() => {});
 
     /**
@@ -186,6 +238,7 @@
       queue = [];
       clearTimeout(timer);
       timer = null;
+      persist();
     }
 
     // Typed helpers for the HRVST event catalog (GET /v1/usage/catalog). The server checks each one

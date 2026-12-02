@@ -475,6 +475,12 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
   (average daily people / people). Rows under 5 people are left out; returning counts under 5 show `null`.
   Both export as CSV. `test/harvest-cohorts.test.ts` (3).
 
+- **Collector survives closing offline.** The official collector lost every waiting event when the page or
+  app closed while offline or while HRVST was unreachable (common on phones). Waiting events are now kept in
+  the device's storage (`hrvst-usage:q:<app>`, 100 max, 7 days max), written before a closing send and after
+  a failed one, and sent on the next launch with their original `eid`s (server dedup). Sign-out and `clear()`
+  empty it, so nothing is sent under the next person's sign-in. `test/collector-offline.test.ts` (2).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
