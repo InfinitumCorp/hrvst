@@ -67,3 +67,9 @@ test("the real process refuses a mistyped limit with a clear message", () => {
   assert.equal(run.status, 1);
   assert.match(run.stderr, /HRVST_RATE_WRITES must be a whole number/);
 });
+
+test("starting without HRVST_DATA_FILE warns that the board lives in memory only", async () => {
+  const { startupStorageWarning } = await import("../src/server.ts");
+  assert.match(startupStorageWarning({} as NodeJS.ProcessEnv) ?? "", /in memory/);
+  assert.equal(startupStorageWarning({ HRVST_DATA_FILE: "/data/hrvst.json" } as NodeJS.ProcessEnv), undefined);
+});

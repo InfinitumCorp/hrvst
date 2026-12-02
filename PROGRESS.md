@@ -217,6 +217,9 @@ not in this branch are older snapshots that would delete current work. Nothing t
   the same privacy filter; ordinary labels stay as written.
 - **Architect bridge.** `deliverPending` downloaded the whole board each run to find waiting faults.
   New service-only `GET /v1/signals?pending=1`; the bridge uses it.
+- **Memory-only by accident.** The image now defaults `HRVST_DATA_FILE=/data/hrvst.json`, and the server
+  warns at start when it is unset (memory only, demo data, lost on restart).
+- **Fuzzed** every write route with 8,000 requests of wrong-typed bodies, as a service and as a person: no 5xx.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
@@ -253,5 +256,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 251/251 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 252/252 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

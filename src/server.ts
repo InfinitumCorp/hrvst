@@ -805,6 +805,13 @@ export function createHrvstServer(
  */
 export type StartupCheck = { ok: true; warn?: string } | { ok: false; error: string };
 
+/** Without HRVST_DATA_FILE everything lives in memory (with demo data) and is gone on restart. */
+export function startupStorageWarning(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if ((env.HRVST_DATA_FILE ?? "").trim()) return undefined;
+  return "HRVST_DATA_FILE is not set: the board is kept in memory with demo data and is lost on restart. " +
+    "Set HRVST_DATA_FILE to a file on persistent storage for any real deployment.";
+}
+
 export function startupTokenCheck(env: NodeJS.ProcessEnv = process.env): StartupCheck {
   const token = (env.HRVST_API_TOKEN ?? "").trim();
   if (token) return { ok: true };
@@ -853,6 +860,8 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     process.exit(1);
   }
   if (startup.warn) console.warn(`HRVST warning: ${startup.warn}`);
+  const storage = startupStorageWarning(process.env);
+  if (storage) console.warn(`HRVST warning: ${storage}`);
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);

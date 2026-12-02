@@ -27,6 +27,8 @@ USER node
 # HRVST_DATA_FILE points at a mounted volume.
 EXPOSE 7340
 ENV PORT=7340
+# Kept on the /data volume by default, so a deployment that forgets to set it does not lose the board.
+ENV HRVST_DATA_FILE=/data/hrvst.json
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||7340)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
