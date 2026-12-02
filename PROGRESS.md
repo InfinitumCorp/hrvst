@@ -400,6 +400,33 @@ No mobile target and no AdMob ids existed in the repo, so:
 - `test/admob.test.ts` (10): id validation, apply idempotence, repo copies agree, the hook on web /
   Android / iOS / bridge-only, consent refusal, interstitial pacing, serving and CSP.
 
+### Tenth pass: HRVST collects its own usage, collection hardening (2 Dec 2026)
+
+- **Config hook for HRVST's own collector.** `HRVST_USAGE_ENDPOINT` (empty: this server's `/v1/usage`) is
+  written into the page as the collector script's `data-endpoint`; app.js uses it with app id `hrvst`.
+  It must be https (http on localhost), with no user name, ending in `/v1/usage`; when it names another
+  origin the page's CSP `connect-src` adds exactly that origin. A bad value stops the server at start.
+  No production host was invented. The Android and iOS apps load the same page, so they collect the same way.
+- **What HRVST records about itself.** `app.open` (with `platform`: web / android / ios), `tab.<name>`, and
+  `do.<route>` for every change a person makes through the app, the route with every id and query removed
+  (`POST /v1/packets/pk_…/decide` → `do.packets.decide`), with only `ok` and `status`. Reads are not
+  recorded. Always on for signed-in people; no opt-in or off switch. An erase is not recorded, and the
+  collector's waiting events are cleared after it (new `clear()`), so nothing from before is put back.
+- **Collector filter matched the server.** The browser collector kept joined identity keys (`firstname`,
+  `homeaddress`, `devicemodel`); it now uses the server's word list and inside-the-key rule. A test fails if
+  the two lists drift apart.
+- **One app could crowd out the rest.** The 5,000-event cap was shared, so a busy product (or HRVST's own tab
+  events) pushed every other product's usage out. Now the app with the most events gives up its oldest first.
+  `overview` no longer copies an array per event (quadratic at 5,000).
+- **`HRVST_USAGE_ORIGINS`** entries are now compared as browser origins (case, default port, IDN as punycode)
+  instead of raw text, and `*`, `http://` (except localhost), paths, queries or credentials stop the server at start.
+- **Smoke test covers usage end to end** with a local stand-in Cumulus ID issuer: the page embeds the
+  collector, events from `hrvst` and `veil` are accepted, a service and an unknown token are refused,
+  usage survives a restart, is in the export with identity keys dropped, summarises, and is gone after erase.
+- **Checked live in a browser** (Playwright, local server, stand-in issuer): signing in creates the `hrvst`
+  record (201) and sends events (202); `app.open {platform: web}`, `tab.market`, `tab.credits` reach the user file.
+- Tests: `test/hrvst-own-usage.test.ts` (6), `test/usage.test.ts` (+2).
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -436,5 +463,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 342/342 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 363/363 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
