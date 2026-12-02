@@ -118,6 +118,9 @@ export const ACTIVITY_CAP = 20_000;
 /** Holds mission rewards between posting and acceptance. */
 export const ESCROW = "escrow";
 
+/** After this long with a submission not yet accepted or rejected, the buyer is reminded once. */
+export const SUBMISSION_NUDGE_MS = 1000 * 60 * 60 * 24 * 3;
+
 /** After this long without a submission, the buyer may cancel a claimed mission. */
 export const CLAIM_TIMEOUT_MS = 1000 * 60 * 60 * 24 * 7;
 
@@ -1102,6 +1105,8 @@ export class HrvstBackend {
     delete mission.claimedAt;
     delete mission.packetId;
     delete mission.answers;
+    delete mission.submittedAt;
+    delete mission.waitingNoticeAt;
     return mission;
   }
 
@@ -1131,6 +1136,8 @@ export class HrvstBackend {
     const checked = answersFor(mission.questions ?? [], answers);
     mission.status = "submitted";
     mission.packetId = packet.id;
+    mission.submittedAt = iso();
+    delete mission.waitingNoticeAt;
     if (Object.keys(checked).length) mission.answers = checked;
     else delete mission.answers;
     this.notify(mission.buyer, "mission_submitted", mission.title, { missionId: mission.id });
@@ -1243,6 +1250,14 @@ export class HrvstBackend {
       }
     }
     for (const mission of this.missions.values()) {
+      // A submission the buyer has left for SUBMISSION_NUDGE_MS: remind them once, since the contributor
+      // is not paid and the reward stays held until they accept or reject it.
+      if (mission.status === "submitted" && mission.submittedAt && !mission.waitingNoticeAt &&
+        Date.parse(mission.submittedAt) + SUBMISSION_NUDGE_MS <= now) {
+        mission.waitingNoticeAt = iso(now);
+        this.notify(mission.buyer, "submission_waiting", mission.title, { missionId: mission.id });
+        reminders++;
+      }
       if (!mission.deadline || new Date(mission.deadline).getTime() >= now) continue;
       if (mission.status !== "open" && mission.status !== "claimed") continue;
       if (mission.escrowed) {

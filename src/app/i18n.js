@@ -422,6 +422,7 @@
     "A submission arrived for \"{title}\". Preview it in Missions.": "По заданию «{title}» прислали работу. Посмотрите её в разделе «Задания».",
     "\"{title}\" passed its deadline and was cancelled.": "Срок задания «{title}» истёк, оно отменено.",
     "Your submission for \"{title}\" was accepted. You earned {n} credits.": "Вашу работу по заданию «{title}» приняли. Вы заработали {n} кредитов.",
+    "A submission for \"{title}\" has waited 3 days for you. Accept or reject it in Missions.": "Работа по заданию «{title}» ждёт вашего решения уже 3 дня. Примите или отклоните её в разделе «Задания».",
     "Your submission for \"{title}\" was turned down.": "Вашу работу по заданию «{title}» отклонили.",
     "\"{title}\" was cancelled after your claim went 7 days without a submission.": "Задание «{title}» отменено: за 7 дней после того, как вы его взяли, работа не пришла.",
     "sold {count}×, earned {n}": "продано {count}×, заработано {n}",

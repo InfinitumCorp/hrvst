@@ -231,6 +231,8 @@ not in this branch are older snapshots that would delete current work. Nothing t
   paid for; the Architect bridge aborted its run when a fault was withdrawn mid-run (a 404 now skips it);
   "issuer unavailable" answers bypassed the per-client failed-sign-in budget (now counted: 503, then 429,
   never 401); the image declares `VOLUME /data`; the data folder is fsynced after the rename (not on Windows).
+- **Waiting submissions.** A submission the buyer leaves for 3 days (contributor unpaid, reward held)
+  now reminds the buyer once (`submission_waiting`, in English and Russian); a new submission can remind again.
 - `.env.example` now lists every setting the server reads.
 - Tests: `test/integrity.test.ts` (+5), `test/scale.test.ts` (7).
 
@@ -267,5 +269,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 253/253 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 254/254 · `npm run smoke` passes · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

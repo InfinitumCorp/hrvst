@@ -830,6 +830,7 @@
     follow_up_asked: "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.",
     follow_up_listed: "A follow-up to {title} that you asked for is on the market.",
     recurring_posted: "The next round of your repeating mission “{title}” is posted.",
+    submission_waiting: "A submission for \"{title}\" has waited 3 days for you. Accept or reject it in Missions.",
     recurring_stopped: "Your repeating mission “{title}” stopped: the next round needs {n} credits. Top up and post it again to carry on.",
   };
   const seenKey = () => `hrvst:seen:${me}`;

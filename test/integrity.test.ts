@@ -277,3 +277,25 @@ test("erasing an account withdraws faults on its sold, expired packets and keeps
   assert.ok(store.delivery(grant.id, "cid:buyer").packet.observation, "and the text they paid for");
   assert.equal(store.captures.get(cap.id)!.note, "");
 });
+
+test("a submission left waiting 3 days reminds the buyer once; a new submission can remind again", async () => {
+  const { SUBMISSION_NUDGE_MS } = await import("../src/domain.ts");
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Shelf check", brief: "", rewardCredits: 50, placeClass: "street" });
+  const a = keptPacket(store, "cid:field", "Shelf half empty, no price tags.");
+  store.claimMission(mission.id, "cid:field");
+  store.submitMission(mission.id, a.id, "cid:field");
+  const nudges = () => store.activity.filter((x) => x.account === "cid:buyer" && x.kind === "submission_waiting").length;
+  store.sweep(Date.now() + SUBMISSION_NUDGE_MS - 60_000);
+  assert.equal(nudges(), 0, "not before 3 days");
+  assert.equal(store.sweep(Date.now() + SUBMISSION_NUDGE_MS + 1000).reminders, 1);
+  store.sweep(Date.now() + SUBMISSION_NUDGE_MS * 2);
+  assert.equal(nudges(), 1, "only once per submission");
+  store.rejectMission(mission.id, "cid:buyer");
+  const b = keptPacket(store, "cid:field", "Second look: shelf refilled, tags back.");
+  store.claimMission(mission.id, "cid:field");
+  store.submitMission(mission.id, b.id, "cid:field");
+  store.sweep(Date.now() + SUBMISSION_NUDGE_MS + 1000);
+  assert.equal(nudges(), 2);
+});

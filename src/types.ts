@@ -151,6 +151,10 @@ export interface Mission {
   status: MissionStatus;
   claimer?: string;
   claimedAt?: string;
+  /** When the current submission came in. */
+  submittedAt?: string;
+  /** Set once the buyer was reminded that the current submission is waiting for them. */
+  waitingNoticeAt?: string;
   packetId?: string;
   /** After this time an open or claimed (not yet submitted) mission is cancelled and the reward refunded. */
   deadline?: string;
@@ -324,7 +328,8 @@ export type ActivityKind =
   | "follow_up_listed"
   | "summary_sold"
   | "recurring_posted"
-  | "recurring_stopped";
+  | "recurring_stopped"
+  | "submission_waiting";
 
 export interface Activity {
   id: string;
