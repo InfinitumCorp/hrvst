@@ -89,3 +89,19 @@ test("writes that arrive together share one save, and every one of them is on di
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("collecting licences reuses one walk of the proof chain until a packet is made or erased", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 1000, "top up");
+  const [a, b] = listMany(store, 2);
+  const ga = store.license(a!, "cid:buyer");
+  assert.equal(store.delivery(ga.id, "cid:buyer").check, "verified");
+  const gb = store.license(b!, "cid:buyer");
+  assert.equal(store.delivery(gb.id, "cid:buyer").check, "verified");
+  const [c] = listMany(store, 1);
+  const gc = store.license(c!, "cid:buyer");
+  assert.equal(store.delivery(gc.id, "cid:buyer").check, "verified", "a packet made after the last walk is seen");
+  store.decide(a!, "delete", undefined, "cid:pager");
+  assert.equal(store.delivery(ga.id, "cid:buyer").check, "linked", "an erase is seen");
+  assert.equal(store.purchasesFor("cid:buyer").length, 3);
+});

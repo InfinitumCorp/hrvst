@@ -779,6 +779,7 @@ export class HrvstBackend {
     };
     this.chainTip = proof;
     this.packets.set(packet.id, packet);
+    this.chainWalk = undefined;
     return packet;
   }
 
@@ -1304,12 +1305,12 @@ export class HrvstBackend {
     const grant = this.grants.find((g) => g.id === grantId);
     if (!grant) throw new HrvstError("grant not found", 404);
     mustBe(actor, grant.licensee, "licensee");
-    return this.deliver(grant, this.walkChain());
+    return this.deliver(grant, this.cachedChain());
   }
 
   /** Every licence this person holds, as they would collect it, oldest first. The chain is walked once. */
   purchasesFor(cid: string): Delivery[] {
-    const chain = this.walkChain();
+    const chain = this.cachedChain();
     return this.grants.filter((g) => g.licensee === cid).map((g) => this.deliver(g, chain));
   }
 
@@ -1433,6 +1434,7 @@ export class HrvstBackend {
    * Proof hashes stay so the chain still verifies.
    */
   private erasePacket(packet: Packet) {
+    this.chainWalk = undefined;
     packet.status = "retired";
     // A mission waiting on this packet cannot be paid for an observation that is gone: it reopens, the
     // reward stays held, and the buyer hears that it was given back.
@@ -1461,6 +1463,7 @@ export class HrvstBackend {
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
   private eraseCapture(capture: Capture, keepPhoto = false) {
+    this.chainWalk = undefined;
     if (capture.status !== "deleted") this.liveCaptures.set(capture.owner, Math.max(0, (this.liveCaptures.get(capture.owner) ?? 1) - 1));
     capture.status = "deleted";
     capture.note = "";
@@ -1677,7 +1680,17 @@ export class HrvstBackend {
    * the proof is recomputed from it and the packet's observation must match it.
    */
   verifyChain(): ChainReport {
-    return this.walkChain().report;
+    this.chainWalk = this.walkChain();
+    return this.chainWalk.report;
+  }
+
+  /**
+   * The last walk of the chain, kept until a packet is made or erased. Collecting a licence would
+   * otherwise walk every packet. verifyChain() always walks afresh and refreshes this.
+   */
+  private chainWalk?: { report: ChainReport; sealed: Set<string> };
+  private cachedChain(): { report: ChainReport; sealed: Set<string> } {
+    return (this.chainWalk ??= this.walkChain());
   }
 
   private walkChain(): { report: ChainReport; sealed: Set<string> } {
