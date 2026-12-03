@@ -63,3 +63,57 @@ test("the sign-in page offers Cumulus ID and no Cognito provider", () => {
   const js = readFileSync(join(ROOT, "src/app/cumulus-id.js"), "utf8");
   assert.doesNotMatch(js, /cognito/i);
 });
+
+// The sign-in screen names only the providers the issuer returns right now, and only Google and Apple.
+import { signInProviders } from "../src/cid.ts";
+
+function stubIssuer(body: unknown, calls: string[], status = 200) {
+  return async (input: string) => {
+    calls.push(input);
+    if (body instanceof Error) throw body;
+    return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  };
+}
+
+test("only Google and Apple are offered, and only when the issuer lists them", async () => {
+  const issuer = `https://providers-a-${Date.now()}.example.test`;
+  const calls: string[] = [];
+  const got = await signInProviders(issuer, stubIssuer([{ id: "google", label: "Google" }, { id: "cognito", label: "Amazon Cognito" }, { id: "apple" }], calls));
+  assert.deepEqual(got, ["google", "apple"], "Cognito is dropped even when the issuer lists it");
+  assert.deepEqual(calls, [`${issuer}/api/auth/providers`]);
+});
+
+test("a provider the issuer leaves out is not named, and Cognito alone names nothing", async () => {
+  const issuer = `https://providers-b-${Date.now()}.example.test`;
+  assert.deepEqual(await signInProviders(issuer, stubIssuer([{ id: "google" }, { id: "cognito" }], [])), ["google"]);
+  const other = `https://providers-c-${Date.now()}.example.test`;
+  assert.deepEqual(await signInProviders(other, stubIssuer([{ id: "cognito" }], [])), []);
+});
+
+test("an unreachable issuer, a server error or a bad reply means no provider is named", async () => {
+  const down = `https://providers-d-${Date.now()}.example.test`;
+  assert.deepEqual(await signInProviders(down, stubIssuer(new Error("ECONNREFUSED"), [])), []);
+  const broken = `https://providers-e-${Date.now()}.example.test`;
+  assert.deepEqual(await signInProviders(broken, stubIssuer({ error: "boom" }, [], 500)), []);
+  const junk = `https://providers-f-${Date.now()}.example.test`;
+  assert.deepEqual(await signInProviders(junk, stubIssuer("not a list", [])), []);
+});
+
+test("answers are cached, and an issuer that is not https is never asked", async () => {
+  const issuer = `https://providers-g-${Date.now()}.example.test`;
+  const calls: string[] = [];
+  const f = stubIssuer([{ id: "google" }], calls);
+  await signInProviders(issuer, f);
+  await signInProviders(issuer, f);
+  assert.equal(calls.length, 1, "the second call is served from the cache");
+  const none: string[] = [];
+  assert.deepEqual(await signInProviders("http://issuer.example.test", stubIssuer([{ id: "google" }], none)), []);
+  assert.equal(none.length, 0);
+});
+
+test("the sign-in note in the page and script names providers only through the filtered answer", () => {
+  const html = readFileSync(join(ROOT, "src/app/index.html"), "utf8");
+  assert.doesNotMatch(html, /Google or Apple account/, "the page must not name providers before the answer arrives");
+  const js = readFileSync(join(ROOT, "src/app/cumulus-id.js"), "utf8");
+  assert.match(js, /\/v1\/sign-in\/providers/);
+});

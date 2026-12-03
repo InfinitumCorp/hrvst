@@ -160,3 +160,45 @@ export function isAdmin(profile: CidProfile | null | undefined, admins: Admins):
   if (admins.cids.has(profile.cid)) return true;
   return profile.emailVerified === true && typeof profile.email === "string" && admins.emails.has(profile.email.trim().toLowerCase());
 }
+
+/**
+ * Social sign-in providers that may be named on the sign-in screen. Every other provider the issuer lists
+ * is left out, including the retired Amazon sign-in (STORE-LAUNCH-RULES §0), even while the issuer still lists it.
+ */
+export const SIGN_IN_PROVIDERS = ["google", "apple"] as const;
+export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
+const PROVIDERS_MS = 5 * 60_000;
+const PROVIDERS_FAIL_MS = 30_000;
+const providersCache = new Map<string, { value: SignInProvider[]; until: number }>();
+
+/**
+ * The providers the issuer offers right now, restricted to SIGN_IN_PROVIDERS. Asked from
+ * `<issuer origin>/api/auth/providers`; any failure answers "none" (the screen then names no provider).
+ * Cached for a few minutes, so the sign-in page costs the issuer almost nothing.
+ */
+export async function signInProviders(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch): Promise<SignInProvider[]> {
+  let origin: string;
+  try {
+    origin = new URL(checkSecureBase(issuer, "CID_ISSUER")).origin;
+  } catch {
+    return [];
+  }
+  const hit = providersCache.get(origin);
+  if (hit && hit.until > Date.now()) return hit.value;
+  let value: SignInProvider[] = [];
+  let ttl = PROVIDERS_FAIL_MS;
+  try {
+    const res = await fetchImpl(`${origin}/api/auth/providers`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
+    if (res.ok) {
+      const list = (await res.json()) as unknown;
+      const ids = Array.isArray(list) ? list.map((p) => (p && typeof p === "object" ? (p as { id?: unknown }).id : undefined)) : [];
+      value = SIGN_IN_PROVIDERS.filter((id) => ids.includes(id));
+      ttl = PROVIDERS_MS;
+    }
+  } catch {
+    value = [];
+  }
+  if (providersCache.size >= 20) providersCache.clear();
+  providersCache.set(origin, { value, until: Date.now() + ttl });
+  return value;
+}

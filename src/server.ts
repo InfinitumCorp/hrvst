@@ -15,7 +15,7 @@ const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
-import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, type CidProfile, type CidVerifier } from "./cid.ts";
+import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, signInProviders, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
@@ -611,6 +611,8 @@ export function createHrvstServer(
         }
       }
       if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
+      // Public and token-free: which social providers the sign-in screen may name (issuer-filtered, see cid.ts).
+      if (url.pathname === "/v1/sign-in/providers" && req.method === "GET") return json(res, 200, { providers: await signInProviders() });
       if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
       // The service token never counts; only Cumulus ID tokens are checked against the failure budget.

@@ -12,6 +12,12 @@
       "Фиксируйте то, что видите в общественных местах. HRVST убирает контактные данные и упаковывает наблюдение. Вы храните его в своём хранилище или выставляете на продажу, а покупатели платят вам кредитами Harvest. Вы получаете 85 процентов от каждой продажи.",
     "Homes, schools, hospitals and military sites stay on your device unless you opt in.":
       "Жилые дома, школы, больницы и военные объекты остаются на вашем устройстве, если вы сами не дадите согласие.",
+    "Use your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Use your Cumulus ID or Google account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID или Google. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Use your Cumulus ID or Apple account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID или Apple. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
     "Use your Cumulus ID, Google or Apple account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
       "Чтобы начать, используйте аккаунт Cumulus ID, Google или Apple. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
     "Privacy policy": "Политика конфиденциальности",
