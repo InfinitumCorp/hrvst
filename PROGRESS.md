@@ -869,3 +869,5 @@ No product code changed in this pass. The brief was read in full and each item w
   `packages/cid`; a Cumulus ID account-deletion endpoint on the issuer (the in-app Delete account currently erases HRVST data and signs
   out, and says so).
 - **Not verifiable here.** iOS build and TestFlight packaging need macOS and Xcode; this round did not build the iOS target.
+- **Clean checkout (3 Dec, after f58ac5f).** Fresh `git clone` of `feat/hrvst-8h-claude-build`: `npm ci` ok, `npm run typecheck`
+  ok, `npm run lint` ok, `npm test` 435/435, `mobile` `npm ci` ok.
