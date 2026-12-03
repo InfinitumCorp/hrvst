@@ -846,3 +846,26 @@ No product code changed in this pass. The brief was read in full and each item w
 - **Still open, outside this repo or needing William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (§5); production AdMob ids; the Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID redeploy and the `provider=google|apple` hint in infinitum-nexus `packages/cid`.
 
 - **Android gate (03 Dec 2026 07:25 MSK).** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1`). `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (47s). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success) and launched `com.infinitumcorp.hrvst`: focused window `MainActivity`, pid 5848 after 8 s; logcat `FATAL EXCEPTION` 0, `ANR in` 0. No APK or signing key committed.
+
+## 12-hour build: 3 Dec 2026 round (Claude Code, Haiku 5.5, Europe/Moscow, about 10:55 MSK)
+
+- **Baseline re-verified.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 435/435 on a clean run.
+- **Flaky test fixed.** One earlier full run failed `test/geo.test.ts` ("server CLI saves geo-routing") with empty stdout: the test
+  started the server with `spawnSync` and a fixed 4 s timeout, then SIGKILLed it, so a cold start under load could be killed before
+  it printed anything. The test now starts the server asynchronously, waits up to 60 s for `HRVST listening`, then kills it and
+  checks the saved setting. `test/geo.test.ts` 13/13.
+- **Dependency audit.** Root `npm audit --omit=dev`: 0 vulnerabilities. `mobile` `npm audit --omit=dev`: 0 vulnerabilities (first try
+  hit a registry socket error; retry clean).
+- **TODO and stub scan.** No `TODO`, `FIXME`, `XXX` or placeholder markers in `src`, `test` or `mobile/www`.
+- **Cognito.** Still absent from shipped code, config, docs and mobile shells. Only the two guard tests and logs mention it.
+- **AdMob.** `mobile/admob.json` carries Google TEST IDs only and says so; no production IDs or sister-product units are present.
+- **Android gate (William, 2 Dec 2026; every push).** `npx cap sync android` ok; `./gradlew --no-daemon assembleDebug testDebugUnitTest`
+  BUILD SUCCESSFUL (55 s). `app-debug.apk` installed on device 14840705AJ005129 (`Success`); `am start` launched
+  `com.infinitumcorp.hrvst` (pid 9128 after 8 s); logcat `FATAL EXCEPTION` 0, `ANR in` 0. No lint task is configured for the
+  Capacitor shell. No APK, keystore or signing key committed.
+- **Still open, not fixable in this repo (already in `_WILLIAM-6H-QUEUE.md`):** the HRVST always-on collection consent gate
+  (STORE-LAUNCH-RULES §5); production AdMob IDs; Apple and Google Play credentials and the Android signing keystore; the public HRVST
+  host; the Cumulus ID issuer redeploy (still lists Cognito, Apple off) and the `provider=google|apple` authorize hint in infinitum-nexus
+  `packages/cid`; a Cumulus ID account-deletion endpoint on the issuer (the in-app Delete account currently erases HRVST data and signs
+  out, and says so).
+- **Not verifiable here.** iOS build and TestFlight packaging need macOS and Xcode; this round did not build the iOS target.
