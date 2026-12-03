@@ -13,6 +13,13 @@ const ASSETS: Record<string, string> = {
   "style.css": "text/css; charset=utf-8",
 };
 
+/** Public pages the stores require (privacy policy, account deletion). They load only the app's own stylesheet. */
+const PAGES: Record<string, string> = {
+  "/privacy": "privacy.html",
+  "/account/delete": "account-delete.html",
+};
+const PAGE_CSP = "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 /**
  * The page may load only its own scripts and styles and call only this server; the Cumulus ID
  * button leaves the page by navigation, which no fetch rule governs.
@@ -88,6 +95,7 @@ export function createWebApp(config: WebAppConfig = webAppConfigFromEnv()) {
     .replace("{{APP_VERSION}}", escapeAttr(APP_VERSION));
   const usageOrigin = config.usageEndpoint ? new URL(config.usageEndpoint).origin : "";
   const csp = appCsp(usageOrigin);
+  const pages = new Map(Object.entries(PAGES).map(([path, name]) => [path, readFileSync(new URL(name, DIR))]));
   const files = new Map(Object.keys(ASSETS).map((name) => [
     name,
     readFileSync(name === "hrvst-usage.js" ? new URL("./collector/hrvst-usage.js", import.meta.url) : new URL(name, DIR)),
@@ -106,6 +114,12 @@ export function createWebApp(config: WebAppConfig = webAppConfigFromEnv()) {
     if (pathname === "/" || pathname === "/index.html") {
       res.writeHead(200, { ...headers("text/html; charset=utf-8"), "content-security-policy": csp });
       res.end(method === "HEAD" ? undefined : page);
+      return true;
+    }
+    const staticPage = pages.get(pathname);
+    if (staticPage) {
+      res.writeHead(200, { ...headers("text/html; charset=utf-8"), "content-security-policy": PAGE_CSP });
+      res.end(method === "HEAD" ? undefined : staticPage);
       return true;
     }
     if (pathname.startsWith("/app/")) {

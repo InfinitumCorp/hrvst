@@ -42,7 +42,7 @@ test("apply writes the Android and iOS app ids once, and again replaces rather t
 
 type Call = [string, unknown];
 /** Run ads.js in a stand-in tab; `native` gives it a Capacitor bridge with a fake AdMob plugin. */
-async function runAds(opts: { native?: "android" | "ios"; canRequestAds?: boolean; consent?: "REQUIRED" | "OBTAINED"; viaBridge?: boolean; now?: () => number }) {
+async function runAds(opts: { native?: "android" | "ios"; canRequestAds?: boolean; consent?: "REQUIRED" | "OBTAINED"; viaBridge?: boolean; tracking?: string; now?: () => number }) {
   const calls: Call[] = [];
   const push = (name: string, o: unknown) => calls.push([name, o == null ? o : JSON.parse(JSON.stringify(o))]);
   const listeners = new Map<string, (x: unknown) => void>();
@@ -50,6 +50,8 @@ async function runAds(opts: { native?: "android" | "ios"; canRequestAds?: boolea
     initialize: async (o: unknown) => void push("initialize", o),
     requestConsentInfo: async () => { calls.push(["requestConsentInfo", null]); return { status: opts.consent ?? "OBTAINED", isConsentFormAvailable: true, canRequestAds: opts.consent === "REQUIRED" ? false : opts.canRequestAds ?? true }; },
     showConsentForm: async () => { calls.push(["showConsentForm", null]); return { status: "OBTAINED", canRequestAds: opts.canRequestAds ?? true }; },
+    trackingAuthorizationStatus: async () => { calls.push(["trackingAuthorizationStatus", null]); return { status: opts.tracking ?? "notDetermined" }; },
+    requestTrackingAuthorization: async () => void calls.push(["requestTrackingAuthorization", null]),
     showBanner: async (o: unknown) => void push("showBanner", o),
     prepareInterstitial: async (o: unknown) => { push("prepareInterstitial", o); return {}; },
     showInterstitial: async () => void calls.push(["showInterstitial", null]),
@@ -84,15 +86,23 @@ for (const platform of ["android", "ios"] as const) {
   test(`on ${platform}: test-mode init, consent, then an adaptive banner with the ${platform} TEST unit; the page is padded`, async () => {
     const { shown, calls, listeners, body } = await runAds({ native: platform });
     assert.equal(shown, true);
-    assert.deepEqual(calls.map((c) => c[0]), ["initialize", "requestConsentInfo", "showBanner"]);
+    const att = platform === "ios" ? ["trackingAuthorizationStatus", "requestTrackingAuthorization"] : [];
+    assert.deepEqual(calls.map((c) => c[0]), ["initialize", ...att, "requestConsentInfo", "showBanner"]);
     assert.deepEqual(calls[0][1], { initializeForTesting: true });
-    assert.deepEqual(calls[2][1], { adId: GOOGLE_TEST_IDS[platform].banner, adSize: "ADAPTIVE_BANNER", position: "BOTTOM_CENTER", margin: 0, isTesting: true });
+    assert.deepEqual(calls[calls.length - 1][1], { adId: GOOGLE_TEST_IDS[platform].banner, adSize: "ADAPTIVE_BANNER", position: "BOTTOM_CENTER", margin: 0, isTesting: true });
     listeners.get("bannerAdSizeChanged")!({ width: 320, height: 50 });
     assert.equal(body.style.paddingBottom, "50px");
     listeners.get("bannerAdFailedToLoad")!({});
     assert.equal(body.style.paddingBottom, "");
   });
 }
+
+test("iOS asks for tracking permission once; an answered prompt is not repeated, and ads run either way", async () => {
+  const asked = await runAds({ native: "ios", tracking: "denied" });
+  assert.equal(asked.shown, true);
+  assert.ok(!asked.calls.some((c) => c[0] === "requestTrackingAuthorization"));
+  assert.ok(asked.calls.some((c) => c[0] === "showBanner"));
+});
 
 test("the plugin is reached through the bridge when Capacitor.Plugins has no AdMob", async () => {
   const { shown, calls } = await runAds({ native: "android", viaBridge: true });

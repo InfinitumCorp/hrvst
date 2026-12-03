@@ -9,7 +9,8 @@
  *   - an interstitial at a natural break (after an action finishes), at most once every
  *     INTERSTITIAL_GAP_MS and never in the first minute.
  * Before any ad, Google's consent (UMP) form is shown where the law requires it, and no ad is
- * requested when consent says ads may not be requested.
+ * requested when consent says ads may not be requested. On iOS the App Tracking Transparency
+ * prompt comes first; without a yes only non-personalised ads are served.
  *
  * The ad unit ids below are written by `npm run admob -- apply` from mobile/admob.json.
  */
@@ -46,6 +47,8 @@
       initialize: call("initialize"),
       requestConsentInfo: call("requestConsentInfo"),
       showConsentForm: call("showConsentForm"),
+      trackingAuthorizationStatus: call("trackingAuthorizationStatus"),
+      requestTrackingAuthorization: call("requestTrackingAuthorization"),
       showBanner: call("showBanner"),
       prepareInterstitial: call("prepareInterstitial"),
       showInterstitial: call("showInterstitial"),
@@ -63,8 +66,21 @@
     if (document.body) document.body.style.paddingBottom = px ? `${px}px` : "";
   }
 
+  /**
+   * iOS App Tracking Transparency: ask once, before any ad, so personalised ads need a yes. Whatever the
+   * answer, ads still run; with "no" Google serves only non-personalised ads (no advertising identifier).
+   */
+  async function askTracking() {
+    if (platform !== "ios" || typeof AdMob.requestTrackingAuthorization !== "function") return;
+    try {
+      const info = typeof AdMob.trackingAuthorizationStatus === "function" ? await AdMob.trackingAuthorizationStatus() : null;
+      if (!info || info.status === "notDetermined") await AdMob.requestTrackingAuthorization();
+    } catch { /* no prompt possible: Google then serves non-personalised ads */ }
+  }
+
   async function consent() {
     try {
+      await askTracking();
       let info = await AdMob.requestConsentInfo();
       // Status "REQUIRED": the person has not answered yet where an answer is needed (EEA, UK...).
       if (info && info.isConsentFormAvailable && info.status === "REQUIRED") info = await AdMob.showConsentForm();

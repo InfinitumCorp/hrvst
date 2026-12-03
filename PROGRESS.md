@@ -605,6 +605,17 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Streaks report.** New `streaks` report (also in the export): people by their longest run of consecutive UTC active days (0-1, 2-3, 4-6, 7+), rows under the minimum left out. Test in `test/harvest.test.ts`. 410/410.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Twenty-ninth pass: store launch rules (3 Dec 2026)
+
+- **Public store pages.** The HRVST server now serves `/privacy` and `/account/delete` (static, own stylesheet only, no script, strict CSP), and the signed-in Settings page links both. `test/web-app.test.ts` (+1).
+- **Sign-in screen** now reads "Use your Cumulus ID, Google or Apple account to start" (Russian added). Sign-in stays Cumulus ID only; no app-local Google/Apple SDK. Direct "Continue with Google"/"Sign in with Apple" buttons wait on the Cumulus ID `provider=` hint and `/api/auth/providers` (issuer-side task, not invented here).
+- **Account deletion.** In app: Settings, Your data, *Erase my data* (wipes HRVST data). Closing the Cumulus ID account itself is the issuer's; `/account/delete` says so and does not invent an endpoint.
+- **iOS privacy.** New `PrivacyInfo.xcprivacy` (wired into the Xcode project's Resources): collected data types, AdMob tracking, required-reason APIs UserDefaults CA92.1, file timestamp C617.1, boot time 35F9.1. `Info.plist` gets `NSUserTrackingUsageDescription` and `ITSAppUsesNonExemptEncryption=false`. `ads.js` asks App Tracking Transparency once (iOS only) before the UMP form; ads run either way, non-personalised without a yes. `test/admob.test.ts` (+1, ATT order).
+- **Android.** `allowBackup="false"` (the web view holds the sign-in token); `docs/play-data-safety.md` written to match the code; targetSdk 36, permissions INTERNET only.
+- **Store review: consent gate needed.** HRVST's always-on usage collection (no opt-in) does not pass App Store 5.1.1/5.1.2 or Play User Data policy as it stands, and ATT covers only the ad identifier. Any iOS/Android build submitted for review needs a consent gate before `app.open` and the collector start. Code left unchanged pending William's decision; no new no-consent collection was added.
+- Still needs William: production AdMob ids, Apple Services ID/key (Cumulus ID server), signing and Play upload keys, the real public HRVST host for the store listings.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
