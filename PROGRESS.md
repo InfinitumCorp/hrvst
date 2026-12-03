@@ -685,3 +685,10 @@ draft PR #45 · `npm start` boots (with a token).
   - In-app account deletion today is a data erase plus a link to `/account/delete`. Deleting the Cumulus ID itself needs an issuer endpoint, which this repo does not have, so it is not invented here.
   - HRVST's always-on collection needs William's consent-gate decision before store review (STORE-LAUNCH-RULES §5). No new no-consent collection was added.
   - Production AdMob IDs, Apple/Play credentials and the public HRVST host are still William's to supply. TEST IDs remain in `mobile/admob.json`.
+
+### 12-hour build round: gate and test fix (3 Dec 2026)
+
+- **Test fix.** `test/sign-in-providers.test.ts` scanned `test/account-delete-in-app.test.ts`, which names "cognito" in its own assertion, so the suite failed 416/417. Test files that name the term on purpose are now skipped (as the scanner already did for itself). No product code changed.
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 417/417.
+- **Android gate (William, 2 Dec 2026).** `./gradlew assembleDebug testDebugUnitTest --no-daemon` in `mobile/android`: BUILD SUCCESSFUL. Installed `app-debug.apk` on device 14840705AJ005129, launched `com.infinitumcorp.hrvst`: pid 14153 running, logcat 0 `FATAL EXCEPTION` and 0 ANR. No lint task is configured for the Capacitor shell.
+- **Store rules.** No code change this pass beyond the test fix. The open items in section 5 and the credentials list still need William.

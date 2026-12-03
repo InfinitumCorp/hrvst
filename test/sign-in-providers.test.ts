@@ -13,7 +13,8 @@ const ROOT = new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "
 const SCANNED_DIRS = ["src", "scripts", "test", "examples", "docs", "mobile/www", "mobile/android/app/src", "mobile/ios/App/App"];
 const SCANNED_FILES = [".env.example", "README.md", "mobile/README.md", "package.json", "mobile/package.json", "Dockerfile", ".github/workflows/ci.yml"];
 // This test names the term on purpose; PROGRESS.md is the dated history log, not shipped code.
-const SKIP = new Set(["test/sign-in-providers.test.ts", "PROGRESS.md"]);
+// Test files name the term on purpose (they assert it is absent); they are not shipped code.
+const SKIP = new Set(["test/sign-in-providers.test.ts", "test/account-delete-in-app.test.ts", "PROGRESS.md"]);
 const TEXT_EXT = /\.(ts|tsx|js|mjs|cjs|mts|html|css|json|md|xml|plist|xcprivacy|swift|java|kt|gradle|pro|txt|yml|yaml|example|sh)$/i;
 
 function listFiles(dir: string): string[] {
