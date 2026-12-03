@@ -124,6 +124,9 @@
       "Скачайте всё, что HRVST хранит о вас, или сотрите это. Стирание удаляет ваши наблюдения и пакеты, отменяет размещённые вами задания, которые никто не взял (награда возвращается), и возвращает взятые вами задания. Уже проданные лицензии остаются у покупателей, а ваши кредиты остаются вашими.",
     "Download my data": "Скачать мои данные",
     "Erase my data": "Стереть мои данные",
+    "Delete account": "Удалить аккаунт",
+    "This erases your HRVST data and signs you out. Type \"delete\" to delete your account.": "Это сотрёт ваши данные HRVST и выйдет из аккаунта. Введите \"delete\", чтобы удалить аккаунт.",
+    "Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.": "Данные HRVST стёрты, вы вышли из аккаунта. Чтобы закрыть сам Cumulus ID, используйте настройки аккаунта Cumulus ID.",
     "Sections": "Разделы",
 
     // Cumulus ID button

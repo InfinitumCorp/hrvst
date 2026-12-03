@@ -1382,6 +1382,23 @@
       });
     });
 
+    // STORE-LAUNCH-RULES §2: an in-app account deletion. It erases the HRVST data (same as above), then
+    // signs the person out. Closing the Cumulus ID itself is done in the issuer's account settings; this
+    // app has no issuer endpoint for that, so the message says so instead of pretending it happened.
+    $("delete-account").addEventListener("click", () => {
+      const typed = prompt(t('This erases your HRVST data and signs you out. Type "delete" to delete your account.'));
+      if (typed !== "delete") return;
+      act(t("Delete account"), async () => {
+        await api("/v1/me/erase", { confirm: "erase" });
+        if (usage) usage.clear();
+        writeQueue([]);
+        writeTemplates([]);
+        const message = t("Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.");
+        signedOut();
+        return message;
+      });
+    });
+
     const signedIn = (profile) => {
       const next = profile && profile.cid ? profile.cid : null;
       if (next === me && board) return;
