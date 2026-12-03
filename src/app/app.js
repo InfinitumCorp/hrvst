@@ -1343,7 +1343,19 @@
       ev.preventDefault();
       // A submitted search (never keystrokes): the query text and how many listings came back.
       const q = String(new FormData($("market-filter")).get("q") || "");
-      renderMarket().then((n) => { if (usage && usage.search) usage.search(q, n, "market"); }).catch((e) => status(e.message, true));
+      const started = performance.now();
+      renderMarket().then((n) => {
+        if (!usage) return;
+        if (usage.search) usage.search(q, n, "market");
+        // How long the listings took to come back (the API round trip, pages included).
+        if (usage.timing) usage.timing("api", performance.now() - started, "/v1/market");
+      }).catch((e) => status(e.message, true));
+    });
+    // A tap on a listing row in the search results: only its position in the list is recorded, never its id.
+    $("market").addEventListener("click", (ev) => {
+      const row = ev.target && ev.target.closest ? ev.target.closest("li.item") : null;
+      if (!row || !usage || !usage.searchClick) return;
+      usage.searchClick(Array.prototype.indexOf.call($("market").children, row), "market");
     });
 
     $("purchases-csv").addEventListener("click", () => act(t("Download"), async () => {

@@ -702,3 +702,11 @@ draft PR #45 · `npm start` boots (with a token).
 - **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 422/422.
 - **Android gate (3 Dec 2026).** `npx cap sync android` in `mobile/` ok. `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (APK up to date; its native sources and the `www` shell are unchanged, the web app is served by HRVST). Installed `app-debug.apk` on device 14840705AJ005129 with `install -r`, launched `com.infinitumcorp.hrvst`: pid 16835 running, logcat 0 `FATAL EXCEPTION`, 0 `ANR in`.
 - **Still open, not done here.** Direct Google/Apple buttons need the `provider=` hint in infinitum-nexus `packages/cid` (outside this repo). The consent-gate decision (§5) and production AdMob/Apple/Play credentials remain William's. The queue file already lists them.
+
+### 12-hour build round: search result taps and API timing (3 Dec 2026, MSK)
+
+- **Search result taps.** A tap on a market listing row now records `search.click` with the row's 0-based position only (never the listing id or any text). Wired by delegation on the existing `#market` list; no markup or style change.
+- **Search API timing.** The market search's round trip (all pages) is recorded as `perf.timing` with metric `api` on `/v1/market`, through the collector's existing `timing()`.
+- **Test.** `test/hrvst-own-usage.test.ts` (+1) checks both calls are wired and that the server catalog accepts the `api` metric. 423/423.
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 423/423.
+- **Android gate (3 Dec 2026).** `npx cap sync android` in `mobile/` ok; `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. The web app is served by HRVST, so the APK is unchanged. Installed `app-debug.apk` on device 14840705AJ005129 (`install -r`, Success), launched `com.infinitumcorp.hrvst` (pid 20172): 0 `FATAL EXCEPTION`, 0 `ANR in`.

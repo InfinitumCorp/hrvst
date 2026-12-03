@@ -198,3 +198,12 @@ test("the Android app reports its own version, build and install source on app.o
   const setup = APP.slice(APP.indexOf("function setup()"), APP.indexOf("$(\"capture-place\")"));
   assert.match(setup, /open\.install_source = info\.installSource/);
 });
+
+test("HRVST's own app reports market search result taps (position only) and the search's API timing", () => {
+  // The result row click sends only its 0-based position; the search timing goes out as an api timing on /v1/market.
+  assert.match(APP, /usage\.searchClick\(Array\.prototype\.indexOf\.call\(\$\("market"\)\.children, row\), "market"\)/);
+  assert.match(APP, /usage\.timing\("api", performance\.now\(\) - started, "\/v1\/market"\)/);
+  // The collector exposes both calls, and the server's catalog accepts the api metric and the search.click shape.
+  assert.match(COLLECTOR, /searchClick,/);
+  assert.match(SERVER_USAGE + readFileSync(new URL("../src/harvest-catalog.ts", import.meta.url), "utf8"), /"api"/);
+});
