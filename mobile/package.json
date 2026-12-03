@@ -8,7 +8,7 @@
     "sync": "cap sync",
     "sync:android": "cap sync android",
     "sync:ios": "cap sync ios",
-    "check": "node --experimental-strip-types check-admob.ts",
+    "check": "node --experimental-strip-types ../scripts/admob.ts check",
     "build:android": "cap sync android && cd android && ./gradlew assembleDebug"
   },
   "dependencies": {

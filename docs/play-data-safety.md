@@ -20,11 +20,12 @@ Declared in Play Console, Policy, App content, Data safety.
 | Files and docs / other user content | Text observations the person writes; a privacy filter removes contact details before listing | Yes | Only licensed packets, after the person lists them | App functionality | Yes |
 | App activity: App interactions | Which features and screens are used, submitted search text (after the privacy filter) and result counts, session starts | Yes | No | Analytics, app functionality | No (always on, 30-day raw retention) |
 | App info and performance: Crash logs, Diagnostics | App errors, crashes, load timings | Yes | No | Analytics | No |
+| Location: Approximate location | Optional area for a capture, rounded to about 1 km on the device and snapped to a 0.01-degree grid on the server; never a precise point. Only when the person ticks "Add the approximate area" | Yes (opt-in) | Only in a packet the person lists or sells: the buyer gets the area with the licensed packet | App functionality | Yes |
 | Device or other IDs | Advertising ID, read by Google AdMob | Yes (by AdMob) | Yes (Google AdMob) | Advertising | Yes: personalised ads need consent (UMP) |
 | App activity / other: ad interaction | Ad impressions and clicks, by AdMob | Yes (by AdMob) | Yes (Google AdMob) | Advertising | Yes |
 
 ## Not collected
-Precise or approximate location, contacts, SMS, calendar, microphone, files outside the app, clipboard, keystrokes, passwords, health data, financial card numbers.
+Precise location, contacts, SMS, calendar, files outside the app, clipboard, keystrokes, passwords, health data, financial card numbers. Microphone: the noise meter reads the level for five seconds on the device and stores only the typed dB figure; no audio is recorded or sent. (Approximate location is listed above, as an opt-in.)
 
 ## Ads
 Google AdMob (TEST ad units until production ids are supplied). The app shows Google's User Messaging Platform consent form before any ad where the law requires it. Declare "Contains ads: Yes".
