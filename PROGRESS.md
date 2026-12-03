@@ -749,3 +749,13 @@ draft PR #45 · `npm start` boots (with a token).
 - **Android gate (William, 2 Dec 2026).** `npx cap sync android` ok; `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (1m 18s). Installed `app-debug.apk` on device 14840705AJ005129 (`install -r`: Success) and launched `com.infinitumcorp.hrvst`: pid 11656 running, logcat 0 `FATAL EXCEPTION`, 0 `ANR in`. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
 - **AdMob.** `mobile/admob.json` and the manifest still carry Google's TEST app and unit IDs only.
 - **Still open (not done in this round).** Direct Google/Apple buttons need the `provider=` hint in infinitum-nexus `packages/cid`. Consent-gate decision for HRVST always-on collection (STORE-LAUNCH-RULES §5). Production AdMob IDs, Apple and Play credentials, Android signing keystore, public HRVST host, and the Cumulus ID issuer redeploy.
+
+## Verification pass (3 Dec 2026, 08:00 MSK)
+
+No product code changed in this pass; it re-checks the branch from a fresh session.
+
+- **Baseline.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 431/431 passing.
+- **Cognito (STORE-LAUNCH-RULES §0).** Still absent from shipped code, config, docs and mobile shells; guarded by `test/sign-in-providers.test.ts`.
+- **Android gate.** `npx cap sync android` ok; `./gradlew assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (21s, up-to-date tasks reused). Installed `app-debug.apk` on device 14840705AJ005129 (`install -r`: Success), launched the app: process running, logcat 0 `FATAL EXCEPTION`.
+- **Privacy and platform checks.** `PrivacyInfo.xcprivacy` present with the required-reason APIs; `ITSAppUsesNonExemptEncryption` is `false`; `NSUserTrackingUsageDescription` set; `mobile/admob.json` still Google TEST ids (`"test": true`); UMP consent is requested before ads in `src/app/ads.js`.
+- **Still open, needs William.** HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Play credentials; Android signing keystore; public HRVST host; Cumulus ID issuer redeploy and the `provider=` hint in infinitum-nexus `packages/cid`.
