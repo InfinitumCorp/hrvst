@@ -737,5 +737,5 @@ draft PR #45 · `npm start` boots (with a token).
 ### Ship checklist (3 Dec 2026, 12-hour round, MSK)
 
 - **Release notes.** `RELEASE-NOTES.md` added (0.2.0 release candidate).
-- **Verified.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 431/431. Cognito absent from shipped code (guard tests). AdMob on Google TEST ids only. targetSdk 36. Android: `npx cap sync android`, `./gradlew assembleDebug testDebugUnitTest` in `mobile/android`; result recorded below.
+- **Verified.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 431/431. Cognito absent from shipped code (guard tests). AdMob on Google TEST ids only. targetSdk 36. Android: `npx cap sync android`, `./gradlew assembleDebug testDebugUnitTest` in `mobile/android`; `assembleDebug` and `testDebugUnitTest` both BUILD SUCCESSFUL (3 Dec 2026, about 1 min each). Not installed on a device in this round.
 - **Needs William.** HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Google Play credentials; Android signing keystore (release bundle builds unsigned); public HRVST host; Cumulus ID issuer redeploy (still lists Cognito, no Apple); `provider=` hint in infinitum-nexus `packages/cid`.
