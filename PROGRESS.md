@@ -831,3 +831,16 @@ No product code changed in this pass. The branch was re-checked against the stor
 - **Android gate (William, 2 Dec 2026).** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1`). `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (59s, 26 tasks executed). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success) and launched `com.infinitumcorp.hrvst`: pid 4514 running after 8 s; logcat `FATAL EXCEPTION` count 0, `ANR in` count 0. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
 - **CI.** The latest `ci` run on this branch (pull request) finished `success` at 06:57 UTC.
 - **Still open, needs William or sits outside this repo** (see `_WILLIAM-6H-QUEUE.md`): the HRVST always-on collection consent gate (§5); production AdMob ids (Google TEST ids in use); Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID issuer redeploy (its live `/api/auth/providers` still lists Cognito and has no Apple); and the `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`, needed before direct Google and Apple buttons are added.
+
+## 12-hour build: verification round from a fresh Claude Code session (03 Dec 2026 07:23 MSK)
+
+No product code changed in this pass. The brief was read in full and each item was checked against the code, not the log.
+
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 435 pass, 0 fail.
+- **Cognito (STORE-LAUNCH-RULES §0).** Absent from shipped source, config and docs; the only hits are the two guard tests and this log.
+- **Sign-in (§1).** `src/cid.ts` offers only `google` and `apple` as named on the sign-in note, taken from `<issuer>/api/auth/providers`; nothing is named until the issuer answers, and no app-local Google or Apple SDK is added.
+- **Account deletion (§2).** In-app erase in the web app; public `/account/delete` page (`src/web-app.ts`).
+- **Privacy disclosures (§3).** `PrivacyInfo.xcprivacy` declares the collected data types and AdMob tracking; `docs/play-data-safety.md` matches the AdMob, location and microphone behaviour. The UMP consent form and ATT request are in `src/app/ads.js`.
+- **Platform (§4).** Android `targetSdkVersion` 36 (above the 35 minimum); iOS `ITSAppUsesNonExemptEncryption` is false, and the camera, microphone, location and tracking purpose strings are present.
+- **HRVST collection.** The official collector embeds in the web app with app id `hrvst`, the endpoint comes from `HRVST_USAGE_ENDPOINT` (no production host is invented), and `src/usage.ts` runs string values through the privacy filter, so a search that contains a phone, email or ID is dropped rather than stored.
+- **Still open, outside this repo or needing William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (§5); production AdMob ids; the Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID redeploy and the `provider=google|apple` hint in infinitum-nexus `packages/cid`.
