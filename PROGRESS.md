@@ -871,3 +871,15 @@ No product code changed in this pass. The brief was read in full and each item w
 - **Not verifiable here.** iOS build and TestFlight packaging need macOS and Xcode; this round did not build the iOS target.
 - **Clean checkout (3 Dec, after f58ac5f).** Fresh `git clone` of `feat/hrvst-8h-claude-build`: `npm ci` ok, `npm run typecheck`
   ok, `npm run lint` ok, `npm test` 435/435, `mobile` `npm ci` ok.
+
+## 12-hour build: verification round (3 Dec 2026, 11:20 MSK, Claude Code Haiku 5.5)
+
+No product code changed in this pass. Each check was run in this session, not copied from an earlier log.
+
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 435 pass, 0 fail, 0 cancelled.
+- **Secrets.** `git ls-files` shows no `.env`, `.p8`, keystore or `google-services` file; a pattern scan of tracked files (AWS keys, private-key blocks, Google API keys, Stripe live keys, Slack tokens) finds no hits.
+- **Dependencies.** `npm audit --omit=dev`: 0 vulnerabilities.
+- **Cognito (STORE-LAUNCH-RULES §0).** Absent from shipped source; the only hits are the two guard tests.
+- **Android gate (William, 2 Dec 2026).** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1`). `./gradlew assembleDebug testDebugUnitTest` ONLINE failed: `:app:checkDebugAarMetadata` could not resolve `io.github.webview-native-ui:engine` from `repo.maven.apache.org` ("Remote host terminated the handshake", a TLS failure on this PC's network). The same tasks with `--offline` BUILD SUCCESSFUL from the local Gradle cache. This is a network problem on this machine, not a code change; the repo's dependencies were not altered. Re-run online once the PC can reach Maven Central. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); `am start` focused `com.infinitumcorp.hrvst/.MainActivity` with its process running after 8 s; logcat `FATAL EXCEPTION` 0, `ANR in` 0. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
+- **CI.** The latest `ci` runs on this branch: the most recent finished `success` (run 47063317942).
+- **Still open, needs William or sits outside this repo** (see `_WILLIAM-6H-QUEUE.md`): the HRVST always-on collection consent gate (§5); production AdMob IDs (Google TEST IDs in use); Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID issuer redeploy (still lists Cognito, Apple off) and the `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`.
