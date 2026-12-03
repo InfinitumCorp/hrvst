@@ -41,4 +41,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The noise meter listens for 5 seconds when the person taps Measure. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- The approximate area is rounded to about 1 km before it is stored; coarse is enough. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 </manifest>
