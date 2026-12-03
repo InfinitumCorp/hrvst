@@ -620,6 +620,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 
 - **Play bundle check.** `bundleRelease` builds (AAB, lint-vital clean) with targetSdk 36; no signing config or keystore is committed, so the Play upload key stays William's. Full state re-verified: typecheck clean, 412/412 tests.
 
+### Thirty-first pass: branch review (3 Dec 2026)
+
+- **Open feat/cursor branches reviewed, nothing to bring in.** `feat/hrvst-forever-admin-usage` (forever admin, usage checkpoints) is already covered by this branch (`src/usage.ts` checkpoints, `test/forever-admin.test.ts`); `feat/hrvst-full-build` and `cursor/always-on-user-file-collection-7925` are older divergent lines that would delete newer work. Not merged.
+- Re-verified from a clean tree: typecheck clean, JS lint clean, 412/412 tests. No code changed, so no Android rebuild this pass.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
