@@ -62,4 +62,4 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: node --experimental-strip-types ../scripts/admob.ts check
       - run: npx cap sync android
-      - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug --no-daemon
+      - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug testDebugUnitTest --no-daemon
