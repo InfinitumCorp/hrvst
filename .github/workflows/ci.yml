@@ -59,7 +59,23 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          gradle-home-cache-cleanup: true
       - run: npm ci --no-audit --no-fund
       - run: node --experimental-strip-types ../scripts/admob.ts check
       - run: npx cap sync android
-      - run: chmod +x android/gradlew && cd android && ./gradlew assembleDebug testDebugUnitTest --no-daemon
+      # Maven Central rate-limits shared CI runners (HTTP 429 on dependency
+      # resolution). Retry the same build a few times with a pause, so a transient
+      # limit does not fail the gate; a real build failure still fails it.
+      - name: Gradle build and unit tests (retried on transient repository errors)
+        run: |
+          chmod +x android/gradlew
+          cd android
+          for attempt in 1 2 3 4; do
+            if ./gradlew assembleDebug testDebugUnitTest --no-daemon; then exit 0; fi
+            echo "Gradle attempt $attempt failed"
+            sleep $((attempt * 60))
+          done
+          exit 1
