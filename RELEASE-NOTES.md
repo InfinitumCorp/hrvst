@@ -1,0 +1,46 @@
+# HRVST release notes
+
+## 0.2.0 (release candidate, 3 Dec 2026)
+
+Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
+
+### What HRVST does
+
+- **Silo**: capture, refine (opt-in for restricted places), keep, list, delete, and report a fault to Architect.
+- **Market**: listed packets with place, category, tags, severity, quality and price. Filters and paging.
+- **Missions**: buyers post rewarded requests held in escrow; people claim, submit, and get paid on accept. Deadlines, reject and cancel rules.
+- **Purchases and Credits**: licences with proof; Harvest Credit balance and ledger.
+- **Plans**: HRVST Free, Pro Contributor, and Buyer Access. Billing runs through Infinitum's revenue Worker; HRVST holds no Stripe key. `HRVST_BILLING=off` hides billing.
+- **Your data**: export and erase, in the web app under Credits.
+- **Usage collection**: first-party product usage for HRVST itself, app id `hrvst`, through the official collector. See the disclosure note below.
+
+### Sign-in and accounts
+
+- Sign-in is **Cumulus ID only** (PKCE). No app-local password or PIN.
+- Google and Apple are named on the sign-in screen only when the issuer's `GET /api/auth/providers` offers them.
+- Amazon Cognito is removed from shipped code, settings and docs. A test fails if it returns.
+- In-app account deletion is available from the web app.
+
+### Ads (Android and iOS shells)
+
+- Google AdMob with **Google TEST ad unit ids** in `mobile/admob.json`. They are marked `"test": true` and must be replaced with HRVST's production ids before release. `npm run admob -- check` keeps the manifest, Info.plist and `src/app/ads.js` in step.
+- Google's UMP consent form runs before any ad where the law requires it. No ad is requested if consent says ads may not be requested.
+
+### Android and iOS
+
+- Capacitor shell in `mobile/`, loading the HRVST web app from the server.
+- Declared permissions: `RECORD_AUDIO` and `ACCESS_COARSE_LOCATION` (Android); microphone, location-when-in-use and camera purpose strings (iOS). Nothing else.
+- `targetSdkVersion` comes from `mobile/android/variables.gradle`.
+- iOS `PrivacyInfo.xcprivacy` is present; Play data-safety draft is in `docs/play-data-safety.md`.
+
+### Known limits in this release
+
+- The Cumulus ID issuer at `id.cumuluscloud.app` runs an older build that still lists Amazon Cognito and has no Apple provider. It needs a redeploy before Apple sign-in works in production.
+- HRVST's always-on usage collection has no opt-in. App Store 5.1.1/5.1.2 and Google Play's User Data policy require disclosure and consent for it. This is a decision pending from William; see `PROGRESS.md`, Ship checklist.
+- Production AdMob ids, Apple and Google Play credentials, the public HRVST host and the signing keystore are not in the repo and are not invented here.
+- Android release bundle builds but is **unsigned**; no keystore is committed.
+
+### Checks
+
+- `npm run typecheck`, `npm run lint`, `npm test`: see `PROGRESS.md` for the latest counts.
+- Android: `assembleDebug`, `testDebugUnitTest`, `bundleRelease` run per `PROGRESS.md`.

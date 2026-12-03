@@ -733,3 +733,9 @@ draft PR #45 · `npm start` boots (with a token).
 - **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 431/431.
 - **Android gate (William, 2 Dec 2026).** `npx cap sync android` in `mobile/`: ok. `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (47 s). Installed `app-debug.apk` on device 14840705AJ005129 (`install -r`: Success) and launched `com.infinitumcorp.hrvst`: pid 5565 running, logcat 0 `FATAL EXCEPTION` and 0 `ANR in`. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
 - **Open, still William's (see `_WILLIAM-6H-QUEUE.md`).** HRVST always-on collection consent gate (§5); production AdMob ids; Apple and Play credentials; the public HRVST host; the Cumulus ID `provider=` hint (infinitum-nexus `packages/cid`).
+
+### Ship checklist (3 Dec 2026, 12-hour round, MSK)
+
+- **Release notes.** `RELEASE-NOTES.md` added (0.2.0 release candidate).
+- **Verified.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 431/431. Cognito absent from shipped code (guard tests). AdMob on Google TEST ids only. targetSdk 36. Android: `npx cap sync android`, `./gradlew assembleDebug testDebugUnitTest` in `mobile/android`; result recorded below.
+- **Needs William.** HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Google Play credentials; Android signing keystore (release bundle builds unsigned); public HRVST host; Cumulus ID issuer redeploy (still lists Cognito, no Apple); `provider=` hint in infinitum-nexus `packages/cid`.
