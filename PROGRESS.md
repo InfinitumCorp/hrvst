@@ -883,3 +883,12 @@ No product code changed in this pass. Each check was run in this session, not co
 - **Android gate (William, 2 Dec 2026).** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1`). `./gradlew assembleDebug testDebugUnitTest` ONLINE failed: `:app:checkDebugAarMetadata` could not resolve `io.github.webview-native-ui:engine` from `repo.maven.apache.org` ("Remote host terminated the handshake", a TLS failure on this PC's network). The same tasks with `--offline` BUILD SUCCESSFUL from the local Gradle cache. This is a network problem on this machine, not a code change; the repo's dependencies were not altered. Re-run online once the PC can reach Maven Central. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); `am start` focused `com.infinitumcorp.hrvst/.MainActivity` with its process running after 8 s; logcat `FATAL EXCEPTION` 0, `ANR in` 0. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
 - **CI.** The latest `ci` runs on this branch: the most recent finished `success` (run 47063317942).
 - **Still open, needs William or sits outside this repo** (see `_WILLIAM-6H-QUEUE.md`): the HRVST always-on collection consent gate (§5); production AdMob IDs (Google TEST IDs in use); Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID issuer redeploy (still lists Cognito, Apple off) and the `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`.
+
+## 12-hour build: verification round (3 Dec 2026, Claude Code, Europe/Moscow)
+
+No product code changed in this pass.
+
+- **Checks.** `npm run typecheck` exit 0; `npm test` 435 pass, 0 fail, 0 cancelled.
+- **Cognito (STORE-LAUNCH-RULES §0).** Tracked files: only the two guard tests and the release notes that record its removal. No `.scratch` or `mobile/android` build output is tracked.
+- **Harvest coverage check.** Sessionization (`src/harvest.ts`), daily rollups (`src/harvest-daily.ts`), cohorts, funnels, retention, experiments, crash/ANR and vitals fields, and UTM/referrer attribution all have source and tests in place.
+- **Open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob IDs; Apple and Google Play credentials and the Android signing keystore; the Cumulus ID issuer redeploy and the `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`.
