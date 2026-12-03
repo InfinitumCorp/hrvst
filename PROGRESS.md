@@ -766,3 +766,12 @@ No product code changed in this pass; it re-checks the branch from a fresh sessi
 - Bumped `@capacitor/android`, `@capacitor/ios`, `@capacitor/core` and `@capacitor/cli` to `8.4.3` (same major, no code change). `mobile` audit now reports 0 vulnerabilities; root audit 0.
 - Android gate on 8.4.3: `npx cap sync android`, `./gradlew assembleDebug testDebugUnitTest` BUILD SUCCESSFUL; debug APK installed on device 14840705AJ005129, app launched (pid present), logcat `FATAL EXCEPTION` count 0.
 - Root: `npm run typecheck`, `npm run lint`, `npm test` green.
+
+## 12-hour round: verification after the Capacitor bump (3 Dec 2026, MSK)
+
+No product code changed in this pass. It re-checks the branch after commit 3800e83 (Capacitor 8.4.3), which had not yet been through the Android gate.
+
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 431/431; `npm audit` (root) 0 vulnerabilities.
+- **Android gate.** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1` found). `./gradlew assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (20s, 26 tasks executed). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); `com.infinitumcorp.hrvst/MainActivity` is the focused window, process running, and logcat shows no `FATAL EXCEPTION` or `ANR in`.
+- **Not changed.** Cognito stays absent (guarded by `test/sign-in-providers.test.ts`). AdMob still Google TEST ids only. No APK, keystore or signing key committed.
+- **Still needs William** (queued in `_WILLIAM-6H-QUEUE.md`): consent-gate decision for HRVST always-on collection (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Google Play credentials and Android signing keystore; public HRVST host; Cumulus ID issuer redeploy (the live `/api/auth/providers` still lists Cognito and has no Apple); `provider=` hint in infinitum-nexus `packages/cid` for direct Google and Apple buttons. These live outside this repo, or need a decision or credential only William can give.
