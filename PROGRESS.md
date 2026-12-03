@@ -669,3 +669,15 @@ Checked the highest-risk paths; all sound:
 
 `npm run typecheck` clean · `npm test` 410/410 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).
+
+## 12-hour build round (3 Dec 2026)
+
+- **Cognito removal (STORE-LAUNCH-RULES §0).** Re-scanned the tree: no Cognito sign-in path, provider entry, `COGNITO_*` setting, or Amplify/Cognito dependency remains in shipped code, config, docs or mobile shells (only this log mentions it). Added `test/sign-in-providers.test.ts`, which fails if "cognito" appears in any shipped source, config, doc or mobile file, and checks that the sign-in page offers only Cumulus ID. Registered in `npm test`.
+- **Android gate (William, 2 Dec 2026).** `npx cap sync android` then `./gradlew assembleDebug testDebugUnitTest --no-daemon` in `mobile/android`: BUILD SUCCESSFUL (1m 15s). Installed `app-debug.apk` on the attached device 14840705AJ005129, launched `com.infinitumcorp.hrvst`: process running, `logcat` shows 0 `FATAL EXCEPTION`. No lint task is configured for the Capacitor shell. No APK or keystore committed.
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 414/414.
+- **Store-rule status (no code change needed this round):** ITSAppUsesNonExemptEncryption = false; NSUserTrackingUsageDescription present; targetSdk 36 (≥35); PrivacyInfo.xcprivacy present; `docs/play-data-safety.md` present; UMP consent and ATT wired in `src/app/ads.js`; `/privacy` and `/account/delete` public; sign-in copy names Google and Apple without adding an app-local SDK login.
+- **Open, not done here:**
+  - Direct "Continue with Google" / "Sign in with Apple" buttons need a `provider=` hint on the Cumulus ID authorize request. That change lives in infinitum-nexus `packages/cid`, not this repo. The live ID server also needs a redeploy (William's OK).
+  - In-app account deletion today is a data erase plus a link to `/account/delete`. Deleting the Cumulus ID itself needs an issuer endpoint, which this repo does not have, so it is not invented here.
+  - HRVST's always-on collection needs William's consent-gate decision before store review (STORE-LAUNCH-RULES §5). No new no-consent collection was added.
+  - Production AdMob IDs, Apple/Play credentials and the public HRVST host are still William's to supply. TEST IDs remain in `mobile/admob.json`.
