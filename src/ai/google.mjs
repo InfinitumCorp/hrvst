@@ -12,7 +12,8 @@ export const STATIC_FALLBACK = ["gemini-flash-latest", "gemini-flash-lite-latest
 const LIST_TTL_MS = 6 * 3600_000;
 const COOL_DEFAULT_MS = 60_000;
 const GEO_COOL_MS = 3600_000;
-const EXCLUDE = /embed|tts|image|imagen|audio|live|robotics|computer-use|vision|aqa|veo|learnlm|native-audio/i;
+const COOL_QUOTA_MS = 24 * 3600_000;
+const EXCLUDE = /embed|tts|image|imagen|nano-banana|lyria|omni|transcribe|audio|live|robotics|computer-use|antigravity|deep-research|customtools|vision|aqa|veo|learnlm/i;
 
 export class GoogleAiError extends Error {
   constructor(message, status) {
@@ -39,15 +40,25 @@ const byNewest = (a, b) => versionOf(b) - versionOf(a) || Number(stable(b)) - Nu
 export function rankModels(ids) {
   const ok = [...new Set(ids)].filter((id) => /^(gemini|gemma)/i.test(id) && !EXCLUDE.test(id));
   const pick = (re) => ok.filter((id) => re.test(id)).sort(byNewest);
-  const pro = pick(/gemini.*-pro/i);
-  const lite = pick(/gemini.*flash-lite/i);
-  const flash = pick(/gemini.*flash/i).filter((id) => !/lite/i.test(id));
-  const gemma = pick(/^gemma/i);
+  const g4 = pick(/^gemini-4-/i); // gemini-4-<element> (argon, carbon, hydrogen, neon): no pro/flash word
+  const rest = ok.filter((id) => !g4.includes(id));
+  const has = (re) => rest.filter((id) => re.test(id)).sort(byNewest);
+  const pro = has(/^gemini.*-pro/i);
+  const lite = has(/^gemini.*flash-lite/i);
+  const flash = has(/^gemini.*flash/i).filter((id) => !/lite/i.test(id));
+  const g31 = ["gemma-4-31b-it"].filter((id) => ok.includes(id));
+  const g26 = ["gemma-4-26b-a4b-it"].filter((id) => ok.includes(id));
+  const gemma = has(/^gemma/i).filter((id) => !g31.includes(id) && !g26.includes(id));
   const uniq = (a) => [...new Set(a)];
   return {
-    smart: uniq([...pro, ...flash, ...lite, ...gemma]),
-    fast: uniq([...lite, ...flash, ...gemma, ...pro]),
+    smart: uniq([...g4, ...flash, ...pro, ...g31, ...lite, ...g26, ...gemma]),
+    fast: uniq([...lite, ...g26, ...g31, ...flash, ...gemma, ...pro, ...g4]),
   };
+}
+
+/** Removes a leading <thought>...</thought> / <think>...</think> block (Gemma 4 emits one). */
+export function stripThought(text) {
+  return String(text).replace(/^\s*<(thought|think)>[\s\S]*?<\/\1>\s*/i, "");
 }
 
 function retryAfterMs(res) {
@@ -118,7 +129,8 @@ export function createGoogleChat({ apiKey, fetch: fetchImpl, now = () => Date.no
       }
       if (res.ok) {
         const c = (await res.json().catch(() => null))?.choices?.[0]?.message?.content;
-        const text = typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join("") : "";
+        const raw = typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join("") : "";
+        const text = stripThought(raw);
         if (text.trim()) return text;
         cool.set(model, now() + COOL_DEFAULT_MS);
         continue;
@@ -128,7 +140,8 @@ export function createGoogleChat({ apiKey, fetch: fetchImpl, now = () => Date.no
         hostCoolUntil = now() + GEO_COOL_MS; // geo-block: every model fails the same way
         throw new GoogleAiError("Google AI doesn't serve this region.", 403);
       }
-      cool.set(model, now() + (res.status === 429 ? retryAfterMs(res) : COOL_DEFAULT_MS * (res.status === 400 ? 10 : 1)));
+      const zeroQuota = res.status === 429 && /limit:\s*0(?!\d)|check your plan and billing/i.test(detail);
+      cool.set(model, now() + (zeroQuota ? COOL_QUOTA_MS : res.status === 429 ? retryAfterMs(res) : COOL_DEFAULT_MS * (res.status === 400 ? 10 : 1)));
       last = new GoogleAiError(`Google AI returned ${res.status}.`, res.status);
     }
     throw last;
