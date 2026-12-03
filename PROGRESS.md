@@ -750,6 +750,15 @@ draft PR #45 · `npm start` boots (with a token).
 - **AdMob.** `mobile/admob.json` and the manifest still carry Google's TEST app and unit IDs only.
 - **Still open (not done in this round).** Direct Google/Apple buttons need the `provider=` hint in infinitum-nexus `packages/cid`. Consent-gate decision for HRVST always-on collection (STORE-LAUNCH-RULES §5). Production AdMob IDs, Apple and Play credentials, Android signing keystore, public HRVST host, and the Cumulus ID issuer redeploy.
 
+### 12-hour round: CI back to green, Android retry (3 Dec 2026, MSK)
+
+- **CI failure, not a code fault.** Run 47048594988 on this branch failed only in the `android` job: Maven Central answered HTTP 429 (Too Many Requests) to the shared runner during Gradle dependency resolution. `gh run rerun --failed` passed (all three jobs green).
+- **Change (`.github/workflows/ci.yml`).** The Android job now restores Gradle's cache with the official `gradle/actions/setup-gradle@v4` (read-only off `main`), and runs `assembleDebug testDebugUnitTest` up to four times with a pause between tries. A real build or test failure still fails the gate. Runner stays `${{ vars.CI_RUNNER || 'ubuntu-latest' }}`; no schedule added.
+- **Checks.** `npm run typecheck` clean; `npm run lint` clean; `npm test` 435/435. Workflow YAML parses.
+- **Android gate (3 Dec 2026).** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1`). `./gradlew assembleDebug testDebugUnitTest --no-daemon` in `mobile/android`: BUILD SUCCESSFUL (1m 30s). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success), launched `com.infinitumcorp.hrvst`: pid 25272 running; logcat 0 `FATAL EXCEPTION`, 0 `ANR in`. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
+- **Store-rule state, re-read this pass.** Cognito: no sign-in path, provider entry, `COGNITO_*` setting or dependency in shipped code (guard tests in `sign-in-providers.test.ts`). Sign-in: Cumulus ID only; Google and Apple named only when the issuer offers them. In-app Delete account: present (erases HRVST data and signs out; closing the Cumulus ID needs an issuer endpoint, not in this repo). `PrivacyInfo.xcprivacy` present; `ITSAppUsesNonExemptEncryption` false; `NSUserTrackingUsageDescription` set; `allowBackup="false"` on Android; AdMob on Google TEST ids only; UMP before ads and ATT on iOS in `src/app/ads.js`. No TODO or placeholder stubs in shipped source.
+- **Still open, outside this repo or needing William** (all queued in `_WILLIAM-6H-QUEUE.md`): HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Google Play credentials; Android signing keystore (release bundle builds unsigned); public HRVST host; Cumulus ID issuer redeploy (live `/api/auth/providers` still lists Cognito and has no Apple); `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`.
+
 ## Verification pass (3 Dec 2026, 08:00 MSK)
 
 No product code changed in this pass; it re-checks the branch from a fresh session.
