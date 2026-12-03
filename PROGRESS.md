@@ -616,6 +616,10 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - Still needs William: production AdMob ids, Apple Services ID/key (Cumulus ID server), signing and Play upload keys, the real public HRVST host for the store listings.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat.
 
+### Thirtieth pass (3 Dec 2026)
+
+- **Play bundle check.** `bundleRelease` builds (AAB, lint-vital clean) with targetSdk 36; no signing config or keystore is committed, so the Play upload key stays William's. Full state re-verified: typecheck clean, 412/412 tests.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
