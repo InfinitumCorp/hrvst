@@ -600,6 +600,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Gaps report.** New `gaps` report (also in the export): people by the longest whole-day gap between two consecutive events (0, 1, 2-3, 4-7, 8+ days; one event has no gap), rows under the minimum left out. Test in `test/harvest.test.ts`. 409/409.
 - **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
 
+### Twenty-eighth pass (3 Dec 2026)
+
+- **Streaks report.** New `streaks` report (also in the export): people by their longest run of consecutive UTC active days (0-1, 2-3, 4-6, 7+), rows under the minimum left out. Test in `test/harvest.test.ts`. 410/410.
+- **Android gate (3 Dec 2026):** `cap sync android`, `assembleDebug`, `testDebugUnitTest`, `lint` succeed; debug APK installed on the connected device, launched (`am start -W` Status ok), process alive, no `FATAL EXCEPTION` in logcat. `typecheck` and JS `lint` clean.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
@@ -636,5 +641,5 @@ Checked the highest-risk paths; all sound:
 
 ## State
 
-`npm run typecheck` clean · `npm test` 409/409 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
+`npm run typecheck` clean · `npm test` 410/410 · `npm run smoke` passes (with usage) · CI (Node 22.18 tests + container build/smoke) green on
 draft PR #45 · `npm start` boots (with a token).

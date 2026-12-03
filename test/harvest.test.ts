@@ -374,3 +374,16 @@ test("gaps: people by longest gap between consecutive events, small rows suppres
   assert.deepEqual(buildReport("gaps", people.slice(0, 2), 30, 0), { suppressed: true });
   assert.doesNotMatch(JSON.stringify(r), /cid:/);
 });
+
+test("streaks: people by longest run of consecutive active days, small rows suppressed", () => {
+  const e = (at: string): UsageEvent => ({ app: "hrvst", name: "a", at, props: {} } as UsageEvent);
+  const people: Array<[string, UsageEvent[]]> = [];
+  for (let i = 0; i < 5; i++) people.push([`cid:one${i}`, [e("2026-12-01T09:00:00Z"), e("2026-12-01T10:00:00Z"), e("2026-12-05T09:00:00Z")]]);
+  for (let i = 0; i < 5; i++) people.push([`cid:long${i}`, [e("2026-12-01T09:00:00Z"), e("2026-12-02T09:00:00Z"), e("2026-12-03T09:00:00Z"), e("2026-12-09T09:00:00Z")]]);
+  people.push(["cid:odd", [e("2026-12-01T09:00:00Z"), e("2026-12-02T09:00:00Z")]]);
+  const r = buildReport("streaks", people, 30, 0) as any;
+  assert.equal(r.people, 11);
+  assert.deepEqual(r.longestStreakDays.map((x: any) => x.key).sort(), ["0-1 days", "2-3 days"]);
+  assert.deepEqual(buildReport("streaks", people.slice(0, 2), 30, 0), { suppressed: true });
+  assert.doesNotMatch(JSON.stringify(r), /cid:/);
+});
