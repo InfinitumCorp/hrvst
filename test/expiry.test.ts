@@ -63,3 +63,48 @@ test("the sweep retires expired packets but keeps the owner's text", () => {
   assert.equal(s.market().length, 0);
   assert.throws(() => s.license(packet.id, "cid:buyer"), /not listed/);
 });
+
+test("licensing a packet that expired since the last sweep retires it fully: owner told, waiting mission reopened", () => {
+  const s = store();
+  const m = s.postMission({ buyer: "cid:buyer", title: "Bins", brief: "", rewardCredits: 30, placeClass: "street" });
+  s.claimMission(m.id, "cid:field");
+  const cap = s.capture({ owner: "cid:field", note: "Overflowing bins.", placeLabel: "Yard", placeClass: "street" });
+  const packet = s.refine(cap.id).packet!;
+  s.decide(packet.id, "list", 10);
+  s.submitMission(m.id, packet.id);
+  packet.expiresAt = new Date(Date.now() - 1000).toISOString();
+  s.credit("cid:other", 50, "top up");
+  assert.throws(() => s.license(packet.id, "cid:other"), /expired/);
+  assert.equal(packet.status, "retired");
+  assert.equal(s.balance("cid:other"), 50, "nothing charged");
+  assert.notEqual(m.status, "submitted", "the mission no longer waits on a packet that cannot be delivered");
+  const kinds = s.activity.map((a) => `${a.account} ${a.kind}`);
+  assert.ok(kinds.includes("cid:field packet_expired"), kinds.join(", "));
+  assert.ok(kinds.includes("cid:buyer mission_released"), kinds.join(", "));
+  assert.equal(s.sweep().packetsRetired, 0, "the sweep has nothing left to do");
+});
+
+test("a submission whose packet expired since the last sweep cannot be accepted or sent", () => {
+  const s = store();
+  const m = s.postMission({ buyer: "cid:buyer", title: "Signs", brief: "", rewardCredits: 30, placeClass: "street" });
+  s.claimMission(m.id, "cid:field");
+  const cap = s.capture({ owner: "cid:field", note: "Bent sign.", placeLabel: "Corner", placeClass: "street" });
+  const packet = s.refine(cap.id).packet!;
+  s.decide(packet.id, "keep");
+  s.submitMission(m.id, packet.id);
+  const before = s.balance("cid:buyer");
+  packet.expiresAt = new Date(Date.now() - 1000).toISOString();
+  assert.throws(() => s.acceptMission(m.id, "cid:buyer"), /expired/);
+  assert.equal(packet.status, "retired");
+  assert.equal(m.status, "open", "reopened, reward still held");
+  assert.equal(s.balance("cid:field"), 0, "the contributor is not paid for an expired packet");
+  assert.equal(s.balance("cid:buyer"), before);
+
+  s.claimMission(m.id, "cid:field");
+  const cap2 = s.capture({ owner: "cid:field", note: "Another bent sign.", placeLabel: "Corner", placeClass: "street" });
+  const p2 = s.refine(cap2.id).packet!;
+  s.decide(p2.id, "keep");
+  p2.expiresAt = new Date(Date.now() - 1000).toISOString();
+  assert.throws(() => s.submitMission(m.id, p2.id), /expired/);
+  assert.equal(p2.status, "retired");
+});

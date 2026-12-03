@@ -6,7 +6,7 @@ Personal data exchange. A capture is refined, privacy-filtered, and packaged. Th
 
 **Premise** ([premise.com](https://premise.com)) is the data buyer to approach. They already pay people for retail-shelf audits and public-place inspections. Status: prospective. There is no contract, no Harvest Credit balance, and no licence until a person signs one. A mission from Premise may ask only for `retail`, `street`, `public_building`, or `field`.
 
-A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal is a service request. Architect still stops before any irreversible step. The standalone bridge is `examples/architect-signal.ts`. `deliverPending` posts each undelivered fault to `POST /v1/signals/hrvst` on the Architect server, then marks it delivered in HRVST so it is never sent twice.
+A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal is a service request. Architect still stops before any irreversible step. The standalone bridge is `examples/architect-signal.ts`. `deliverPending` reads `GET /v1/signals?pending=1`, posts each fault to `POST /v1/signals/hrvst` on the Architect server, then marks it delivered in HRVST so it is never sent twice. Run it with `HRVST_URL`, `ARCHITECT_URL`, `HRVST_API_TOKEN` and `ARCHITECT_TOKEN` set: `node --experimental-strip-types examples/architect-signal.ts` hands over what is waiting once, and `--every 5` keeps doing it every 5 minutes (a slow run is never overlapped). Each request has a 15-second deadline, and the fault's id goes to Architect as `Idempotency-Key`, so a fault handed over again after a failed mark can be recognised.
 
 ## API
 
@@ -17,32 +17,38 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | GET | `/healthz` | liveness |
 | GET | `/v1/board` | captures, packets, missions, grants, ledger, signals |
 | POST | `/v1/captures` | `{ owner, note, placeLabel, placeClass }`, optionally `category`, `tags` (up to 5) and `severity` (1 to 5); see Structured captures. Opt-in `area: { lat, lon }`, snapped to about 1 km; see Approximate area |
-| POST | `/v1/captures/:id/refine` | filter, or exclude a restricted place unless `{ "optedIn": true }` |
+| POST | `/v1/captures/:id/refine` | filter, or exclude a restricted place unless `{ "optedIn": true }`; a capture is refined once (`409` after that) |
 | POST | `/v1/packets/:id/decide` | `{ action: keep|list|delete, priceCredits? }` |
-| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5), `near=lat,lon` with `within` km; `sort` = `newest`, `cheapest`, `quality` or `urgent` |
+| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5), `near=lat,lon` with `within` km; `sort` = `newest`, `cheapest`, `quality` or `urgent`. Paged: `limit` (1 to 500, default 200) and `offset`; the number of matches is in `X-Total-Count` |
 | POST | `/v1/packets/:id/license` | `{ licensee }` |
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
-| GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
-| POST | `/v1/packets/:id/signal` | queue an Architect fault |
+| GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }`; a person gets the last walk (redone whenever a packet is made or erased), the service walks afresh |
+| POST | `/v1/packets/:id/signal` | queue an Architect fault (one waiting per packet; `409` while one is) |
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused |
-| POST | `/v1/missions/:id/claim` | `{ owner }` |
-| POST | `/v1/missions/:id/submit` | `{ packetId }` |
-| GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation comes with the licence that accepting creates |
+| POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed missions without a submission at a time (`409` past that) |
+| POST | `/v1/missions/:id/submit` | `{ packetId }`; not a packet the buyer already holds or has waiting on another of their missions (`409`) |
+| GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation, and which packet it is, come with the licence that accepting creates. Until then the buyer cannot license that packet from the market either (`409`), and turned-down packet ids are shown to nobody (the preview counts them); a buyer cannot license a packet they turned down |
 | POST | `/v1/missions/:id/accept` | pays the claimer from escrow |
 | POST | `/v1/missions/:id/cancel` | buyer withdraws an open mission, or one claimed over 7 days ago with no submission; the reward comes back |
 | POST | `/v1/missions/:id/release` | claimer gives the mission back |
 | POST | `/v1/missions/:id/reject` | buyer turns a submission down; the mission reopens, the reward stays held, and that packet cannot be sent again |
+| GET | `/v1/signals` | service only: the Architect faults; `?pending=1` for only those not yet handed over |
 | POST | `/v1/signals/:id/delivered` | service only: the Architect bridge marks a fault handed over, `{ architectScoreId? }` |
+| GET | `/v1/stats` | service only: uptime, requests by status class, rate-limited count, save timings, board counts and whether the credits add up; no account ids |
 | POST | `/v1/credits` | service only: issue Harvest Credits after payment, `{ account, credits, reason }` |
 | GET | `/v1/account/plan` | person only: the plan card, with the HRVST plans, the current plan, and a note after a return from Checkout (`?billing=success|cancelled`) |
-| POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` returns `{ status: "checkout", url }` for Stripe Checkout |
+| POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` (an empty `returnUrl` uses `HRVST_RETURN_URL`; `orgName` is text up to 120 characters) returns `{ status: "checkout", url }` for Stripe Checkout |
 | POST | `/v1/account/plan/portal` | person only: `{ returnUrl }` returns `{ url }` for the Stripe customer portal (Manage billing) |
+| GET | `/v1/firm` | the FIRM Suite card (FIRM, FIRM Wallet, Firmament Network, $HRVST; settlement `coming_soon`); with `?owner=`, that account's Harvest Credits |
+| POST | `/v1/conjure` | `@conjure` forecast for the signed-in person (`{ text, context?, source? }`); `GET /v1/conjure/<ticket>` reads it. Off until `CONJURE_URL` and `CONJURE_PRODUCT_KEY` are set; see `src/conjure/README.md` |
+| POST | `/v1/openclaw` | `@scalvs` question to the SCALVS agent (`{ text, context? }`). Off until `OPENCLAW_GATEWAY_URL` and `OPENCLAW_GATEWAY_TOKEN` are set; see `src/openclaw/README.md` |
+| POST | `/v1/search` | `@search` web answer with numbered sources (`{ query }` or `{ text }`). Off until a search engine is set; see `src/search/README.md` |
 
 A person only acts on what they own: refine their own captures, keep, list, delete or signal their own packets, license for themselves, submit missions they claimed, and accept missions they posted. Anything else is `403`. For a person, `GET /v1/board` shows their own silo, credits, grants and signals, plus open missions and their own missions. Other people stay anonymous in that view: a contributor sees what each sale earned but not who bought, and missions show `anonymous` in place of anyone else who posted or claimed them. A service with `HRVST_API_TOKEN` sees the whole board.
 
 ## Plans and billing
 
-The plans are [HRVST] Free, Pro Contributor (`hrvst_pro`, self-serve) and Buyer Access (`hrvst_buyer`, sales-assisted, for organisations only). Payment runs through Infinitum's revenue Worker (`REVENUE_URL`, default `https://infinitum-revenue.infinitumcorp.workers.dev`). HRVST forwards the person's Cumulus ID token to it and never holds a Stripe key. A product renders the plan card from `GET /v1/account/plan`. Subscribe opens the `url` from `/checkout`. Manage billing opens the `url` from `/portal`. Buyer Access first switches the person's account to a business (`POST /v1/me/org`). Checkout opens once Infinitum approves the organisation. Until then the answer is `{ status: "pending_approval", message }`. Set `HRVST_BILLING=off` on any MIL or defense deployment to hide billing.
+The plans are [HRVST] Free, Pro Contributor (`hrvst_pro`, self-serve) and Buyer Access (`hrvst_buyer`, sales-assisted, for organisations only). Payment runs through Infinitum's revenue Worker (`REVENUE_URL`, default `https://infinitum-revenue.infinitumcorp.workers.dev`). HRVST forwards the person's Cumulus ID token to it and never holds a Stripe key. A product renders the plan card from `GET /v1/account/plan`. Subscribe opens the `url` from `/checkout`. Manage billing opens the `url` from `/portal`. Buyer Access first switches the person's account to a business (`POST /v1/me/org`). Checkout opens once Infinitum approves the organisation. Until then the answer is `{ status: "pending_approval", message }`. Set `HRVST_RETURN_ORIGINS` (comma separated, for example the main site and its Russian mirror; each entry is compared as an origin, so a default port or capitals still match) so `returnUrl` must be on one of HRVST's own sites; the origin of `HRVST_RETURN_URL` is always allowed. With neither set, any http(s) address is accepted, which is for development only. Set `HRVST_BILLING=off` on any MIL or defense deployment to hide billing.
 
 ## Web app
 
@@ -55,21 +61,25 @@ The app is in Russian and English. It follows the browser's languages (Russian i
 
 The page loads only its own files (`src/app/`) under `script-src 'self'; style-src 'self'; connect-src 'self'`, builds every element with `textContent`, and keeps the token in the tab's `sessionStorage`. No analytics: HRVST is excluded from Amplitude.
 
+## Android and iOS apps
+
+`mobile/` is a Capacitor shell that loads the HRVST web app from the server (`HRVST_MOBILE_URL`, set at `cap sync`), with Google AdMob: a bottom banner and an occasional interstitial after a finished action, behind Google's consent form. **The AdMob ids in `mobile/admob.json` are Google's TEST ids** until HRVST's own replace them; `npm run admob -- check` keeps the manifest, Info.plist and `src/app/ads.js` in step. In a browser `ads.js` does nothing and the CSP is unchanged. See `mobile/README.md`.
+
 ## Expiry
 
-A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission.
+A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject, and if it has waited 3 days the buyer is reminded once in their activity. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission; a mission still waiting on it reopens with its reward held.
 
 ## Your data
 
-- **Delete a packet** (`decide` with `delete`): the capture's note and the packet's observation are wiped; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
-- **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON.
+- **Delete a packet** (`decide` with `delete`): the capture's note and the packet's observation are wiped; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them. A mission still waiting on that packet reopens with its reward held, and the buyer is told it was given back. A fault report for it that has not gone to Architect yet is withdrawn; HRVST's copy of one already handed over keeps only the packet id. A packet that expired can still be deleted.
+- **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON, photos included; at most 3 a minute per person (`429` past that).
 - **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets, cancels the missions you posted that nobody has claimed (reward refunded), and gives back missions you claimed. Licences already sold, your credit balance and the ledger stay.
 
 A person can only export or erase their own data. Both are in the web app under Credits.
 
 ## Limits and errors
 
-Each signed-in person may make 300 reads and 60 writes a minute (`HRVST_RATE_READS`, `HRVST_RATE_WRITES`; `0` turns a limit off). Over the limit the reply is `429` with `Retry-After: 60`. Services using `HRVST_API_TOKEN` are not limited. API replies carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. An unexpected failure answers `500 {"error":"internal error"}`; the detail goes to the server log only. On `SIGTERM` or `SIGINT` the server stops taking requests and writes the data file one last time. `GET /healthz` says whether data is kept in a `file` or only in `memory`.
+One person keeps at most 5,000 captures (deleted ones do not count); past that a new capture or import row is refused with `409` until some are deleted. Each signed-in person may make 300 reads and 60 writes a minute (`HRVST_RATE_READS`, `HRVST_RATE_WRITES`; `0` turns a limit off; anything that is not a whole number stops the server at start rather than turning a limit off). Over the limit the reply is `429` with `Retry-After: 60`. Services using `HRVST_API_TOKEN` are not limited. A client address that sends 30 Cumulus ID tokens the issuer turns down within a minute gets `429` for the rest of that minute, without HRVST asking the issuer again; a token the issuer accepted within the last minute still works from that address, since checking it asks the issuer nothing (`HRVST_RATE_AUTH_FAILS`; `0` turns it off). Behind a reverse proxy set `HRVST_TRUST_PROXY=1` so the address the proxy adds last to `X-Forwarded-For` is the one counted. When the issuer cannot be reached or answers with a server error, a person's request gets `503` with `Retry-After: 30` (not `401`, so the web app does not sign them out, and not a failed sign-in); the web app keeps a capture made then on the device and sends it later. A token the issuer rejects is not asked about again for 30 seconds, and the same token sent several times at once is checked once. API replies carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`. An unexpected failure answers `500 {"error":"internal error"}`; the detail goes to the server log only. Each change is on disk (written, flushed, then renamed into place) before its reply goes out; changes that arrive together share one write. The server command writes one JSON line per request to standard output (`HRVST_ACCESS_LOG=off` turns it off): time, method, path, status, milliseconds and whether the caller was a person, the service or nobody. It never logs the query string (which can hold search text or a position), a token, or who the person was. On `SIGTERM` or `SIGINT` the server stops taking requests and writes the data file one last time. `GET /healthz` says whether data is kept in a `file` or only in `memory`.
 
 ## Structured captures
 
@@ -105,14 +115,18 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 
 ## Privacy filter
 
+Refine runs the filter over the note and the place label (the market shows labels to anyone), as well as checklist text and mission answers.
+
 Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
 
 | What | Becomes |
 |---|---|
-| Email addresses | `[email]` |
+| Email addresses, including ones in Cyrillic (иван@почта.рф) | `[email]` |
+| Bank accounts: an IBAN that passes its mod-97 check | `[iban]` |
 | Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
-| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789 | `[phone]` |
-| US-style ID numbers | `[id]` |
+| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789, and any number with a + country code (+44 20 7946 0958) | `[phone]` |
+| ID numbers: Russian SNILS (112-233-445 95), INN with valid check digits, passport series and number (45 12 345678), US-style SSNs | `[id]` |
+| Messenger and social handles (@ivan_petrov); Infinitum's own @conjure, @search and @scalvs stay | `[handle]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
 
 Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed.
@@ -134,9 +148,10 @@ A capture or follow-up sends the answers as `facts: { field: value }`.
 
 A buyer can buy figures over many listed packets instead of reading them one by one, for example the median queue at supermarkets near them this week. A summary covers one category with a checklist and takes the same search parameters as the market (`q`, `tag`, `minSeverity`, `near` and `within`, `barcode`).
 - **Offer.** `GET /v1/summaries?category=queue&...` is free. It says how many packets and people it would cover, how many answered each field, and the price, with no figures.
-- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max; yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
-- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times shows only its count. The newest 500 packets count, never the buyer's own.
-- **Payment.** The price is 4 credits per packet. After the platform fee, each packet's owner gets an equal share per packet and an Activity line, without learning who bought.
+- **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max (each person counts once, by the median of their answers, and the lowest and highest person are left out, so no one person's extreme shows; min and max never cross the median); yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out.
+- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times, or by fewer than 3 people, shows only its count.
+- **No subtracting.** A buyer cannot buy a summary whose packets differ from one they bought in the last 30 days by 1 to 4 packets, overall or among the packets that answered any one field (`409`); the difference would give those packets' answers. Erasing an account drops the sale records that name it. The same pool again, or one that differs by 5 or more, is fine. The newest 500 packets count, never the buyer's own.
+- **Payment.** The price is 4 credits per packet. After the platform fee (15%), all the rest goes to the packets' owners, an equal share per packet (credits left over from the split go to some of them, never to the platform) and an Activity line, without learning who bought.
 
 ### Purchases as CSV
 
@@ -170,7 +185,7 @@ Without `copies`, or with `copies: 1`, the endpoint answers with the single miss
 A buyer can ask for the same observation again and again, for example the queue at one supermarket every week for 8 weeks. Send `everyDays` (1 to 30) and `times` (2 to 12) with `POST /v1/missions`. The answer is `{ recurrence, mission }`, and the first round is posted straight away.
 
 - The sweep posts each later round when it falls due. Each round is an ordinary mission with its own held reward, for one person at a time, and is marked `series: { id, index, size }`.
-- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one.
+- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one. A round the sweep posts more than an hour late keeps its whole window, and the next round is a full gap after it.
 - The buyer pays only for rounds that were actually posted, and at most one reward per round is held at a time.
 - If the buyer cannot cover a round when it falls due, the repeating mission stops and the buyer hears how much was needed (`recurring_stopped`). Each posted round shows up in their Activity (`recurring_posted`).
 - A sweep that ran late posts one round, not a backlog.
@@ -182,7 +197,7 @@ A buyer can ask for the same observation again and again, for example the queue 
 
 Things change, and repeat observations of the same place are worth more than one look.
 - **Reminders.** The owner of a kept or listed packet can ask to be reminded to look again with `POST /v1/packets/:id/remind` and `{ days }` (1 to 90; `null` clears it). When it is due, the minute sweep puts a "look again" line in their Activity, once. Buyers never see the reminder, and erasing the packet drops it.
-- **Follow-up requests.** A licensee can ask the contributor for a follow-up with `POST /v1/grants/:id/ask-follow-up`, at most once a week per licence. The contributor sees "a buyer would like a follow-up" without learning who asked. When the contributor lists a follow-up to that packet, the buyer gets an Activity line pointing at it, and can ask again. Nothing can be asked once the contributor erased the packet.
+- **Follow-up requests.** A licensee can ask the contributor for a follow-up with `POST /v1/grants/:id/ask-follow-up`, at most once a week per licence. The contributor sees "a buyer would like a follow-up" without learning who asked. When the contributor lists a follow-up anywhere later in that packet's history, the buyer gets an Activity line pointing at it, and can ask again. Nothing can be asked once the contributor erased the packet.
 - **Web app.** Packets get "Remind me" (in 1 day, 3 days, a week or a month). Purchases get "Ask for a follow-up".
 
 ## Missions in an area
@@ -211,7 +226,7 @@ In the web app, the import sits under the capture form. Choose a CSV or JSON fil
 A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
 - **Metadata is stripped twice.**
   - The web app redraws the picture on the device, at most 1600 pixels a side, so the camera's metadata never leaves the phone.
-  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
+  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, embedded thumbnails (JFIF and JFXX, which can show the uncropped picture), colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
   - The capture's `photo` lists what was removed, along with the size and a SHA-256 of the stored file.
 - **The person confirms what is in it.** HRVST cannot see faces, number plates or screens, so the owner must confirm there are none (`confirmClear`). Restricted places take no photo at all.
 - **It travels with the packet.** The photo adds 0.02 quality, the listing shows `hasPhoto`, and the market filters with `withPhoto=1`.
@@ -263,6 +278,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 - Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
 - No IP address or browser string is stored.
 - Raw events are kept for 30 days, at most 5,000 per person, then pruned hourly.
+- Usage is kept for at most 50 apps per person; a 51st app id is refused with `409`.
 - The first batch from a signed-in product creates the collection record. `POST /v1/usage/events` does not answer `403` for lack of a toggled consent.
 - Sold Infinitum products are accepted, including VEIL, VEIL VPN, the VEIL browser, AETHER, E(O)N and Infinitum Defense. There is no deny-list on this path.
 
@@ -277,8 +293,8 @@ The commercial marketplace is separate. A person still chooses to list, license,
 - `POST /v1/usage/cohorts/:app/buy { days?, buyer? }` sells a report holding only group figures:
   - people, rounded down to a multiple of 5;
   - median active days, sessions and session length;
-  - for each action, the share of people who used it (only actions at least 10 people used).
-- The buyer pays 10 credits per person. The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
+  - for each action, the share of people who used it (only actions at least 10 people used), with both counts rounded down to a multiple of 5 so the share does not give the exact size away either.
+- The buyer pays 10 credits per person as the report counts them (rounded down to a multiple of 5), so the price does not give away the exact group size. The platform keeps 15%, and the rest is split equally among all the people in the report (a leftover credit from the split goes to one of them, never to the platform), each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
 
 | Method | Path | |
 |---|---|---|
@@ -288,17 +304,43 @@ The commercial marketplace is separate. A person still chooses to list, license,
 | GET | `/v1/usage/cohorts?days=` | group reports on sale (10+ people only) |
 | POST | `/v1/usage/cohorts/:app/buy` | `{ days?, buyer? }`: buy one; a service may name the buyer |
 | POST | `/v1/usage/consents/:app/revoke` | delete stored events for that product. The next send collects again. |
-| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing. |
+| POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing (a refused batch creates nothing). A number prop with 5 or more digits, or more than 2 decimals, is dropped like text that could be a phone or a coordinate. An `Idempotency-Key` header (8–40 of `A-Za-z0-9_-`) stores a resent batch once (`{ duplicate: true }`). |
+| GET | `/v1/usage/checkpoint?app=` | SHA-256 over the person's events for one app, with count and latest time; unchanged by a resend. A service or admin names `owner=`. |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
 | POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
+| GET | `/v1/usage/journeys?app=&days=` | the person's own sessions for one app (30-minute gap), step by step, latest 100 |
+| POST | `/v1/usage/assign` | `{ app, experiment, variants, weights? }`: a stable variant for this person (hash, nothing stored); the exposure is recorded. Collector: `assign(experiment, variants)` (control when signed out or offline) |
+| GET | `/v1/usage/catalog` | the event catalog: typed, versioned schemas for the standard harvest events |
 
 These calls take a person's Cumulus ID token. The service token cannot collect for them.
 
 **Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated, exact). Only those get CORS headers, and only on `/v1/usage/`.
 
-**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`.
-- `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action.
+**HRVST's own usage.** The HRVST web app (and the Android and iOS apps, which load it) embeds the same collector as app `hrvst`: `app.open` (with `platform`), `tab.<name>`, and `do.<route>` for each change a person makes, with ids removed and only `ok`/`status` as properties. It sends to this server's `/v1/usage` unless `HRVST_USAGE_ENDPOINT` names another HRVST server (https, ending in `/v1/usage`; the page's CSP then allows that origin, and that server must list this site in `HRVST_USAGE_ORIGINS`). A bad value stops the server at start.
+
+**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`. Events that cannot be sent before the page or app closes wait in the device's `localStorage` (`hrvst-usage:q:<app>`, at most 100, none older than 7 days) and go out on the next launch with their original event ids, so the server drops any that already arrived. They are kept with the signed-in person's Cumulus ID (pass `owner: () => cid`) and go out only when that same person is signed in again; under anyone else they are dropped. Without `owner`, nothing is kept on the device. Sign-out and `clear()` empty it; `storage: null` keeps the queue in memory only.
+- `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action. A batch that fails (offline, server busy, signed out) goes back in the queue (at most 100 waiting) and is tried again after 30 seconds; a batch the server calls malformed is dropped.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
+
+- Typed helpers for the event catalog: `screen(route)`, `search(query, results, scope)` (on submit, never per keystroke), `searchClick(position)`, `feature(name)`, `exposure(experiment, variant)`, `convert(experiment, goal)`, `error(kind, { message, source, line, route, fatal })` (the message is sent only as an 8-hex hash), `timing(metric, value, route)`, `campaign()` (UTM tags and the referring host). Routes lose ids and queries on the page. Every event carries a random `eid`, so a batch sent twice is stored once.
+- Errors, unhandled rejections and web vitals (FCP, LCP, CLS, INP, TTFB, load) are captured automatically; `auto: false` turns that off for a product that reports them itself. An error loop sends at most 20 per page. Nothing reads keystrokes, the clipboard or form values.
+
+**Event catalog.** Names in the reserved namespaces `app.` `screen.` `search.` `feature.` `exp.` `error.` `perf.` `campaign.` must match a catalog schema (`src/harvest-catalog.ts`, `GET /v1/usage/catalog`); a versioned name is `search.submit:v2`. Unknown props are stripped; a wrong type, an out-of-range value, a missing required prop, an unknown event or version drops the event, and the batch reply counts it under `rejected` by reason. Free-text values (queries, UTM tags) go through the privacy filter and are dropped when anything personal is found.
+
+**Harvest reports (service token).** Aggregates over one app's people, never a list of people; every row covers at least 5 people and smaller rows are left out.
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/v1/harvest` | the report names and the apps with collected events |
+| GET | `/v1/harvest/:report?app=&days=` | `overview`, `live` (last 5, 15, 60 minutes), `funnel` (`steps=a,b[key=value],…&within=` minutes), `retention`, `cohorts` (weekly, `by=utm_source|utm_medium|utm_campaign|referrer_host|install_source|platform|os|app_version`), `sessions` (length, depth, frequency, entry/exit, stickiness), `paths` (`start=`), `features`, `experiments`, `errors`, `performance`, `search`, `navigation`, `attribution`, `devices` (platform, OS, app version, build, install source and interface language), `activity` (people and events per UTC hour and weekday), `engagement` (people by number of active days, and the share active on 4 or more), `recency` (people by days since last active), `intensity` (people by number of events), `breadth` (people by number of different event names), `tenure` (people by days between first and last event), `activation` (people by days from first event to first feature use, or never), `gaps` (people by their longest gap between two events), `streaks` (people by their longest run of consecutive active days), `trend` (this window against the one before it, with people active in both, only now (`arrived`) or only before (`lapsed`); `days` up to half the retention) |
+| GET | `/v1/harvest/:report.csv?app=&days=` | the same report as CSV |
+| GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
+| GET | `/v1/harvest/export?app=&days=` | every report for the app in one JSON file (the funnel too when `steps=` is given), same 5-person rule |
+| GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |
+
+**Admins.** The deployment names Infinitum admins in env, never in source: `INFINITUM_ADMIN_CIDS` / `HRVST_ADMIN_CIDS` (Cumulus IDs, the firmest match) and `INFINITUM_ADMIN_EMAILS` / `HRVST_ADMINS` (emails, matched only when the issuer reports `email_verified: true`). A username never matches. An admin may name another owner (`?owner=`) and call the service routes above; nobody, admin or service, can write into another person's usage. Unset: no admins.
+
+In the Android app, crashes and ANRs of earlier runs (Android 11+, `HrvstExitPlugin`) are sent once as `error.app` with their kind only.
 
 What each Infinitum product already collects, and what of that enters the user file versus the marketplace, is in [docs/infinitum-data-inventory.md](docs/infinitum-data-inventory.md).
 
@@ -324,11 +366,35 @@ On start, a data file whose chain does not hold is logged as a warning.
 
 ## Storage
 
-Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is then renamed over the old one, with owner-only permissions. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
+Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is flushed to disk and then renamed over the old one, with owner-only permissions; changes arriving together share one write. On start, temporary files left by an interrupted save and photo files the data file no longer names are removed. Photos are kept as their own files in `<data file>.photos/`, written once when added and removed when the photo is, so saving a change does not rewrite every picture. A data file from before this, with pictures inside it, still loads; the next save moves them out. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The server warns about this at start; the container image sets `HRVST_DATA_FILE=/data/hrvst.json` by default. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
+
+### Backups and checking a data file
+
+Set `HRVST_BACKUP_DIR` (with `HRVST_DATA_FILE`) and the server copies the data file and its photos into a new folder there at start and every `HRVST_BACKUP_HOURS` (1 to 168, default 6), keeping the newest `HRVST_BACKUP_KEEP` (default 28, a week at the default interval). Each backup, `hrvst-<UTC time>/`, is itself a complete data file location: to restore, stop the server and copy its contents back over the data file and `<data file>.photos/` (or point `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked where the disk allows it. A backup is built under a `.partial` name and renamed when complete. Backups hold personal data too: keep them on the same encrypted disk, and note that something erased stays in backups until they age out, so `HOURS × KEEP` may cover at most 30 days (the server refuses to start otherwise). Off unless the folder is set.
+
+- `npm run check -- <data file>` reads a data file (or a backup) without changing anything, and exits non-zero if a photo it names is missing, the proof chain does not hold, or the credits do not add up.
+- `npm run backup -- <data file> <backup dir> [keep]` takes one backup, for example from a cron job on a host where the server runs without `HRVST_BACKUP_DIR`.
 
 ```bash
-npm test
+npm run typecheck && npm run lint && npm test
+npm run smoke   # starts the real server on a free port, runs one sale, restarts it, checks it all came back
 HRVST_API_TOKEN=change-me HRVST_DATA_FILE=data/hrvst.json npm start
+```
+
+The server refuses to start without `HRVST_API_TOKEN`: unset, every anonymous request would be
+treated as a full-privilege service and the whole board exposed. For local development only,
+`HRVST_ALLOW_OPEN=1` starts it without a token (with a warning). There is no build step — the
+server runs TypeScript directly on Node's native type stripping (needs Node >= 22.18) and has no
+runtime dependencies.
+
+A container image is provided. Supply the token at run time and mount a volume for the data file:
+
+```bash
+docker build -t hrvst .
+docker run -p 7340:7340 \
+  -e HRVST_API_TOKEN=change-me \
+  -e HRVST_DATA_FILE=/data/hrvst.json \
+  -v hrvst-data:/data hrvst
 ```
 
 ## Geo routing

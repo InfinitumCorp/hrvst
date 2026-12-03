@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { checkApp, cleanProps, UsageLedger, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
-import { createHrvstServer } from "../src/server.ts";
+import { createHrvstServer, usageOrigins } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -50,8 +50,10 @@ test("properties that could identify or locate someone are dropped", () => {
       nested: { a: 1 },
       long_text: "y".repeat(81),
     }),
-    { screen: "inbox", count: 3.142, dark_mode: true },
+    { screen: "inbox", dark_mode: true },
   );
+  // Numbers follow the text rule: 5+ digits (a phone, an id) or more than 2 decimals (a coordinate) go.
+  assert.deepEqual(cleanProps({ count: 79161234567, x: 55.75582, y: 37.6173, n: 42, share: 0.25, neg: -3.5 }), { n: 42, share: 0.25, neg: -3.5 });
   assert.equal(cleanProps({ email: "x" }), undefined);
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
@@ -73,6 +75,68 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.throws(() => u.record("cid:ada", "cumulus-notes", "x", now), /list/);
   for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now);
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+});
+
+test("one busy app cannot push another app's usage out of the user file", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  const at = (min: number) => new Date(now - min * 60_000).toISOString();
+  // VEIL sends a little, early; HRVST then fills the rest and keeps going.
+  u.record("cid:ada", "veil", Array.from({ length: 50 }, (_, i) => ({ name: "connect", at: at(600 - i) })), now);
+  for (let i = 0; i < 60; i++) {
+    u.record("cid:ada", "hrvst", Array.from({ length: USAGE_BATCH }, (_, j) => ({ name: "tab.silo", at: at(500 - (i * USAGE_BATCH + j) / 20) })), now);
+  }
+  assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+  assert.equal(u.events("cid:ada", "veil").length, 50, "the small app keeps everything");
+  // The busy app lost its oldest events: what is kept is its newest.
+  const kept = u.events("cid:ada", "hrvst").map((e) => e.at).sort();
+  assert.equal(kept.length, USAGE_EVENTS_PER_PERSON - 50);
+  assert.equal(kept.at(-1), at(500 - (60 * USAGE_BATCH - 1) / 20).replace(/:\d\d\.\d{3}Z$/, ":00.000Z"));
+
+  // Two busy apps end up with equal shares.
+  const v = new UsageLedger();
+  for (let i = 0; i < 60; i++) {
+    v.record("cid:bo", "a-app", Array(USAGE_BATCH).fill({ name: "x" }), now);
+    v.record("cid:bo", "b-app", Array(USAGE_BATCH).fill({ name: "x" }), now);
+  }
+  assert.equal(v.events("cid:bo", "a-app").length, USAGE_EVENTS_PER_PERSON / 2);
+  assert.equal(v.events("cid:bo", "b-app").length, USAGE_EVENTS_PER_PERSON / 2);
+});
+
+test("HRVST_USAGE_ORIGINS entries are compared as origins and bad ones are refused", () => {
+  assert.deepEqual([...usageOrigins({ HRVST_USAGE_ORIGINS: " https://Notes.CumulusCloud.app/ , https://veil.example:443,http://localhost:5173 " })], [
+    "https://notes.cumuluscloud.app",
+    "https://veil.example",
+    "http://localhost:5173",
+  ]);
+  assert.deepEqual([...usageOrigins({ HRVST_USAGE_ORIGINS: "https://почта.рф" })], ["https://xn--80a1acny.xn--p1ai"]);
+  assert.equal(usageOrigins({}).size, 0);
+  for (const bad of ["*", "null", "veil.example", "http://veil.example", "https://veil.example/app", "https://a:b@veil.example", "https://veil.example/?x=1", "ftp://veil.example"]) {
+    assert.throws(() => usageOrigins({ HRVST_USAGE_ORIGINS: bad }), /HRVST_USAGE_ORIGINS/, bad);
+  }
+});
+
+test("a damaged usage section loads what is well formed and leaves the rest out", () => {
+  const state = {
+    consents: { "cid:a": [{ app: "veil", grantedAt: "2026-11-01T00:00:00.000Z", pooled: true }, { app: "Bad App", grantedAt: "x" }, null], "cid:b": "nope" },
+    events: {
+      "cid:a": [
+        { app: "veil", name: "connect", at: "2026-11-28T12:00:00.000Z", props: { protocol: "wg", firstname: "Ada" } },
+        { app: "veil", name: "Bad Name", at: "2026-11-28T12:00:00.000Z" },
+        { app: "veil", name: "connect", at: "never" },
+        7,
+      ],
+      "cid:b": { not: "a list" },
+    },
+  } as unknown as Parameters<typeof UsageLedger.fromJSON>[0];
+  const u = UsageLedger.fromJSON(state);
+  assert.deepEqual(u.consents("cid:a"), [{ app: "veil", grantedAt: "2026-11-01T00:00:00.000Z", pooled: true }]);
+  assert.deepEqual(u.events("cid:a"), [{ app: "veil", name: "connect", at: "2026-11-28T12:00:00.000Z", props: { protocol: "wg" } }]);
+  assert.deepEqual(u.overview("cid:b"), { consents: [], apps: [] });
+  assert.equal(u.summarise("cid:a", "veil", 30, Date.parse("2026-11-29T00:00:00Z")).events, 1);
+  assert.deepEqual(UsageLedger.fromJSON(undefined).toJSON(), { consents: {}, events: {} });
+  // What toJSON writes comes back unchanged.
+  assert.deepEqual(UsageLedger.fromJSON(u.toJSON()).toJSON(), u.toJSON());
 });
 
 test("old events are pruned after 30 days", () => {
@@ -212,4 +276,23 @@ test("the summary does not reveal times of day beyond the minute or anything fro
   u.record("cid:ada", "cumulus-notes", [{ name: "note.edit", props: { screen: "secret-project" } }], now);
   const text = JSON.stringify(u.summarise("cid:ada", "cumulus-notes", 7, now + MIN));
   assert.doesNotMatch(text, /secret-project/);
+});
+
+test("property keys with identity words joined into them are dropped too", async () => {
+  const { cleanProps, blockedKey } = await import("../src/usage.ts");
+  const out = cleanProps({ firstname: "Ivan", username: "x", homeaddress: "Lenina", devicemodel: "pixel", useremail: "a", screen: "silo", zip_tab: "on", tip: "hint" });
+  assert.deepEqual(out, { screen: "silo", zip_tab: "on", tip: "hint" });
+  assert.equal(blockedKey("first_name"), true);
+  assert.equal(blockedKey("client_ip"), true);
+  assert.equal(blockedKey("clientip"), false, "short words only as whole words, so zip and tip survive");
+});
+
+test("usage is kept for at most USAGE_MAX_APPS apps per person", async () => {
+  const { UsageLedger, USAGE_MAX_APPS } = await import("../src/usage.ts");
+  const ledger = new UsageLedger();
+  for (let i = 0; i < USAGE_MAX_APPS; i++) ledger.record("cid:ada", `app-${i}`, [{ name: "open" }]);
+  assert.throws(() => ledger.record("cid:ada", "one-more", [{ name: "open" }]), (e: Error & { status?: number }) => e.status === 409);
+  // An app already kept still records; another person is not affected.
+  assert.equal(ledger.record("cid:ada", "app-0", [{ name: "open" }]).accepted, 1);
+  assert.equal(ledger.record("cid:bob", "one-more", [{ name: "open" }]).accepted, 1);
 });

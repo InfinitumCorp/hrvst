@@ -12,7 +12,7 @@ test("cells are quoted when needed and never run as spreadsheet formulas", () =>
   for (const risky of ["=HYPERLINK(\"x\")", "+1+1", "-2", "@SUM(A1)"]) assert.equal(csvCell(risky).replace(/^"/, "")[0], "'", risky);
   assert.equal(csvCell(undefined), "");
   assert.equal(csvCell(false), "false");
-  assert.equal(csvCell(-3), "'-3", "a negative number is a formula start too");
+  assert.equal(csvCell(-3), "-3", "a number HRVST wrote cannot carry a formula; only text is guarded");
 });
 
 test("one row per licence, with checklist answers as fact columns", () => {
@@ -55,4 +55,11 @@ test("GET /v1/grants/export.csv answers text/csv with a BOM for the signed-in li
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("numbers stay numbers: a negative longitude is not turned into text by the formula guard", () => {
+  assert.equal(csvCell(-73.99), "-73.99");
+  assert.equal(csvCell(0), "0");
+  assert.equal(csvCell("-73.99"), "'-73.99", "typed text starting with - is still guarded");
+  assert.equal(csvCell(Number.NaN), "NaN");
 });

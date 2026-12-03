@@ -125,3 +125,33 @@ test("with billing off the account plan routes do not exist", async () => {
     assert.equal((await fetch(`${base}/v1/account/plan`, { headers: ada })).status, 404);
   });
 });
+
+test("returnUrl must be on HRVST's own origins once they are configured", async () => {
+  const { checkReturnUrl } = await import("../src/server.ts");
+  const open = {} as NodeJS.ProcessEnv;
+  assert.equal(checkReturnUrl("https://anywhere.example/x", open), "https://anywhere.example/x", "nothing configured: development");
+  for (const bad of ["", "javascript:alert(1)", "ftp://x.example/", "not a url"]) assert.throws(() => checkReturnUrl(bad, open), /returnUrl is required/);
+  const env = { HRVST_RETURN_ORIGINS: "https://hrvst.example, https://ru.hrvst.example/" } as NodeJS.ProcessEnv;
+  assert.equal(checkReturnUrl("https://ru.hrvst.example/account?x=1", env), "https://ru.hrvst.example/account?x=1");
+  assert.throws(() => checkReturnUrl("https://evil.example/hrvst.example", env), /HRVST's own sites/);
+  assert.throws(() => checkReturnUrl("https://hrvst.example.evil.example/", env), /HRVST's own sites/);
+  const fromDefault = { HRVST_RETURN_URL: "https://hrvst.example/account" } as NodeJS.ProcessEnv;
+  assert.ok(checkReturnUrl("https://hrvst.example/other", fromDefault));
+  assert.throws(() => checkReturnUrl("https://evil.example/", fromDefault), /own sites/);
+});
+
+test("a revenue Worker answering null or a non-list is an empty answer, not a crash", async () => {
+  const { createRevenueClient } = await import("../src/billing.ts");
+  const client = createRevenueClient("https://revenue.example", async () => new Response("null", { status: 200 }));
+  assert.deepEqual(await client.catalog(), []);
+  assert.equal(await client.entitlement("tok"), null);
+  const odd = createRevenueClient("https://revenue.example", async () => new Response(JSON.stringify({ products: { product: "hrvst" } }), { status: 200 }));
+  assert.equal(await odd.entitlement("tok"), null);
+  const failing = createRevenueClient("https://revenue.example", async () => new Response("null", { status: 400 }));
+  await assert.rejects(failing.catalog(), (e: Error & { status?: number }) => e.status === 400 && /billing request failed/.test(e.message));
+});
+
+test("a 401 from the revenue Worker is a 502, so a product does not sign the person out", async () => {
+  const client = createRevenueClient("https://rev.example", async () => new Response(JSON.stringify({ error: { message: "bad token" } }), { status: 401 }));
+  await assert.rejects(client.entitlement("cid-token"), (e: Error & { status?: number }) => e.status === 502);
+});

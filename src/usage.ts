@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
 import { HrvstError, privacyFilter } from "./domain.ts";
+import { validateEvent } from "./harvest-catalog.ts";
+import { dailyReport, loadDaily, rollupAll, type DailyState } from "./harvest-daily.ts";
 
 /**
  * Built-in usage collection for Infinitum user files.
@@ -40,6 +43,19 @@ const BLOCKED_WORDS = new Set([
   "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
   "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
 ]);
+
+/** Blocked words long enough to look for inside a joined key ("firstname", "homeaddress", "devicemodel"). */
+const BLOCKED_INSIDE = [...BLOCKED_WORDS].filter((w) => w.length >= 4);
+
+/**
+ * Whether a property key names identity or location. Keys are lower case, so words are often joined:
+ * a blocked word of four letters or more is refused anywhere in the key; shorter ones (ip, id, ua, lat)
+ * only as a whole word between underscores, so "zip" or "tip" are not caught by "ip". This errs toward
+ * dropping a harmless key rather than keeping a personal one.
+ */
+export function blockedKey(key: string): boolean {
+  return key.split("_").some((word) => BLOCKED_WORDS.has(word)) || BLOCKED_INSIDE.some((w) => key.includes(w));
+}
 
 export interface UsageConsent {
   app: string;
@@ -98,12 +114,19 @@ export interface UsageOverview {
 export interface UsageState {
   consents: Record<string, UsageConsent[]>;
   events: Record<string, UsageEvent[]>;
+  /** Daily rollups per app (harvest-daily.ts): no person in them, kept past the raw-event retention. */
+  daily?: DailyState;
+  /** The latest client event ids and batch keys per person (at most USAGE_DEDUP_SAVED), so a retry after a restart is still dropped. */
+  seen?: Record<string, string[]>;
 }
 
 /**
  * A well-formed product id. Collection has no deny-list: VEIL, VEIL VPN, defense products and
  * every other sold Infinitum product are accepted. Listing and selling stay separate.
  */
+/** How many apps one person's usage is kept for; app ids are free-form, so this bounds the record. */
+export const USAGE_MAX_APPS = 50;
+
 export function checkApp(app: unknown): string {
   if (typeof app !== "string" || !APP_ID.test(app)) throw new HrvstError("app must be a lower-case app id such as cumulus-notes");
   return app;
@@ -121,9 +144,13 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (kept >= MAX_PROPS) break;
     if (!PROP_KEY.test(key)) continue;
-    if (key.split("_").some((word) => BLOCKED_WORDS.has(word))) continue;
+    if (blockedKey(key)) continue;
     if (typeof value === "boolean") out[key] = value;
-    else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
+    else if (typeof value === "number" && Number.isFinite(value)) {
+      // Same rule as text: 5+ digits could be a phone or an id; more than 2 decimals could be a coordinate.
+      if (Math.abs(value) >= 10_000 || Math.round(value * 100) !== value * 100) continue;
+      out[key] = value;
+    }
     else if (typeof value === "string") {
       if (value.length > MAX_PROP_TEXT || /\d{5,}/.test(value)) continue;
       const { text, redactions } = privacyFilter(value);
@@ -135,9 +162,57 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
   return kept ? out : undefined;
 }
 
+/** Client event ids remembered per person to drop a retried batch's repeats (memory only). */
+export const USAGE_DEDUP_WINDOW = 2_000;
+/** How many of those ids per person are written to the data file (the most recent). */
+export const USAGE_DEDUP_SAVED = 300;
+const EVENT_ID = /^[A-Za-z0-9_-]{8,40}$/;
+
+/** See UsageLedger.checkpoint. */
+export interface UsageCheckpoint {
+  app: string;
+  algorithm: "sha256";
+  events: number;
+  latestAt: string | null;
+  digest: string;
+}
+
+export interface RecordResult {
+  accepted: number;
+  dropped: number;
+  /** Events already received under the same client event id (a retried batch). */
+  duplicates?: number;
+  /** The whole batch was a resend under a batch key already taken; nothing was stored. */
+  duplicate?: true;
+  /** Why catalogued events were refused, by reason (`missing_results`, `bad_platform`, `unknown_version`, ...). */
+  rejected?: Record<string, number>;
+}
+
 export class UsageLedger {
   private consentsBy = new Map<string, Map<string, UsageConsent>>();
   private eventsBy = new Map<string, UsageEvent[]>();
+  private seenBy = new Map<string, { ids: Set<string>; order: string[] }>();
+  /** Ingest counters per app since the process started (memory only, no personal data). */
+  private daily: DailyState = {};
+  private ingestBy = new Map<string, { batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }>();
+
+  /** What ingestion has taken and refused per app since start: for monitoring a product's collector. */
+  ingest(): Array<{ app: string; batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }> {
+    return [...this.ingestBy].map(([app, s]) => ({ app, ...s, rejected: { ...s.rejected } })).sort((a, b) => a.app.localeCompare(b.app));
+  }
+
+  /** Whether this client event id was already taken for the person; remembers it if not. */
+  private seen(cid: string, app: string, eid: unknown, kind = ""): boolean {
+    if (typeof eid !== "string" || !EVENT_ID.test(eid)) return false;
+    const key = `${app}/${kind}${eid}`;
+    const mine = this.seenBy.get(cid) ?? { ids: new Set<string>(), order: [] };
+    this.seenBy.set(cid, mine);
+    if (mine.ids.has(key)) return true;
+    mine.ids.add(key);
+    mine.order.push(key);
+    if (mine.order.length > USAGE_DEDUP_WINDOW) mine.ids.delete(mine.order.shift()!);
+    return false;
+  }
 
   consents(cid: string): UsageConsent[] {
     return [...(this.consentsBy.get(cid)?.values() ?? [])];
@@ -152,6 +227,7 @@ export class UsageLedger {
     const mine = this.consentsBy.get(cid) ?? new Map<string, UsageConsent>();
     const existing = mine.get(app);
     if (existing) return existing;
+    if (mine.size >= USAGE_MAX_APPS) throw new HrvstError(`usage is kept for at most ${USAGE_MAX_APPS} apps per person`, 409);
     const consent = { app, grantedAt: new Date(now).toISOString() };
     mine.set(app, consent);
     this.consentsBy.set(cid, mine);
@@ -185,7 +261,7 @@ export class UsageLedger {
     for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
     return [...apps].sort().flatMap((app) => {
       const n = this.pooledPeople(app, days, now).length;
-      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: n * COHORT_PRICE_PER_PERSON }] : [];
+      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: Math.floor(n / 5) * 5 * COHORT_PRICE_PER_PERSON }] : [];
     });
   }
 
@@ -225,13 +301,22 @@ export class UsageLedger {
           .filter(([, n]) => n >= COHORT_MIN_PEOPLE)
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .slice(0, 12)
-          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 100) / 100 })),
+          // Both counts rounded down to a multiple of 5, like `people`, so a share cannot give away the
+          // exact group size (10 of 11 would read 0.91, 10 of 12 0.83, ...).
+          .map(([name, n]) => ({ name, share: Math.round(((Math.floor(n / 5) * 5) / (Math.floor(people.length / 5) * 5)) * 100) / 100 })),
       },
     };
   }
 
   /** Turning sharing off deletes everything kept for that app. */
   revoke(cid: string, app: string): { eventsDeleted: number } {
+    // The app's event ids and batch keys go too: nothing kept for that app is left behind.
+    const seen = this.seenBy.get(cid);
+    if (seen) {
+      seen.order = seen.order.filter((k) => !k.startsWith(`${app}/`));
+      seen.ids = new Set(seen.order);
+      if (!seen.order.length) this.seenBy.delete(cid);
+    }
     this.consentsBy.get(cid)?.delete(app);
     const events = this.eventsBy.get(cid) ?? [];
     const kept = events.filter((e) => e.app !== app);
@@ -245,25 +330,124 @@ export class UsageLedger {
    * batch, so a product does not wait for a toggle. Events with a bad name are dropped. A time
    * more than 7 days old or more than 5 minutes ahead is replaced by now.
    */
-  record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
+  record(cid: string, app: string, batch: unknown, now = Date.now(), batchKey?: unknown): RecordResult {
     checkApp(app);
-    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    // Checked before the record is made, so a refused batch leaves nothing behind.
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    if (batchKey !== undefined && batchKey !== null && (typeof batchKey !== "string" || !EVENT_ID.test(batchKey))) {
+      throw new HrvstError("a batch key (Idempotency-Key) must be 8 to 40 letters, digits, _ or -");
+    }
+    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    // A whole batch resent under the same key (a retry after a lost reply) is stored once.
+    if (typeof batchKey === "string" && this.seen(cid, app, batchKey, "batch:")) {
+      return { accepted: 0, dropped: 0, duplicates: batch.length, duplicate: true };
+    }
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
+    let duplicates = 0;
+    const rejected: Record<string, number> = {};
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      // Catalogued events are checked against their schema; anything else takes the generic filter.
+      const checked = validateEvent(item.name, item.props);
+      if (checked && !checked.ok) {
+        rejected[checked.reason] = (rejected[checked.reason] ?? 0) + 1;
+        continue;
+      }
+      if (this.seen(cid, app, item.eid)) {
+        duplicates++;
+        continue;
+      }
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
-      const props = cleanProps(item.props);
+      const props = checked ? checked.props : cleanProps(item.props);
       events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
       accepted++;
     }
-    if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
+    if (events.length > USAGE_EVENTS_PER_PERSON) this.evict(events);
     if (events.length) this.eventsBy.set(cid, events);
-    return { accepted, dropped: batch.length - accepted };
+    const stat = this.ingestBy.get(app) ?? { batches: 0, accepted: 0, dropped: 0, duplicates: 0, rejected: {} };
+    stat.batches++;
+    stat.accepted += accepted;
+    stat.dropped += batch.length - accepted - duplicates;
+    stat.duplicates += duplicates;
+    for (const [k, n] of Object.entries(rejected)) stat.rejected[k] = (stat.rejected[k] ?? 0) + n;
+    // App ids are free-form, so the counters are bounded like everything else kept in memory.
+    if (this.ingestBy.has(app) || this.ingestBy.size < 500) this.ingestBy.set(app, stat);
+    return {
+      accepted,
+      dropped: batch.length - accepted - duplicates,
+      ...(duplicates ? { duplicates } : {}),
+      ...(Object.keys(rejected).length ? { rejected } : {}),
+    };
+  }
+
+  /** Every person's events for one app within the last `days` days (service analytics only). */
+  peopleEvents(app: string, days: number, now = Date.now()): Array<[string, UsageEvent[]]> {
+    const from = now - days * DAY;
+    const out: Array<[string, UsageEvent[]]> = [];
+    for (const [cid, events] of this.eventsBy) {
+      const mine = events.filter((e) => e.app === app && Date.parse(e.at) >= from);
+      if (mine.length) out.push([cid, mine]);
+    }
+    return out;
+  }
+
+  /** Apps with collected events, and how many people and events each has. */
+  apps(): Array<{ app: string; people: number; events: number }> {
+    const by = new Map<string, { people: number; events: number }>();
+    for (const events of this.eventsBy.values()) {
+      const counts = new Map<string, number>();
+      for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+      for (const [app, n] of counts) {
+        const a = by.get(app) ?? { people: 0, events: 0 };
+        a.people++;
+        a.events += n;
+        by.set(app, a);
+      }
+    }
+    return [...by].map(([app, a]) => ({ app, ...a })).sort((a, b) => a.app.localeCompare(b.app));
+  }
+
+  /**
+   * Bring a person's events back to USAGE_EVENTS_PER_PERSON. The oldest events of whichever app holds
+   * the most go first, so one busy product cannot push every other product's usage out of the user file.
+   */
+  private evict(events: UsageEvent[]): void {
+    const over = events.length - USAGE_EVENTS_PER_PERSON;
+    if (over <= 0) return;
+    const counts = new Map<string, number>();
+    for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+    // Take one event at a time from the largest app: `drop` says how many of each app's oldest go.
+    const drop = new Map<string, number>();
+    for (let i = 0; i < over; i++) {
+      let top = "";
+      let most = -1;
+      for (const [app, n] of counts) if (n > most || (n === most && app < top)) { top = app; most = n; }
+      counts.set(top, most - 1);
+      drop.set(top, (drop.get(top) ?? 0) + 1);
+    }
+    // Oldest by time stamp, not arrival: a late batch may carry earlier times.
+    const victims = new Set<UsageEvent>();
+    for (const [app, n] of drop) {
+      const mine = events.filter((e) => e.app === app).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+      for (const e of mine.slice(0, n)) victims.add(e);
+    }
+    let w = 0;
+    for (const e of events) if (!victims.has(e)) events[w++] = e;
+    events.length = w;
+  }
+
+  /** Bring the daily rollups up to date from the raw events. Returns how many stored days changed. */
+  rollup(now = Date.now()): number {
+    return rollupAll(this.daily, this.eventsBy, USAGE_RETENTION_DAYS, now);
+  }
+
+  /** One app's daily rollups over the last `days` days (up to the rollup keep period). */
+  dailyReport(app: string, days: number, now = Date.now()) {
+    return dailyReport(this.daily, app, days, now);
   }
 
   /** Forget events older than the retention period. Returns how many went. */
@@ -285,17 +469,46 @@ export class UsageLedger {
 
   overview(cid: string): UsageOverview {
     const byApp = new Map<string, UsageEvent[]>();
-    for (const e of this.events(cid)) byApp.set(e.app, [...(byApp.get(e.app) ?? []), e]);
+    for (const e of this.events(cid)) {
+      const list = byApp.get(e.app);
+      if (list) list.push(e);
+      else byApp.set(e.app, [e]);
+    }
     for (const c of this.consents(cid)) if (!byApp.has(c.app)) byApp.set(c.app, []);
     return {
       consents: this.consents(cid),
       apps: [...byApp].map(([app, events]) => ({
         app,
         events: events.length,
-        firstAt: events[0]?.at ?? null,
-        lastAt: events.at(-1)?.at ?? null,
+        // Events may arrive stamped earlier than ones already kept, so not insertion order.
+        firstAt: events.reduce<string | null>((min, e) => (min === null || e.at < min ? e.at : min), null),
+        lastAt: events.reduce<string | null>((max, e) => (max === null || e.at > max ? e.at : max), null),
       })),
     };
+  }
+
+  /**
+   * A checkpoint over a person's events for one app: a SHA-256 digest of the canonical event list
+   * (time, name, props with sorted keys; lines sorted), the count and the latest time. A product
+   * compares it before and after a retry to confirm the retry landed once. Resending a batch leaves it
+   * unchanged; a new event changes it.
+   */
+  checkpoint(cid: string, app: string): UsageCheckpoint {
+    checkApp(app);
+    const mine = this.events(cid, app);
+    const lines = mine
+      .map((e) => JSON.stringify([e.at, e.name, e.props ? Object.fromEntries(Object.entries(e.props).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : null]))
+      .sort();
+    const hash = createHash("sha256");
+    hash.update(`hrvst-usage-checkpoint/v1
+${app}
+${lines.length}
+`);
+    for (const line of lines) hash.update(`${line}
+`);
+    let latest = -Infinity;
+    for (const e of mine) latest = Math.max(latest, Date.parse(e.at));
+    return { app, algorithm: "sha256", events: lines.length, latestAt: Number.isFinite(latest) ? new Date(latest).toISOString() : null, digest: hash.digest("hex") };
   }
 
   /**
@@ -347,6 +560,7 @@ export class UsageLedger {
     const events = this.events(cid).length;
     this.consentsBy.delete(cid);
     this.eventsBy.delete(cid);
+    this.seenBy.delete(cid);
     return { consents, events };
   }
 
@@ -354,15 +568,48 @@ export class UsageLedger {
     return {
       consents: Object.fromEntries([...this.consentsBy].map(([cid, m]) => [cid, [...m.values()]])),
       events: Object.fromEntries(this.eventsBy),
+      ...(Object.keys(this.daily).length ? { daily: this.daily } : {}),
+      ...(this.seenBy.size ? { seen: Object.fromEntries([...this.seenBy].map(([cid, m]) => [cid, m.order.slice(-USAGE_DEDUP_SAVED)])) } : {}),
     };
   }
 
+  /**
+   * Load what toJSON wrote. Anything that is not the shape it writes (a hand-edited or damaged data file)
+   * is left out instead of loaded, so one bad entry cannot make that person's usage requests fail later.
+   */
   static fromJSON(state: UsageState | undefined): UsageLedger {
     const ledger = new UsageLedger();
-    for (const [cid, list] of Object.entries(state?.consents ?? {})) {
-      ledger.consentsBy.set(cid, new Map(list.map((c) => [c.app, c])));
+    ledger.daily = loadDaily(state?.daily);
+    const entries = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>) : []);
+    for (const [cid, list] of entries(state?.consents)) {
+      if (!Array.isArray(list)) continue;
+      const mine = new Map<string, UsageConsent>();
+      for (const c of list as Array<Partial<UsageConsent> | null>) {
+        if (!c || typeof c.app !== "string" || !APP_ID.test(c.app) || typeof c.grantedAt !== "string") continue;
+        mine.set(c.app, { app: c.app, grantedAt: c.grantedAt, ...(c.pooled === true ? { pooled: true } : {}) });
+      }
+      if (mine.size) ledger.consentsBy.set(cid, mine);
     }
-    for (const [cid, list] of Object.entries(state?.events ?? {})) ledger.eventsBy.set(cid, list);
+    for (const [cid, list] of entries(state?.events)) {
+      if (!Array.isArray(list)) continue;
+      const kept: UsageEvent[] = [];
+      for (const e of list as Array<Partial<UsageEvent> | null>) {
+        if (!e || typeof e.app !== "string" || !APP_ID.test(e.app) || typeof e.name !== "string" || !EVENT_NAME.test(e.name)) continue;
+        if (typeof e.at !== "string" || !Number.isFinite(Date.parse(e.at))) continue;
+        // Catalogued events are reloaded through their schema (the generic filter would drop, say, results >= 10000).
+        const checked = validateEvent(e.name, e.props);
+        if (checked && !checked.ok) continue;
+        const props = checked ? checked.props : cleanProps(e.props);
+        kept.push({ app: e.app, name: e.name, at: e.at, ...(props ? { props } : {}) });
+      }
+      if (kept.length) ledger.eventsBy.set(cid, kept.slice(-USAGE_EVENTS_PER_PERSON));
+    }
+    // Only for people who still have a usage record: an erased person's ids are not brought back.
+    for (const [cid, list] of entries(state?.seen)) {
+      if (!Array.isArray(list) || !(ledger.consentsBy.has(cid) || ledger.eventsBy.has(cid))) continue;
+      const order = (list as unknown[]).filter((k): k is string => typeof k === "string" && /^[a-z0-9][a-z0-9_.:-]{0,63}\/(batch:)?[A-Za-z0-9_-]{8,40}$/.test(k)).slice(-USAGE_DEDUP_SAVED);
+      if (order.length) ledger.seenBy.set(cid, { ids: new Set(order), order });
+    }
     return ledger;
   }
 }

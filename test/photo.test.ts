@@ -35,7 +35,7 @@ function jpeg({ w = 640, h = 480, trailing = "" } = {}) {
     seg(0xfe, "taken at home"),
     seg(0xdb, Buffer.alloc(65, 1)),
     sof(w, h),
-    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xc4, Buffer.from([0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05])),
     seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
     Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56]), // entropy data: a stuffed byte and a restart marker
     Buffer.from([0xff, 0xd9]),
@@ -194,4 +194,33 @@ test("the photo API: upload strips, only the owner and the licensee can fetch, i
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("JPEG: a JFIF thumbnail, a JFXX extension and bytes hidden in APP0/APP14 do not survive", () => {
+  const thumb = Buffer.from("THUMBNAIL-OF-THE-UNCROPPED-PICTURE", "latin1");
+  const jfifWithThumb = Buffer.concat([Buffer.from("JFIF\0\x01\x02\0\0\x01\0\x01", "latin1"), Buffer.from([2, 1]), thumb]);
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xe0, jfifWithThumb),
+    seg(0xe0, Buffer.concat([Buffer.from("JFXX\0\x10", "latin1"), thumb])),
+    seg(0xee, Buffer.concat([Buffer.from("Adobe\0\x64\0\0\0\0\x01", "latin1"), Buffer.from("hidden payload")])),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(64, 48),
+    seg(0xc4, Buffer.from([0x00, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x05])),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34, 0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  const text = out.bytes.toString("latin1");
+  assert.equal(text.includes("THUMBNAIL"), false);
+  assert.equal(text.includes("JFXX"), false);
+  assert.equal(text.includes("hidden payload"), false);
+  // The bare JFIF and Adobe fields stay so the picture still shows as intended.
+  assert.ok(text.includes("JFIF\0\x01\x02"));
+  assert.ok(text.includes("Adobe\0\x64"));
+  const jfifAt = out.bytes.indexOf(Buffer.from("JFIF\0"));
+  assert.equal(out.bytes.readUInt16BE(jfifAt - 2), 16, "JFIF rebuilt as the 16-byte standard segment");
+  assert.deepEqual([out.bytes[jfifAt + 12], out.bytes[jfifAt + 13]], [0, 0], "thumbnail size zero");
+  assert.ok(out.removed.includes("thumbnail"));
+  assert.deepEqual([out.width, out.height], [64, 48]);
 });

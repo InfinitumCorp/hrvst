@@ -5,6 +5,7 @@
 // Billing is off when HRVST_BILLING=off; set that on any MIL or defense deployment.
 
 import { HrvstError } from "./domain.ts";
+import { checkSecureBase } from "./cid.ts";
 
 export const DEFAULT_REVENUE_URL = "https://infinitum-revenue.infinitumcorp.workers.dev";
 export const PRODUCT = "hrvst";
@@ -108,8 +109,16 @@ export interface RevenueClient {
   becomeBusiness(token: string, name?: string): Promise<unknown>;
 }
 
+/**
+ * REVENUE_URL as a base. Every call carries the person's Cumulus ID token, so it must be https (plain
+ * http only on this machine, for development) and carry no credentials of its own.
+ */
+export function checkRevenueUrl(raw: string): string {
+  return checkSecureBase(raw, "REVENUE_URL");
+}
+
 export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
-  const root = base.replace(/\/+$/, "");
+  const root = checkRevenueUrl(base);
   async function call<T>(path: string, token: string | null, body?: Record<string, unknown>): Promise<T> {
     let res: Response;
     try {
@@ -126,10 +135,15 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     } catch {
       throw new RevenueError("billing is unreachable right now", 502);
     }
-    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } | string };
+    // Anything but a JSON object (null, a list, a number) is treated as an empty answer, never a crash.
+    const parsed: unknown = await res.json().catch(() => ({}));
+    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as { error?: { message?: string; code?: string } | string };
     if (!res.ok) {
       const err = typeof data.error === "object" ? data.error : { message: data.error };
-      throw new RevenueError(err?.message || `billing request failed (${res.status})`, res.status >= 500 ? 502 : res.status, err?.code);
+      // HRVST already accepted the person's sign-in; a 401 from the Worker is the Worker's problem, and passing
+      // it on would make a product end the session.
+      const status = res.status >= 500 || res.status === 401 ? 502 : res.status;
+      throw new RevenueError(err?.message || `billing request failed (${res.status})`, status, err?.code);
     }
     return data as T;
   }
@@ -141,7 +155,7 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     },
     async entitlement(token) {
       const e = await call<{ products?: Entitlement[] }>("/v1/me/entitlements", token);
-      return e.products?.find((p) => p.product === PRODUCT) ?? null;
+      return (Array.isArray(e.products) ? e.products : []).find((p) => p && p.product === PRODUCT) ?? null;
     },
     checkout: (token, planId, returnUrl, quantity) =>
       call<{ url: string }>("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),

@@ -64,17 +64,54 @@ export function hasSearchMention(text) {
 
 /* ---------------- small helpers ---------------- */
 
-/** fetch with a hard timeout (a plain timer: AbortSignal.timeout's is unref'd in Node). */
-async function timed(doFetch, url, init = {}, ms = 8_000, signal) {
+/**
+ * fetch with a hard timeout (a plain timer: AbortSignal.timeout's is unref'd in Node). The deadline
+ * covers reading the body too: `read(res)` runs before the timer is cleared, so a server that sends
+ * headers and then trickles its body cannot hold the request open.
+ */
+async function timed(doFetch, url, init = {}, ms = 8_000, signal, read = (res) => res) {
   const timer = new AbortController();
   const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), ms);
   const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer.signal]) : timer.signal;
+  const expired = new Promise((_, reject) => both.addEventListener("abort", () => reject(both.reason ?? new DOMException("timed out", "TimeoutError")), { once: true }));
+  expired.catch(() => {});
   try {
-    return await doFetch(url, { ...init, signal: both });
+    const res = await Promise.race([doFetch(url, { ...init, signal: both }), expired]);
+    return await Promise.race([read(res), expired]);
   } finally {
     clearTimeout(clock);
   }
 }
+
+/** The body as text, at most `max` bytes; the rest is not read. */
+async function readCapped(res, max) {
+  if (!res.body?.getReader) return (await res.text()).slice(0, max);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    chunks.push(value);
+    if (size >= max) { await reader.cancel().catch(() => {}); break; }
+  }
+  const all = new Uint8Array(Math.min(size, max));
+  let at = 0;
+  for (const c of chunks) { const n = Math.min(c.length, all.length - at); all.set(c.subarray(0, n), at); at += n; if (at >= all.length) break; }
+  const charset = (/charset=([\w-]+)/i.exec(res.headers.get("content-type") || "") || [])[1] || "utf-8";
+  try { return new TextDecoder(charset).decode(all); } catch { return new TextDecoder().decode(all); }
+}
+
+/** Largest JSON answer read from a search engine or the answer model. */
+const MAX_API_BYTES = 4_000_000;
+/** Reads a JSON answer within the deadline and size cap: { ok, status, body } (body null when not JSON). */
+const asJson = async (res) => {
+  const text = await readCapped(res, MAX_API_BYTES);
+  let body = null;
+  try { body = JSON.parse(text); } catch {}
+  return { ok: res.ok, status: res.status, body };
+};
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", laquo: "«", raquo: "»", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©", reg: "®", trade: "™" };
 
@@ -138,21 +175,202 @@ export function isPublicUrl(raw) {
   return true;
 }
 
+/** True for an address (IPv4 or IPv6 literal) that is not on the public internet. */
+function privateAddress(ip) {
+  const a = String(ip).toLowerCase();
+  if (a.includes(":")) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+    if (mapped) return privateIPv4(mapped[1]);
+    return !/^[23][0-9a-f]{0,3}:/.test(a);
+  }
+  return privateIPv4(a);
+}
+
+let dnsLookup;
+/**
+ * On Node, look the host name up and refuse it when any address it resolves to is private, loopback
+ * or link-local (a public name pointing at 10.x or 169.254.169.254); a lookup that fails or takes over
+ * 2 s counts as refused. The crawler's own fetch on Node (createPublicOnlyFetch) checks the addresses
+ * again as it connects, which closes DNS rebinding; this early check saves a robots.txt request. Where there is no DNS module
+ * (Workers), the platform's own fetch refuses those addresses, so this answers true.
+ */
+export async function resolvesPublic(hostname) {
+  const host = String(hostname).replace(/^\[|\]$/g, "");
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return !privateAddress(host);
+  if (dnsLookup === undefined) dnsLookup = await import("node:dns").then((m) => m.promises.lookup).catch(() => null);
+  if (!dnsLookup) return true;
+  try {
+    let clock;
+    const slow = new Promise((_, reject) => { clock = setTimeout(() => reject(new Error("slow lookup")), 2_000); });
+    const found = await Promise.race([dnsLookup(host, { all: true, verbatim: true }), slow]).finally(() => clearTimeout(clock));
+    return found.length > 0 && found.every((r) => !privateAddress(r.address));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On Node: a fetch for pages that checks the address at the moment it connects, so a name that resolves to
+ * a public address for the check and a private one for the fetch (DNS rebinding) is still refused. Every
+ * address the name resolves to must pass `allow`; IP literals are checked before connecting. No redirects
+ * are followed and no compression is asked for. Returns a web Response, like fetch.
+ */
+export function createPublicOnlyFetch({ lookup: lookupImpl, allow = (ip) => !privateAddress(ip) } = {}) {
+  let mods;
+  return async function publicOnlyFetch(url, init = {}) {
+    mods ??= await Promise.all([import("node:http"), import("node:https"), import("node:dns"), import("node:stream")]);
+    const [http, https, dns, stream] = mods;
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") throw new TypeError("only http and https");
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    if ((/^[\d.]+$/.test(host) || host.includes(":")) && !allow(host)) throw new Error("refused: not a public address");
+    const resolve = lookupImpl ?? dns.lookup;
+    const lookup = (name, options, callback) => {
+      resolve(name, { ...options, all: true, verbatim: true }, (error, found) => {
+        if (error) return callback(error);
+        const list = Array.isArray(found) ? found : [{ address: found, family: options?.family || 4 }];
+        if (!list.length || !list.every((a) => allow(a.address))) {
+          return callback(Object.assign(new Error(`refused: ${name} resolves to a non-public address`), { code: "ENOTPUBLIC" }));
+        }
+        if (options?.all) callback(null, list);
+        else callback(null, list[0].address, list[0].family);
+      });
+    };
+    const headers = { ...(init.headers ?? {}), "accept-encoding": "identity" };
+    return await new Promise((done, fail) => {
+      const req = (u.protocol === "https:" ? https : http).request(u, { method: init.method ?? "GET", headers, signal: init.signal, lookup }, (res) => {
+        try {
+          const out = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) for (const one of v) out.append(k, one);
+            else if (v !== undefined) out.set(k, String(v));
+          }
+          const status = res.statusCode ?? 0;
+          const empty = status === 204 || status === 304 || init.method === "HEAD";
+          if (empty) res.resume();
+          done(new Response(empty ? null : stream.Readable.toWeb(res), { status, headers: out }));
+        } catch (error) {
+          res.destroy();
+          fail(error);
+        }
+      });
+      req.on("error", fail);
+      req.end();
+    });
+  };
+}
+
+/** True where pages should be fetched with createPublicOnlyFetch: Node, not a Worker. */
+const onNode = typeof globalThis.process?.versions?.node === "string" && globalThis.navigator?.userAgent !== "Cloudflare-Workers";
+
 /** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
+/** ASCII lower case only, so every index still lines up with the original text. */
+const asciiLower = (s) => s.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+
+/**
+ * Elements `<name ...>...</name>` for the given names, earliest first and not overlapping, as the lazy
+ * regex `<(names)\b[\s\S]*?<\/\1\s*>` would find them, but in linear time: where a closing tag is
+ * looked for is remembered per name, so a page of unclosed "<script>" tags is not rescanned from each one.
+ * Calls `each(start, innerStart, innerEnd, end)`; stops early when it returns false.
+ */
+function eachElement(src, lower, names, each) {
+  const open = new RegExp(`<(${names.join("|")})\\b`, "gi");
+  const closer = new Map(); // name -> { from, at }: the first valid closing tag at or after `from` (-1: none)
+  const closeFrom = (name, from) => {
+    const known = closer.get(name);
+    if (known && from >= known.from && (known.at === -1 || known.at >= from)) return known.at;
+    let at = from;
+    for (;;) {
+      at = lower.indexOf(`</${name}`, at);
+      if (at < 0) break;
+      const rest = /^\s*>/.exec(lower.slice(at + 2 + name.length, at + 2 + name.length + 64));
+      if (rest) break;
+      at += 2 + name.length;
+    }
+    closer.set(name, { from, at });
+    return at;
+  };
+  let m;
+  while ((m = open.exec(src))) {
+    const name = m[1].toLowerCase();
+    const close = closeFrom(name, m.index + 1 + name.length);
+    if (close < 0) continue;
+    const end = lower.indexOf(">", close) + 1;
+    const innerStart = lower.indexOf(">", m.index) + 1;
+    if (each(m.index, Math.min(innerStart || close, close), close, end) === false) return;
+    open.lastIndex = end;
+  }
+}
+
+/** The text with every such element replaced by a space. */
+function cutElements(src, names) {
+  const lower = asciiLower(src);
+  let out = "";
+  let at = 0;
+  eachElement(src, lower, names, (start, _a, _b, end) => {
+    out += src.slice(at, start) + " ";
+    at = end;
+  });
+  return out + src.slice(at);
+}
+
+/** The inside of the first such element, or null. */
+function firstInner(src, names) {
+  let inner = null;
+  eachElement(src, asciiLower(src), names, (_s, innerStart, innerEnd) => {
+    inner = src.slice(innerStart, innerEnd);
+    return false;
+  });
+  return inner;
+}
+
+/** HTML comments replaced by a space; an unclosed one is left as it is. */
+function cutComments(src) {
+  let out = "";
+  let at = 0;
+  for (;;) {
+    const start = src.indexOf("<!--", at);
+    if (start < 0) break;
+    const end = src.indexOf("-->", start + 4);
+    if (end < 0) break;
+    out += src.slice(at, start) + " ";
+    at = end + 3;
+  }
+  return out + src.slice(at);
+}
+
+/** The text up to and including its last ">": past that, no "<...>" pattern can match. */
+const headTo = (s) => s.slice(0, s.lastIndexOf(">") + 1);
+
+/**
+ * Applies `fn` to the text up to its last ">" and keeps the rest as it is. A "<[^>]*>" search over text
+ * with no ">" after it retries from every "<" to the end (quadratic); cut there, each try stops at the
+ * next ">" and the result is the same.
+ */
+const upToLastGt = (s, fn) => {
+  const cut = s.lastIndexOf(">") + 1;
+  return fn(s.slice(0, cut)) + s.slice(cut);
+};
+
+/**
+ * Title, description and readable text of a page. Every step is linear in the page's length: tag
+ * internals stop at the next "<", and elements are found with remembered closing positions, so a
+ * hostile page (1.5 MB of "<" or of unclosed "<script>") cannot stall the server.
+ */
 export function extractText(html) {
   const src = String(html);
-  const title = clean((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(src) || [])[1] || "");
-  const description = clean((/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(src) || /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i.exec(src) || [])[1] || "");
-  let body = src
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|form|select|button)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  const main = /<(article|main)\b[^>]*>([\s\S]*?)<\/\1\s*>/i.exec(body);
-  if (main && clean(main[2]).length > 400) body = main[2];
-  else body = body.replace(/<(nav|header|footer|aside)\b[\s\S]*?<\/\1\s*>/gi, " ");
+  const title = clean(firstInner(src, ["title"]) || "");
+  // Meta tags, each up to its own ">" as before; only text up to the last ">" can hold one.
+  const metas = headTo(src).match(/<meta\b[^>]*>/gi) || [];
+  const pick = (re) => { for (const tag of metas) { const m = re.exec(tag); if (m) return m[1]; } return ""; };
+  const description = clean(pick(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i) || pick(/<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i));
+  let body = cutElements(cutComments(src), ["script", "style", "noscript", "svg", "template", "iframe", "canvas", "form", "select", "button"]);
+  const main = firstInner(body, ["article", "main"]);
+  if (main !== null && clean(main).length > 400) body = main;
+  else body = cutElements(body, ["nav", "header", "footer", "aside"]);
   const text = decodeEntities(
-    body
-      .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")
-      .replace(/<[^>]*>/g, " "),
+    upToLastGt(upToLastGt(body, (head) => head.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")), (head) =>
+      head.replace(/<[^>]*>/g, " ")),
   )
     .replace(/[ \t\f\v\r]+/g, " ")
     .replace(/\n\s*/g, "\n")
@@ -272,24 +490,31 @@ export function parseRobots(txt, agents = ["InfinitumSearch"]) {
   return { group: "none", allow: [], disallow: [] };
 }
 
-/** Google's RobotsMatchStrategy::Matches: "*" is a wildcard, a final "$" anchors the end. Linear in path length. */
+/**
+ * Google's RobotsMatchStrategy::Matches: "*" is a wildcard, a final "$" anchors the end. Done as a
+ * greedy segment match: the text before the first "*" is a prefix, and each later piece is found at its
+ * earliest place after the last (the earliest is always the best choice for what follows). Unlike a
+ * set of positions, a hostile "*a*a*a..." pattern cannot make this slow.
+ */
 export function robotsPatternMatches(path, pattern) {
-  let pos = [0];
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (ch === "$" && i === pattern.length - 1) return pos[pos.length - 1] === path.length;
-    if (ch === "*") {
-      const from = pos[0];
-      pos = [];
-      for (let p = from; p <= path.length; p++) pos.push(p);
-    } else {
-      const next = [];
-      for (const p of pos) if (p < path.length && path[p] === ch) next.push(p + 1);
-      if (!next.length) return false;
-      pos = next;
-    }
+  const anchored = pattern.endsWith("$");
+  const pieces = (anchored ? pattern.slice(0, -1) : pattern).split("*");
+  const first = pieces[0];
+  if (!path.startsWith(first)) return false;
+  if (pieces.length === 1) return !anchored || path.length === first.length;
+  let at = first.length;
+  const last = pieces.length - 1;
+  for (let k = 1; k < last; k++) {
+    const piece = pieces[k];
+    if (!piece) continue;
+    const found = path.indexOf(piece, at);
+    if (found < 0) return false;
+    at = found + piece.length;
   }
-  return true;
+  const tail = pieces[last];
+  if (!anchored) return path.indexOf(tail, at) >= 0;
+  // Anchored: the last piece must end the path, after everything matched so far.
+  return path.length - tail.length >= at && path.endsWith(tail);
 }
 
 /** Google's GetPathParamsQuery: the path, params and query of a URL (no fragment), always starting with "/". */
@@ -323,65 +548,81 @@ export function robotsAllows(rules, path) {
  * Fetches one page for a search: public URLs only (every redirect re-checked), robots.txt
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
-export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT } = {}) {
-  const doFetch = fetchImpl ?? globalThis.fetch;
+const ALLOW_ALL = Object.freeze({ allow: [], disallow: [] });
+const DISALLOW_ALL = Object.freeze({ allow: [], disallow: ["/"] });
+/** How long robots.txt rules are kept (RFC 9309 section 2.4: no more than 24 hours). */
+const ROBOTS_KEEP_MS = 24 * 60 * 60_000;
+/** How long a robots.txt that could not be read keeps the site off limits before asking again. */
+const ROBOTS_RETRY_MS = 10 * 60_000;
+
+export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, clock } = {}) {
+  // On Node, pages are fetched with the address checked at connect time (closes DNS rebinding).
+  const doFetch = fetchImpl ?? (onNode ? createPublicOnlyFetch() : globalThis.fetch);
   const robotsCache = new Map();
+  const now = typeof clock === "function" ? clock : () => Date.now();
 
+  // RFC 9309 section 2.3.1: a robots.txt that is missing (4xx) allows everything; one that cannot be
+  // read because of a server error (5xx, 429) or a network failure means "assume complete disallow".
+  // Rules are kept for 24 hours (section 2.4); a failure only for 10 minutes, so a short outage does
+  // not shut a site out for long.
   async function rulesFor(origin, signal) {
-    if (!robots) return { allow: [], disallow: [] };
-    if (robotsCache.has(origin)) return robotsCache.get(origin);
-    let rules = { allow: [], disallow: [] };
+    if (!robots) return ALLOW_ALL;
+    const cached = robotsCache.get(origin);
+    if (cached && cached.until > now()) return cached.rules;
+    let rules = ALLOW_ALL;
+    let keep = ROBOTS_KEEP_MS;
     try {
-      const r = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "follow" }, 2_500, signal);
-      if (r.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
-    } catch {}
-    if (robotsCache.size > 500) robotsCache.clear();
-    robotsCache.set(origin, rules);
-    return rules;
-  }
-
-  async function readCapped(res) {
-    if (!res.body?.getReader) return (await res.text()).slice(0, MAX_PAGE_BYTES);
-    const reader = res.body.getReader();
-    const chunks = [];
-    let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      chunks.push(value);
-      if (size >= MAX_PAGE_BYTES) { await reader.cancel().catch(() => {}); break; }
+      // No redirects: a robots.txt that redirects is treated as absent, so it cannot point the crawler inward.
+      const got = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal, async (r) => {
+        if (r.status >= 500 || r.status === 429) { await r.body?.cancel?.().catch(() => {}); return { failed: true }; }
+        if (!r.ok || !/text\/plain/i.test(r.headers.get("content-type") || "text/plain")) { await r.body?.cancel?.().catch(() => {}); return null; }
+        return { text: await readCapped(r, 200_000) };
+      });
+      if (got?.failed) { rules = DISALLOW_ALL; keep = ROBOTS_RETRY_MS; }
+      else if (got) rules = parseRobots(got.text);
+    } catch {
+      // Unreachable: disallow, and ask again soon. A search that was cancelled learned nothing about
+      // the site, so nothing is remembered.
+      if (signal?.aborted) return DISALLOW_ALL;
+      rules = DISALLOW_ALL;
+      keep = ROBOTS_RETRY_MS;
     }
-    const all = new Uint8Array(Math.min(size, MAX_PAGE_BYTES));
-    let at = 0;
-    for (const c of chunks) { const n = Math.min(c.length, all.length - at); all.set(c.subarray(0, n), at); at += n; if (at >= all.length) break; }
-    const charset = (/charset=([\w-]+)/i.exec(res.headers.get("content-type") || "") || [])[1] || "utf-8";
-    try { return new TextDecoder(charset).decode(all); } catch { return new TextDecoder().decode(all); }
+    if (robotsCache.size >= 500) {
+      for (const [key, entry] of robotsCache) if (entry.until <= now()) robotsCache.delete(key);
+      while (robotsCache.size >= 500) robotsCache.delete(robotsCache.keys().next().value);
+    }
+    robotsCache.delete(origin);
+    robotsCache.set(origin, { rules, until: now() + keep });
+    return rules;
   }
 
   return async function crawl(url, { signal } = {}) {
     let current = url;
     for (let hop = 0; hop < 4; hop++) {
-      if (!isPublicUrl(current)) return null;
+      if (!isPublicUrl(current) || !(await resolvesPublic(new URL(current).hostname))) return null;
       const u = new URL(current);
       if (!robotsAllows(await rulesFor(u.origin, signal), u.pathname + u.search)) return null;
-      let res;
+      let got;
       try {
-        res = await timed(doFetch, current, { headers: { "user-agent": userAgent, accept: "text/html,text/plain;q=0.9,*/*;q=0.1", "accept-language": "en,ru;q=0.8,*;q=0.5" }, redirect: "manual" }, timeoutMs, signal);
+        got = await timed(doFetch, current, { headers: { "user-agent": userAgent, accept: "text/html,text/plain;q=0.9,*/*;q=0.1", "accept-language": "en,ru;q=0.8,*;q=0.5" }, redirect: "manual" }, timeoutMs, signal, async (res) => {
+          if (res.status >= 300 && res.status < 400) {
+            await res.body?.cancel?.().catch(() => {});
+            return { next: res.headers.get("location") };
+          }
+          const type = res.headers.get("content-type") || "";
+          if (!res.ok || !/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
+          return { type, raw: await readCapped(res, MAX_PAGE_BYTES) };
+        });
       } catch {
         return null;
       }
-      if (res.status >= 300 && res.status < 400) {
-        const next = res.headers.get("location");
-        await res.body?.cancel?.().catch(() => {});
-        if (!next) return null;
-        current = new URL(next, current).toString();
+      if (!got) return null;
+      if ("next" in got) {
+        if (!got.next) return null;
+        current = new URL(got.next, current).toString();
         continue;
       }
-      if (!res.ok) return null;
-      const type = res.headers.get("content-type") || "";
-      if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
-      const raw = await readCapped(res);
+      const { type, raw } = got;
       const page = /text\/plain/i.test(type) ? { title: "", description: "", text: raw.replace(/\s+\n/g, "\n").trim() } : extractText(raw);
       return { url: current, title: page.title, description: page.description, text: page.text.slice(0, MAX_PAGE_TEXT) };
     }
@@ -400,9 +641,9 @@ export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
     async search(query, { language, signal } = {}) {
       const q = new URLSearchParams({ q: query, format: "json", safesearch: "1" });
       if (language) q.set("language", language);
-      const res = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal);
+      const res = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal, asJson);
       if (!res.ok) throw new SearchError(`SearXNG returned ${res.status}`, 502);
-      const body = await res.json();
+      const body = res.body ?? {};
       return (body.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.content) }));
     },
   };
@@ -437,10 +678,10 @@ export function yandexEngine({ apiKey, folderId, fetch: fetchImpl, timeoutMs = 8
           responseFormat: "FORMAT_XML",
           groupSpec: { groupMode: "GROUP_MODE_DEEP", groupsOnPage: "10", docsInGroup: "1" },
         }),
-      }, timeoutMs, signal);
+      }, timeoutMs, signal, asJson);
       if (res.status === 401 || res.status === 403) throw new SearchError("Yandex Search refused the API key.", 502);
       if (!res.ok) throw new SearchError(`Yandex Search returned ${res.status}`, 502);
-      const body = await res.json();
+      const body = res.body ?? {};
       const raw = body.rawData ? new TextDecoder().decode(Uint8Array.from(atob(body.rawData), (c) => c.charCodeAt(0))) : "";
       return parseYandexXml(raw);
     },
@@ -455,9 +696,9 @@ export function braveEngine({ apiKey, fetch: fetchImpl, timeoutMs = 8_000 }) {
     async search(query, { language, signal } = {}) {
       const q = new URLSearchParams({ q: query, count: "10", safesearch: "moderate" });
       if (language) q.set("search_lang", language.slice(0, 2));
-      const res = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal);
+      const res = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal, asJson);
       if (!res.ok) throw new SearchError(`Brave Search returned ${res.status}`, 502);
-      const body = await res.json();
+      const body = res.body ?? {};
       return (body.web?.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.description) }));
     },
   };
@@ -476,12 +717,12 @@ export function openAiChat({ baseUrl, apiKey, model = "auto", fetch: fetchImpl, 
         method: "POST",
         headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 1200, stream: false }),
-      }, timeoutMs, signal);
+      }, timeoutMs, signal, asJson);
     } catch {
       throw new SearchError("Couldn't reach the answer model.", 502);
     }
     if (!res.ok) throw new SearchError(`The answer model returned ${res.status}.`, 502);
-    const body = await res.json().catch(() => null);
+    const body = res.body;
     const c = body?.choices?.[0]?.message?.content;
     return typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join("") : "";
   };
@@ -692,8 +933,18 @@ export function enginesFromEnv(env = globalThis.process?.env ?? {}, { fetch } = 
 }
 
 /** The answer model from the environment: AI_BASE_URL first, then OmniRoute; null when neither is set. */
+/** The answer model's base URL carries its API key: https only, except on this machine (OmniRoute runs locally). */
+function checkModelUrl(raw, name) {
+  const u = new URL(raw);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error(`${name} must use https`);
+  return raw;
+}
+
 export function chatFromEnv(env = globalThis.process?.env ?? {}, { fetch } = {}) {
   if (env.SEARCH_ANSWERS === "off") return null;
+  if (env.AI_BASE_URL) checkModelUrl(env.AI_BASE_URL, "AI_BASE_URL");
+  else if (env.OMNIROUTE_BASE_URL) checkModelUrl(env.OMNIROUTE_BASE_URL, "OMNIROUTE_BASE_URL");
   if (env.AI_BASE_URL) return openAiChat({ baseUrl: env.AI_BASE_URL, apiKey: env.AI_API_KEY, model: env.SEARCH_MODEL || env.AI_MODEL || "auto", fetch });
   if (env.OMNIROUTE_BASE_URL || env.OMNIROUTE_API_KEY) {
     return openAiChat({ baseUrl: env.OMNIROUTE_BASE_URL || "http://localhost:20128/v1", apiKey: env.OMNIROUTE_API_KEY, model: env.SEARCH_MODEL || env.OMNIROUTE_SMART_MODEL || "auto", fetch });

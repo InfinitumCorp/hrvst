@@ -1,0 +1,10 @@
+# Keep text files LF in every checkout, including Windows machines with core.autocrlf=true.
+# The admob and mobile tests compare generated blocks byte for byte, so CRLF checkouts fail them.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jar binary
+*.keystore binary
+*.aab binary
+*.apk binary
+*.xcprivacy text eol=lf

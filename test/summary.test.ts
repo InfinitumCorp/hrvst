@@ -19,7 +19,9 @@ test("summarise: medians, ranges and counts; figures only for fields enough pack
   const sum = summarise("queue", ps);
   assert.deepEqual([sum.packets, sum.contributors], [5, 3]);
   const people = sum.fields.find((f) => f.key === "people")!;
-  assert.deepEqual([people.answered, people.median, people.min, people.max], [5, 7, 3, 14]);
+  // Per person p0 4, p1 8, p2 14: the lowest and highest person are left out (8, 8), then kept on the
+  // right side of the median (7), so neither 3 nor 14 shows.
+  assert.deepEqual([people.answered, people.median, people.min, people.max], [5, 7, 7, 8]);
   const wait = sum.fields.find((f) => f.key === "waitMinutes")!;
   assert.deepEqual(wait, { key: "waitMinutes", kind: "number", answered: 2 }, "two answers: no figures");
 
@@ -56,10 +58,12 @@ test("the offer is free and figure-less; buying needs 5 packets from 3 people an
   assert.equal(priceCredits, 24);
   assert.equal(summary.fields.find((f) => f.key === "people")!.median, 7);
   assert.equal(s.balance("cid:buyer"), 1000 - 24);
-  const per = Math.floor((24 - Math.round(24 * 0.15)) / 6);
-  assert.deepEqual([s.balance("cid:ann") - before.ann, s.balance("cid:bob") - before.bob, s.balance("cid:cat") - before.cat], [3 * per, 2 * per, per]);
+  // 24 credits: the platform keeps round(15%) = 4, and all 20 left go to contributors, about 20/6 per packet.
+  const gains = [s.balance("cid:ann") - before.ann, s.balance("cid:bob") - before.bob, s.balance("cid:cat") - before.cat];
+  assert.equal(gains[0]! + gains[1]! + gains[2]!, 20);
+  for (const [gain, packets] of [[gains[0]!, 3], [gains[1]!, 2], [gains[2]!, 1]] as const) assert.ok(gain >= 3 * packets && gain <= 4 * packets);
   const line = s.snapshotFor("cid:ann").activity!.find((a: { kind: string }) => a.kind === "summary_sold")!;
-  assert.equal(line.credits, 3 * per);
+  assert.equal(line.credits, gains[0]);
   assert.ok(!JSON.stringify(line).includes("cid:buyer"));
 
   assert.equal(s.summaryOffer({ category: "queue", q: "pharmacy" }).packets, 1, "the market search narrows it");

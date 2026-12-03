@@ -63,10 +63,50 @@ export function formatForecast(prediction) {
   return lines.join("\n");
 }
 
+/** Deadline for one request to Conjure, reading the reply included. */
+const CALL_TIMEOUT_MS = 30_000;
+/** Largest reply read from Conjure. */
+const MAX_REPLY_BYTES = 1_000_000;
+
+async function readCapped(res, max) {
+  if (!res.body?.getReader) return (await res.text()).slice(0, max);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new ConjureApiError("Conjure's reply is too large", 502);
+    }
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  return new TextDecoder().decode(all);
+}
+
 const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const t = setTimeout(resolve, ms);
   signal?.addEventListener("abort", () => { clearTimeout(t); reject(signal.reason ?? new Error("aborted")); }, { once: true });
 });
+
+/** CONJURE_URL as a base: https only (http only on this machine), since the product key goes with every call. */
+function checkConjureUrl(raw) {
+  let u;
+  try {
+    u = new URL(String(raw));
+  } catch {
+    throw new Error("CONJURE_URL is not a valid URL");
+  }
+  const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error("CONJURE_URL must use https");
+  if (u.username || u.password) throw new Error("Put the product key in CONJURE_PRODUCT_KEY, not in CONJURE_URL");
+  return u.origin + u.pathname.replace(/\/+$/, "");
+}
 
 /**
  * @param {{ url: string, key: string, fetch?: typeof fetch, timeoutMs?: number, pollMs?: number }} options
@@ -74,19 +114,31 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, timeoutMs = 300_000, pollMs = 1500 } = {}) {
   if (!url) throw new Error("createConjure: url is required (CONJURE_URL)");
   if (!key) throw new Error("createConjure: key is required (CONJURE_PRODUCT_KEY)");
-  const base = String(url).replace(/\/+$/, "");
+  const base = checkConjureUrl(url);
 
   async function call(method, path, body, signal) {
-    const res = await fetchImpl(`${base}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal,
-    });
-    const text = await res.text();
+    // Each request has its own deadline (reading the body included) and a size cap, so a stalled or
+    // runaway Conjure cannot hold a person's request open or fill memory.
+    const timer = AbortSignal.timeout(CALL_TIMEOUT_MS);
+    const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer]) : timer;
+    let res, text;
+    try {
+      res = await fetchImpl(`${base}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: both,
+      });
+      text = await readCapped(res, MAX_REPLY_BYTES);
+    } catch (error) {
+      if (signal?.aborted || error instanceof ConjureApiError) throw error;
+      throw new ConjureApiError("Conjure is unreachable right now", 502);
+    }
     let data;
-    try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
-    if (!res.ok) throw new ConjureApiError(data?.error || `Conjure API ${res.status}`, res.status, data);
+    try { data = text ? JSON.parse(text) : null; } catch { data = { error: text.slice(0, 300) }; }
+    // Conjure refusing the product key is the product's setup, not the person's sign-in: never a 401 to them.
+    if (res.status === 401 || res.status === 403) throw new ConjureApiError("Conjure refused this product's key", 502, data);
+    if (!res.ok) throw new ConjureApiError(String(data?.error || `Conjure API ${res.status}`).slice(0, 300), res.status, data);
     return data;
   }
 
@@ -239,5 +291,12 @@ export function conjureFromEnv(env = globalThis.process?.env ?? {}) {
 
 /** createConjureRoutes from CONJURE_URL + CONJURE_PRODUCT_KEY. Answers 503 until both are set. */
 export function conjureRoutesFromEnv(env = globalThis.process?.env ?? {}, options = {}) {
-  return createConjureRoutes({ conjure: conjureFromEnv(env), secret: env.CONJURE_PRODUCT_KEY || "conjure-not-configured", ...options });
+  // A bad setting turns @conjure off (503) rather than taking the product down.
+  let conjure = null;
+  try {
+    conjure = conjureFromEnv(env);
+  } catch (err) {
+    globalThis.console?.warn?.(`Conjure is off: ${err.message}`);
+  }
+  return createConjureRoutes({ conjure, secret: env.CONJURE_PRODUCT_KEY || "conjure-not-configured", ...options });
 }
