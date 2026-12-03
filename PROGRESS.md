@@ -759,3 +759,10 @@ No product code changed in this pass; it re-checks the branch from a fresh sessi
 - **Android gate.** `npx cap sync android` ok; `./gradlew assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (21s, up-to-date tasks reused). Installed `app-debug.apk` on device 14840705AJ005129 (`install -r`: Success), launched the app: process running, logcat 0 `FATAL EXCEPTION`.
 - **Privacy and platform checks.** `PrivacyInfo.xcprivacy` present with the required-reason APIs; `ITSAppUsesNonExemptEncryption` is `false`; `NSUserTrackingUsageDescription` set; `mobile/admob.json` still Google TEST ids (`"test": true`); UMP consent is requested before ads in `src/app/ads.js`.
 - **Still open, needs William.** HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Play credentials; Android signing keystore; public HRVST host; Cumulus ID issuer redeploy and the `provider=` hint in infinitum-nexus `packages/cid`.
+
+## Capacitor critical advisory fix (3 Dec 2026)
+
+- `npm audit --omit=dev` in `mobile/` reported two critical advisories (GHSA-rvm3-566m-v7fv) on `@capacitor/android` and `@capacitor/ios` 8.3.7 (affected range `>=8.3.5 <8.4.3`).
+- Bumped `@capacitor/android`, `@capacitor/ios`, `@capacitor/core` and `@capacitor/cli` to `8.4.3` (same major, no code change). `mobile` audit now reports 0 vulnerabilities; root audit 0.
+- Android gate on 8.4.3: `npx cap sync android`, `./gradlew assembleDebug testDebugUnitTest` BUILD SUCCESSFUL; debug APK installed on device 14840705AJ005129, app launched (pid present), logcat `FATAL EXCEPTION` count 0.
+- Root: `npm run typecheck`, `npm run lint`, `npm test` green.
