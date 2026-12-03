@@ -628,6 +628,7 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 ### Thirty-second pass (3 Dec 2026)
 
 - Fresh-session audit against the required list (catalog, sessions/journeys, adoption, experiments, errors/perf, search/navigation, attribution, devices, buffering/retry/dedup, reports/export) and STORE-LAUNCH-RULES: no unimplemented item found; no Cognito references remain. Re-verified: typecheck clean, JS lint clean, 412/412 tests; no code changed, so no Android rebuild (device 14840705AJ005129 still attached).
+- Thirty-third pass (3 Dec 2026): re-verified from a fresh session. Typecheck clean, JS lint clean, 412/412 tests; no Cognito/Amplify references outside the history log; branch in sync with origin. No code changed, so no Android rebuild this pass. Open items still William's: consent-gate decision for store review, production AdMob/Apple/Play credentials, public HRVST host.
 - Open items remain William's: consent gate decision for store review, production AdMob/Apple/Play credentials, public HRVST host.
 
 ### Known limits (not changed)
