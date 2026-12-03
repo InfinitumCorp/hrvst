@@ -14,7 +14,8 @@ import { purchasesCsv } from "./export-csv.ts";
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
-import { searchRoutesFromEnv } from "./search/search.mjs";
+import { searchRoutesFromEnv, chatFromEnv } from "./search/search.mjs";
+import { aiChain } from "./ai/providers.mjs";
 import { createCidVerifier, type CidProfile } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
@@ -249,7 +250,8 @@ export function createHrvstServer(
   const openclaw = openClawRoutesFromEnv(process.env, { prefix: "/v1/openclaw", product: "hrvst" });
   // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
   // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
-  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
+  // Answers go to Google's free Gemini tier first when GEMINI_API_KEY is set, then the existing AI_BASE_URL / OmniRoute.
+  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search", chat: aiChain(process.env, [chatFromEnv(process.env)]) });
   // The web app: GET / and /app/*, signed in with Cumulus ID in the browser.
   const web = createWebApp();
   // Once a minute: retire expired packets, lapse overdue missions and post repeating missions that fell
