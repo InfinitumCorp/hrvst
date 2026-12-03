@@ -349,3 +349,10 @@ With both switches on, HRVST reads `data/geoip.dat` and `data/geosite.dat`, logs
 Proof of perspective is a SHA-256 chain over owner, capture time, raw digest, and the filtered observation. Raw media is not stored.
 
 This is the civilian product. It does not sell observations from restricted places, and it does not task military systems.
+
+## Google free AI models
+
+Search answers (`/v1/search`) use Google's Gemini API free tier first when `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set on the server. The key is a Google AI Studio key on the theinfinitumcorp@gmail.com project; it never goes to a client. The model is chosen automatically ("auto/best") from Google's model list, cached about 6 hours. On 429, 403, 404, 5xx or timeout the next ranked Google model is tried, then the existing `AI_BASE_URL` / OmniRoute chain. `GEMINI_SMART_MODEL`, `GEMINI_FAST_MODEL` and `GEMINI_MODELS_JSON` override the choice. Code: `src/ai/google.mjs`.
+
+- Google's Gemini API does not serve Russia. Nothing is proxied; a "User location is not supported" reply is treated as a fail-over and Google is skipped for an hour.
+- Never send end-to-end-encrypted content or keys to a model. On the free tier Google may use prompts to improve its products.
