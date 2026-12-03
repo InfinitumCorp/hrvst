@@ -625,6 +625,11 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 - **Open feat/cursor branches reviewed, nothing to bring in.** `feat/hrvst-forever-admin-usage` (forever admin, usage checkpoints) is already covered by this branch (`src/usage.ts` checkpoints, `test/forever-admin.test.ts`); `feat/hrvst-full-build` and `cursor/always-on-user-file-collection-7925` are older divergent lines that would delete newer work. Not merged.
 - Re-verified from a clean tree: typecheck clean, JS lint clean, 412/412 tests. No code changed, so no Android rebuild this pass.
 
+### Thirty-second pass (3 Dec 2026)
+
+- Fresh-session audit against the required list (catalog, sessions/journeys, adoption, experiments, errors/perf, search/navigation, attribution, devices, buffering/retry/dedup, reports/export) and STORE-LAUNCH-RULES: no unimplemented item found; no Cognito references remain. Re-verified: typecheck clean, JS lint clean, 412/412 tests; no code changed, so no Android rebuild (device 14840705AJ005129 still attached).
+- Open items remain William's: consent gate decision for store review, production AdMob/Apple/Play credentials, public HRVST host.
+
 ### Known limits (not changed)
 
 - **Sign-out sends the token in a URL** (`/api/id/end?token=`), which is the Cumulus ID issuer's own
