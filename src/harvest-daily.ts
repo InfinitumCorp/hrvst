@@ -138,3 +138,65 @@ export function loadDaily(raw: unknown): DailyState {
   }
   return out;
 }
+
+/** Anomaly detection: a day that breaks the recent baseline for one app. */
+export const ANOMALY_BASELINE_DAYS = 14;
+export const ANOMALY_MIN_BASELINE = 7;
+export const ANOMALY_Z = 3;
+export const ANOMALY_MIN_EVENTS = 50;
+
+export interface Anomaly {
+  day: string;
+  kind: "spike" | "drop" | "name_spike";
+  name?: string;
+  events: number;
+  baseline: number;
+  z: number;
+}
+
+function meanSd(xs: number[]): { mean: number; sd: number } {
+  const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+  const variance = xs.reduce((a, b) => a + (b - mean) ** 2, 0) / xs.length;
+  return { mean, sd: Math.sqrt(variance) };
+}
+
+/**
+ * Flag days in the last `days` that break the preceding ANOMALY_BASELINE_DAYS of stored (not suppressed)
+ * rollups: a whole-app spike or drop in events, and a spike in one event name. A day needs at least
+ * ANOMALY_MIN_BASELINE baseline days, ANOMALY_Z standard deviations away, and ANOMALY_MIN_EVENTS events,
+ * so small noise is not reported. Only rollups are read, so nothing here names a person.
+ */
+export function anomalies(state: DailyState, app: string, days: number, now = Date.now()): Anomaly[] {
+  const stored = state[app] ?? {};
+  const sorted = Object.keys(stored).filter((d) => !stored[d]!.suppressed).sort();
+  const out: Anomaly[] = [];
+  const firstDay = dayOf(now - days * DAY);
+  for (const day of sorted) {
+    if (day < firstDay) continue;
+    const idx = sorted.indexOf(day);
+    const base = sorted.slice(Math.max(0, idx - ANOMALY_BASELINE_DAYS), idx).filter((d) => {
+      // Only consecutive history counts: a gap of more than a few days is not a baseline.
+      return (Date.parse(day) - Date.parse(d)) / DAY <= ANOMALY_BASELINE_DAYS + 2;
+    });
+    if (base.length < ANOMALY_MIN_BASELINE) continue;
+    const rollup = stored[day]!;
+    const totals = meanSd(base.map((d) => stored[d]!.events));
+    const z = totals.sd > 0 ? (rollup.events - totals.mean) / totals.sd : rollup.events > totals.mean ? Infinity : 0;
+    if (rollup.events >= ANOMALY_MIN_EVENTS && rollup.events > totals.mean && z >= ANOMALY_Z && rollup.events >= 2 * totals.mean) {
+      out.push({ day, kind: "spike", events: rollup.events, baseline: Math.round(totals.mean), z: Math.round(z * 10) / 10 });
+    } else if (totals.mean >= ANOMALY_MIN_EVENTS && rollup.events < totals.mean && totals.sd > 0 && (totals.mean - rollup.events) / totals.sd >= ANOMALY_Z && rollup.events * 2 <= totals.mean) {
+      out.push({ day, kind: "drop", events: rollup.events, baseline: Math.round(totals.mean), z: Math.round(((rollup.events - totals.mean) / totals.sd) * 10) / 10 });
+    }
+    const names = new Set(Object.keys(rollup.names));
+    for (const name of names) {
+      const series = base.map((d) => stored[d]!.names[name]?.events ?? 0);
+      const v = rollup.names[name]!.events;
+      const m = meanSd(series);
+      const nz = m.sd > 0 ? (v - m.mean) / m.sd : v > m.mean ? Infinity : 0;
+      if (v >= ANOMALY_MIN_EVENTS && v >= 2 * m.mean && nz >= ANOMALY_Z) {
+        out.push({ day, kind: "name_spike", name, events: v, baseline: Math.round(m.mean), z: Math.round(nz * 10) / 10 });
+      }
+    }
+  }
+  return out.sort((a, b) => b.day.localeCompare(a.day) || (a.name ?? "").localeCompare(b.name ?? ""));
+}

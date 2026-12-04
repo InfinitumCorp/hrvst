@@ -6,6 +6,8 @@ Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merg
 
 ### Added in the 4 Dec build round
 
+- **Usage anomaly detection.** `GET /v1/harvest/anomalies?app=&days=` (service only) flags days that break the recent 14-day baseline for an app: a whole-app spike or drop in events, and a spike in one event name. A day needs at least 7 baseline days, 3 standard deviations, and 50 events, so noise is not reported. It reads the daily rollups only, so nothing names a person. Covered by `test/harvest-anomaly.test.ts` (6 cases).
+
 - **Usage privacy lint.** `lintProps` in `src/usage.ts` keeps the same property rules as before and reports every dropped property with a reason (bad key, identity key, over limit, too precise, too long, digits, private data, empty, not scalar, too many). `cleanProps` uses the same rules. Covered by `test/usage-prop-lint.test.ts`.
 
 ### What HRVST does
