@@ -892,3 +892,11 @@ No product code changed in this pass.
 - **Cognito (STORE-LAUNCH-RULES §0).** Tracked files: only the two guard tests and the release notes that record its removal. No `.scratch` or `mobile/android` build output is tracked.
 - **Harvest coverage check.** Sessionization (`src/harvest.ts`), daily rollups (`src/harvest-daily.ts`), cohorts, funnels, retention, experiments, crash/ANR and vitals fields, and UTM/referrer attribution all have source and tests in place.
 - **Open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob IDs; Apple and Google Play credentials and the Android signing keystore; the Cumulus ID issuer redeploy and the `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`.
+
+## Build round: 4 Dec 2026 (Claude Code, Europe/Moscow)
+
+- **Checks before the change.** Typecheck clean, JS lint clean, `npm test` 435/435. Cognito still absent from shipped code (guard tests in `test/sign-in-providers.test.ts`).
+- **Feature: usage privacy lint.** `lintProps` in `src/usage.ts` returns the kept properties and a reason for each dropped one. `cleanProps` now delegates to it, so the kept output is unchanged. Tests in `test/usage-prop-lint.test.ts` (8 cases), registered in `npm test`.
+- **Checks after the change.** Typecheck clean, JS lint clean, `npm test` 443/443.
+- **Not done in this round:** Android gate (no device run this round, no Android code changed); the larger items in the brief (schema registry, per-app quotas, usage dashboards, data export API, anomaly detection, batch retry on the server side) remain open. The collector already retries with a 30 s delay and dedups by event id.
+- **Still needs William:** the HRVST always-on collection consent gate (§5), production AdMob IDs (Google TEST IDs in use), Apple and Google Play credentials, the Android signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=` hint.

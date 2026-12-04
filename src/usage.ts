@@ -136,30 +136,94 @@ function minute(ms: number): string {
   return new Date(Math.floor(ms / 60_000) * 60_000).toISOString();
 }
 
+/** Why a property was dropped by the privacy lint. */
+export type PropDropReason =
+  | "bad-key"
+  | "identity-key"
+  | "over-limit"
+  | "not-scalar"
+  | "number-too-precise"
+  | "text-too-long"
+  | "contains-digits"
+  | "contains-private-data"
+  | "empty"
+  | "too-many";
+
+export interface PropLint {
+  kept: UsageProps;
+  dropped: Array<{ key: string; reason: PropDropReason }>;
+}
+
+/**
+ * Privacy lint for event properties. Keeps only small, harmless scalars and reports every drop with a reason,
+ * so a client can see why a property never arrived. cleanProps uses the same rules and returns only `kept`.
+ */
+export function lintProps(raw: unknown): PropLint {
+  const kept: UsageProps = {};
+  const dropped: PropLint["dropped"] = [];
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { kept, dropped };
+  let count = 0;
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= MAX_PROPS) {
+      dropped.push({ key, reason: "too-many" });
+      continue;
+    }
+    if (!PROP_KEY.test(key)) {
+      dropped.push({ key, reason: "bad-key" });
+      continue;
+    }
+    if (blockedKey(key)) {
+      dropped.push({ key, reason: "identity-key" });
+      continue;
+    }
+    if (typeof value === "boolean") kept[key] = value;
+    else if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        dropped.push({ key, reason: "not-scalar" });
+        continue;
+      }
+      // Same rule as text: 5+ digits could be a phone or an id; more than 2 decimals could be a coordinate.
+      if (Math.abs(value) >= 10_000) {
+        dropped.push({ key, reason: "over-limit" });
+        continue;
+      }
+      if (Math.round(value * 100) !== value * 100) {
+        dropped.push({ key, reason: "number-too-precise" });
+        continue;
+      }
+      kept[key] = value;
+    } else if (typeof value === "string") {
+      if (value.length > MAX_PROP_TEXT) {
+        dropped.push({ key, reason: "text-too-long" });
+        continue;
+      }
+      if (/\d{5,}/.test(value)) {
+        dropped.push({ key, reason: "contains-digits" });
+        continue;
+      }
+      const { text, redactions } = privacyFilter(value);
+      if (redactions.length) {
+        dropped.push({ key, reason: "contains-private-data" });
+        continue;
+      }
+      if (!text) {
+        dropped.push({ key, reason: "empty" });
+        continue;
+      }
+      kept[key] = text;
+    } else {
+      dropped.push({ key, reason: "not-scalar" });
+      continue;
+    }
+    count++;
+  }
+  return { kept, dropped };
+}
+
 /** Keep only small, harmless properties. Returns undefined when nothing is left. */
 export function cleanProps(raw: unknown): UsageProps | undefined {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
-  const out: UsageProps = {};
-  let kept = 0;
-  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (kept >= MAX_PROPS) break;
-    if (!PROP_KEY.test(key)) continue;
-    if (blockedKey(key)) continue;
-    if (typeof value === "boolean") out[key] = value;
-    else if (typeof value === "number" && Number.isFinite(value)) {
-      // Same rule as text: 5+ digits could be a phone or an id; more than 2 decimals could be a coordinate.
-      if (Math.abs(value) >= 10_000 || Math.round(value * 100) !== value * 100) continue;
-      out[key] = value;
-    }
-    else if (typeof value === "string") {
-      if (value.length > MAX_PROP_TEXT || /\d{5,}/.test(value)) continue;
-      const { text, redactions } = privacyFilter(value);
-      if (redactions.length || !text) continue;
-      out[key] = text;
-    } else continue;
-    kept++;
-  }
-  return kept ? out : undefined;
+  const { kept } = lintProps(raw);
+  return Object.keys(kept).length ? kept : undefined;
 }
 
 /** Client event ids remembered per person to drop a retried batch's repeats (memory only). */

@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 4 Dec build round
+
+- **Usage privacy lint.** `lintProps` in `src/usage.ts` keeps the same property rules as before and reports every dropped property with a reason (bad key, identity key, over limit, too precise, too long, digits, private data, empty, not scalar, too many). `cleanProps` uses the same rules. Covered by `test/usage-prop-lint.test.ts`.
+
 ### What HRVST does
 
 - **Silo**: capture, refine (opt-in for restricted places), keep, list, delete, and report a fault to Architect.
