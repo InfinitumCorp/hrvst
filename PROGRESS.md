@@ -915,3 +915,13 @@ No product code changed in this pass.
 - **Checks.** `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` 452 pass, 0 fail, 0 cancelled.
 - **Android gate (William, 2 Dec 2026).** `npx cap sync android` ok. `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (32 s). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); `am start` launched `com.infinitumcorp.hrvst/.MainActivity`, pid 10741 after 8 s; logcat `FATAL EXCEPTION` 0, `ANR in` 0. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
 - **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.
+
+
+## Build round: 5 Dec 2026, collector retry backoff (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Feature: batch retry with backoff.** The usage collector (`src/collector/hrvst-usage.js`) now waits 30 s after the first failed send or consent request, doubling after each further failure in a row up to 15 minutes, with ±20% jitter. A success resets the count. `retryDelay` is exposed on `window.HRVSTUsage`.
+- **Bug fixed in the same change.** A scheduled flush never cleared its timer handle when it fired, so after one retry no later failure could schedule another. A new `arm()` helper clears the handle when the flush runs.
+- **Tests.** `test/collector-backoff.test.ts` (4 cases: the delay curve and cap, doubling retries that really send, reset after success, consent retry window), registered in `npm test`.
+- **Checks.** `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` 456 pass, 0 fail, 0 cancelled.
+- **Android gate (William, 2 Dec 2026).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); `am start` launched `com.infinitumcorp.hrvst/.MainActivity`, pid 12119 after 8 s; logcat `FATAL EXCEPTION` 0, `ANR in` 0. No APK, keystore or signing key committed.
+- **Store rules status (STORE-LAUNCH-RULES.md).** Section 0 (Cognito removed, guarded by `test/sign-in-providers.test.ts`), sections 1 to 4 are implemented in code. Still open and needs William: the always-on collection consent gate (section 5), the Cumulus ID provider hint and issuer redeploy in infinitum-nexus, production AdMob ids, Apple and Google Play credentials and signing.

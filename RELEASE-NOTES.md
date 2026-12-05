@@ -54,3 +54,5 @@ Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merg
 
 - `npm run typecheck`, `npm run lint`, `npm test`: see `PROGRESS.md` for the latest counts.
 - Android: `assembleDebug`, `testDebugUnitTest`, `bundleRelease` run per `PROGRESS.md`.
+
+- Usage collector: failed sends and consent requests now back off (30 s, doubling to 15 min, with jitter), and a scheduled retry can arm the next one. Tests: `test/collector-backoff.test.ts`.

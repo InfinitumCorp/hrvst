@@ -35,9 +35,19 @@
   const BLOCKED_INSIDE = BLOCKED_WORDS.filter((w) => w.length >= 4);
   const blocked = (key) => key.split("_").some((w) => BLOCKED_WORDS.includes(w)) || BLOCKED_INSIDE.some((w) => key.includes(w));
   const FLUSH_MS = 15_000;
-  // After a failed send or record request, wait this long before trying again.
+  // After a failed send or record request, wait before trying again: 30 seconds, doubling after each further
+  // failure in a row up to 15 minutes, with ±20% jitter so many open pages do not retry in step. A success
+  // starts the count again.
   const RETRY_MS = 30_000;
+  const RETRY_MAX_MS = 15 * 60_000;
   const FLUSH_AT = 20;
+
+  /** The wait after `failures` failures in a row (1 = the first failure). `random` returns 0 to 1. */
+  function retryDelay(failures, random = Math.random) {
+    const doublings = Math.min(Math.max(0, failures - 1), 20);
+    const base = Math.min(RETRY_MS * 2 ** doublings, RETRY_MAX_MS);
+    return Math.round(base * (0.8 + random() * 0.4));
+  }
 
   /** 20 random characters for the server's duplicate check (not tied to the person or the device). */
   function eventId() {
@@ -82,6 +92,7 @@
     const app = String(options.app || "");
     const endpoint = String(options.endpoint || "").replace(/\/+$/, "");
     const token = typeof options.token === "function" ? options.token : () => null;
+    const random = typeof options.random === "function" ? options.random : Math.random;
     let queue = [];
     let timer = null;
     let ensuring = null;
@@ -170,7 +181,17 @@
       return res.json();
     }
 
-    let sendFailedAt = 0;
+    /** Failed sends in a row, and the time before which a send is not tried again. */
+    let sendFailures = 0;
+    let sendRetryAt = 0;
+    /** One flush at a time is scheduled; the handle is cleared when it fires, so the next failure can arm another. */
+    function arm(ms) {
+      if (timer) return;
+      timer = setTimeout(() => {
+        timer = null;
+        flush(false);
+      }, ms);
+    }
     function flush(keepalive) {
       clearTimeout(timer);
       timer = null;
@@ -183,18 +204,21 @@
       persist();
       call("/events", { app, events }, keepalive).then(() => {
         inflight.delete(events);
-        sendFailedAt = 0;
+        sendFailures = 0;
+        sendRetryAt = 0;
         persist();
       }, (error) => {
         inflight.delete(events);
         // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
         // goes back to the front and is tried again later, still at most 100 waiting.
         if (error && (error.status === 400 || error.status === 413)) return persist();
-        sendFailedAt = Date.now();
+        sendFailures++;
+        const wait = retryDelay(sendFailures, random);
+        sendRetryAt = Date.now() + wait;
         queue.unshift(...events);
         if (queue.length > 100) queue.splice(100);
         persist();
-        if (!timer) timer = setTimeout(() => flush(false), RETRY_MS);
+        arm(wait);
       });
     }
 
@@ -216,20 +240,24 @@
      * Create the collection record for this product. Safe to call on launch with no UI.
      * init already does that once a Cumulus ID token is present.
      */
-    let failedAt = 0;
+    let enableFailures = 0;
+    let enableRetryAt = 0;
     function enable() {
       if (!token()) return Promise.resolve(false);
       // After a failure, wait before asking again, instead of one request per tracked action.
-      if (!ensuring && Date.now() - failedAt < RETRY_MS) return Promise.reject(new Error("HRVST: retrying later"));
+      if (!ensuring && Date.now() < enableRetryAt) return Promise.reject(new Error("HRVST: retrying later"));
       if (!ensuring) {
         ensuring = call("/consents", { app })
           .then(() => {
+            enableFailures = 0;
+            enableRetryAt = 0;
             flush(false);
             return true;
           })
           .catch((error) => {
             ensuring = null;
-            failedAt = Date.now();
+            enableFailures++;
+            enableRetryAt = Date.now() + retryDelay(enableFailures, random);
             throw error;
           });
       }
@@ -246,8 +274,8 @@
       if (!token()) return;
       enable().catch(() => {});
       // While sends are failing, a full queue waits for the retry instead of sending on every action.
-      if (queue.length >= FLUSH_AT && Date.now() - sendFailedAt >= RETRY_MS) flush(false);
-      else if (!timer) timer = setTimeout(() => flush(false), FLUSH_MS);
+      if (queue.length >= FLUSH_AT && Date.now() >= sendRetryAt) flush(false);
+      else arm(FLUSH_MS);
     }
 
     // Closing with nothing sendable (signed out, or a send already failing) still keeps what waits.
@@ -420,5 +448,5 @@
     return { track, enable, clear, isEnabled: () => !!token(), screen, search, searchClick, feature, exposure, convert, assign, error, timing, campaign };
   }
 
-  window.HRVSTUsage = { init };
+  window.HRVSTUsage = { init, retryDelay };
 })();
