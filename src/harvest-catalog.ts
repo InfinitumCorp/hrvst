@@ -129,6 +129,14 @@ export function catalog(): Array<Omit<CatalogEntry, "props"> & { props: Record<s
   }));
 }
 
+/** One catalog entry by name (`search.submit` or `search.submit:v1`), in the same shape as `catalog()`; null when unknown. */
+export function catalogEntry(name: string): ReturnType<typeof catalog>[number] | null {
+  const { base, version } = parseName(name);
+  const entry = BY_KEY.get(`${base}:v${version}`);
+  if (!entry) return null;
+  return catalog().find((c) => c.name === entry.name && c.version === entry.version) ?? null;
+}
+
 /** Split `search.submit:v2` into its base and version; a bare name is version 1. */
 export function parseName(name: string): { base: string; version: number } {
   const m = /^(.*):v(\d{1,3})$/.exec(name);

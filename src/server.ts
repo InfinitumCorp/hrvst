@@ -18,7 +18,7 @@ import { searchRoutesFromEnv } from "./search/search.mjs";
 import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, signInProviders, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, checkBatch, COHORT_MIN_PEOPLE, USAGE_APP_DAILY_EVENTS, USAGE_BATCH, USAGE_EVENTS_PER_PERSON, USAGE_PERSON_EVENTS_PER_MINUTE, USAGE_RETENTION_DAYS } from "./usage.ts";
-import { catalog, RESERVED } from "./harvest-catalog.ts";
+import { catalog, catalogEntry, RESERVED } from "./harvest-catalog.ts";
 import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv, usageEventsCsv } from "./export-csv.ts";
 import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
@@ -813,7 +813,14 @@ export function createHrvstServer(
       // creates the collection record by sending events. A service token cannot collect for them.
       // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
       // The event catalog: the typed, versioned schemas products send. Anyone signed in (or a service) may read it.
-      if (resource === "usage" && id === "catalog" && !action && req.method === "GET") return json(res, 200, { reserved: RESERVED, events: catalog() });
+      if (resource === "usage" && id === "catalog" && !action && req.method === "GET") {
+        // `?event=search.submit` (or `:v1`) returns that one schema, so a product can check its own event without the whole catalog.
+        const event = url.searchParams.get("event");
+        if (event === null) return json(res, 200, { reserved: RESERVED, events: catalog() });
+        const one = catalogEntry(event);
+        if (!one) throw new HrvstError("unknown event", 404);
+        return json(res, 200, { reserved: RESERVED, event: one });
+      }
 
       // Harvest analytics for Infinitum's own services: aggregate reports over people's usage, never a list of
       // people. Every row covers at least REPORT_MIN_PEOPLE people; smaller rows are left out.

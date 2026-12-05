@@ -1019,3 +1019,12 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **Tests.** `test/harvest-policy.test.ts` (1 case over HTTP: a person gets 403, the service gets the exact numbers, raw keep is 30 days), registered in `npm test`.
 - **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 481 of 481.
 - **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. No Android code changed. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 28593); logcat 0 `FATAL EXCEPTION`, 0 `ANR in`.
+
+## Build round: 5 Dec 2026, event schema lookup (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Checks before the change.** Typecheck exit 0, lint exit 0, `npm test` 481 of 481. Cognito absent from shipped source (guard tests only). AdMob on Google TEST ids only (`mobile/admob.json`, `"test": true`).
+- **Feature: one event's schema.** `GET /v1/usage/catalog?event=` returns one catalog entry by bare or versioned name (`catalogEntry` in `src/harvest-catalog.ts`); unknown names and versions are `404`. The full catalog is unchanged without the parameter.
+- **Tests.** `test/catalog-lookup.test.ts` (2 cases: lookup by name and version, HTTP 200/404 and the unchanged full catalog), registered in `npm test`.
+- **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 483 of 483.
+- **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (26 s). No Android code changed; the shell loads the server. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 30496); logcat 0 `FATAL EXCEPTION`, 0 `ANR in`.
+- **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.

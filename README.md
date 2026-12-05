@@ -312,7 +312,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 | POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
 | GET | `/v1/usage/journeys?app=&days=` | the person's own sessions for one app (30-minute gap), step by step, latest 100 |
 | POST | `/v1/usage/assign` | `{ app, experiment, variants, weights? }`: a stable variant for this person (hash, nothing stored); the exposure is recorded. Collector: `assign(experiment, variants)` (control when signed out or offline) |
-| GET | `/v1/usage/catalog` | the event catalog: typed, versioned schemas for the standard harvest events |
+| GET | `/v1/usage/catalog` | the event catalog: typed, versioned schemas for the standard harvest events; `?event=search.submit` (or `:v1`) returns one schema, `404` if unknown |
 
 These calls take a person's Cumulus ID token. The service token cannot collect for them.
 
