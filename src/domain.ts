@@ -44,6 +44,7 @@ import {
   type FactValue,
 } from "./types.ts";
 import { CHECKLISTS } from "./checklists.ts";
+import { getMasterKey, openValue, sealValue } from "./atrest.ts";
 import {
   SUMMARY_MAX_PACKETS,
   SUMMARY_MIN_PACKETS,
@@ -1568,27 +1569,56 @@ export class HrvstBackend {
     return result();
   }
 
-  /** Everything needed to rebuild the store, including the proof-chain tip. */
+  /**
+   * Everything needed to rebuild the store, including the proof-chain tip.
+   * Sensitive fields (capture notes, packet observations, mission answers, photo bytes,
+   * usage events) are sealed here with inf512-v1 when a master key is configured; see
+   * atrest.ts. In memory they stay plaintext — this is the write path of the migration:
+   * any value still plaintext is sealed by this call on every save.
+   */
   toJSON(): StoredState {
-    const photos = [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type, data: p.bytes.toString("base64") }));
-    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales, photos };
+    const key = getMasterKey();
+    const photos = [...this.photos].map(([captureId, p]) => ({
+      captureId,
+      type: p.type,
+      data: sealValue(key, "photo", captureId, p.bytes.toString("base64")),
+    }));
+    // Sealed COPIES: snapshot() hands out the live records, and sealing must never
+    // mutate them — the store stays plaintext in memory across any number of saves.
+    const board = this.snapshot();
+    return {
+      version: 1,
+      ...board,
+      captures: board.captures.map((c) => ({ ...c, note: sealValue(key, "capture-note", c.id, c.note) })),
+      packets: board.packets.map((p) => ({ ...p, observation: sealValue(key, "packet-observation", p.id, p.observation) })),
+      missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(key, m.id, m.answers) } : m)),
+      chainTip: this.chainTip,
+      usage: key ? sealedUsage(key, this.usage.toJSON()) : this.usage.toJSON(),
+      cohortSales: this.cohortSales,
+      photos,
+    };
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
     if (state.version !== 1) throw new Error(`unknown HRVST data version ${String(state.version)}`);
+    const key = getMasterKey();
     const store = new HrvstBackend();
     store.balances = new Map(Object.entries(state.balances));
-    store.captures = new Map(state.captures.map((c) => [c.id, c]));
-    store.packets = new Map(state.packets.map((p) => [p.id, p]));
-    store.missions = new Map(state.missions.map((m) => [m.id, m]));
+    // Values without the "inf5:" marker are legacy plaintext from before inf512-v1; they
+    // load unchanged and are sealed on the next save (migration on read).
+    store.captures = new Map(state.captures.map((c) => [c.id, { ...c, note: openValue(key, "capture-note", c.id, c.note) }]));
+    store.packets = new Map(state.packets.map((p) => [p.id, { ...p, observation: openValue(key, "packet-observation", p.id, p.observation) }]));
+    store.missions = new Map(state.missions.map((m) => [m.id, openedMission(key, m)]));
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
     store.signals = state.signals;
     store.activity = state.activity ?? [];
-    store.usage = UsageLedger.fromJSON(state.usage);
+    store.usage = UsageLedger.fromJSON(openedUsage(key, state.usage));
     store.cohortSales = state.cohortSales ?? [];
-    store.photos = new Map((state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(p.data, "base64") }]));
+    store.photos = new Map(
+      (state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64") }]),
+    );
     store.chainTip = state.chainTip;
     return store;
   }
@@ -1623,12 +1653,54 @@ export class HrvstBackend {
   }
 }
 
+/**
+ * Mission answers, usage events and photo bytes are stored as one sealed string each: the
+ * whole blob goes into a single GCM envelope bound to the mission's, person's or capture's id.
+ */
+function sealedAnswers(key: Uint8Array | null, missionId: string, answers: Record<string, Answer>): Record<string, Answer> {
+  return { __inf5: sealValue(key, "mission-answers", missionId, JSON.stringify(answers)) } as unknown as Record<string, Answer>;
+}
+
+function openedMission(key: Uint8Array | null, m: Mission): Mission {
+  if (!m.answers) return m;
+  const raw = (m.answers as { __inf5?: string }).__inf5;
+  // No marker: answers written before inf512-v1, already plain objects.
+  if (!raw) return m;
+  return { ...m, answers: JSON.parse(openValue(key, "mission-answers", m.id, raw)) as Record<string, Answer> };
+}
+
+/** On disk a person's usage events hold either a sealed envelope or, before inf512-v1, the plain array. */
+export type StoredUsage = { consents: UsageState["consents"]; events: Record<string, string | UsageEvent[]> };
+
+function sealedUsage(key: Uint8Array, usage: UsageState): StoredUsage {
+  // Each person's events are their own envelope; consents are not sensitive (app ids + times).
+  return {
+    consents: usage.consents,
+    events: Object.fromEntries(Object.entries(usage.events).map(([cid, events]) => [cid, sealValue(key, "usage-events", cid, JSON.stringify(events))])),
+  };
+}
+
+function openedUsage(key: Uint8Array | null, usage: UsageState | StoredUsage | undefined): UsageState | undefined {
+  if (!usage) return usage;
+  const events: Record<string, UsageEvent[]> = {};
+  for (const [cid, value] of Object.entries(usage.events)) {
+    // A plain array is legacy data from before inf512-v1; a string is a sealed envelope.
+    events[cid] = typeof value === "string" ? (JSON.parse(openValue(key, "usage-events", cid, value)) as UsageEvent[]) : value;
+  }
+  return { consents: usage.consents, events };
+}
+
 /** Files written before the activity feed have no `activity`; they load with an empty one. */
+/**
+ * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
+ * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
+ * key is configured; without one (or before inf512-v1) they are plaintext.
+ */
 export type StoredState = Omit<Board, "activity"> & {
   activity?: Activity[];
-  usage?: UsageState;
+  usage?: StoredUsage;
   cohortSales?: Array<{ buyer: string; app: string; at: string }>;
-  /** Photo files by capture, base64. Files written before photos have none. */
+  /** Photo files by capture, base64 (sealed when a master key is configured). Files written before photos have none. */
   photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   version: 1;
   chainTip: string | null;
