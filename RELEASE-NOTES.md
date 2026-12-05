@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 5 Dec build round (daily quota status)
+
+- **Today's quota use per app.** `GET /v1/harvest/quota` (service only) lists each app's accepted events today against the daily limit, with the percent used. Counts only. Tests: `test/usage-quota-status.test.ts` (2 cases).
+
 ### Added in the 5 Dec build round (usage events CSV)
 
 - **One app's usage as CSV.** `GET /v1/usage/export.csv?app=` gives the person's kept events for that app as a spreadsheet, one row per event. Same scope as the JSON export; formula-looking cells are escaped. Tests: `test/usage-export-csv.test.ts` (4 cases).

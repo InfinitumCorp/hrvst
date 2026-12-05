@@ -822,6 +822,8 @@ export function createHrvstServer(
         if (req.method !== "GET") throw new HrvstError("not found", 404);
         if (!id) return json(res, 200, { reports: REPORTS, minPeople: REPORT_MIN_PEOPLE, apps: store.usage.apps() });
         if (id === "ingest" && !action) return json(res, 200, store.usage.ingest());
+        // Today's use of each app's daily quota (counts only; a product team reads this before a limit bites).
+        if (id === "quota" && !action) return json(res, 200, { day: new Date().toISOString().slice(0, 10), apps: store.usage.quotaStatus() });
         // Usage dashboard: every app side by side, this window against the one before (rollups only, no person named).
         if (id === "dashboard" && !action) {
           const days = Number(url.searchParams.get("days") ?? 30);

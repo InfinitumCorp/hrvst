@@ -278,6 +278,22 @@ export class UsageLedger {
     this.appDailyLimit = appDailyLimit;
   }
 
+  /** Today's accepted events per app against the daily quota (memory only, no person named). */
+  quotaStatus(now = Date.now()): Array<{ app: string; day: string; used: number; limit: number; percent: number; perPersonPerMinute: number }> {
+    const day = new Date(now).toISOString().slice(0, 10);
+    return [...this.quotaBy]
+      .filter(([, q]) => q.day === day)
+      .map(([app, q]) => ({
+        app,
+        day,
+        used: q.used,
+        limit: this.appDailyLimit,
+        percent: this.appDailyLimit > 0 ? Math.min(100, Math.round((q.used / this.appDailyLimit) * 1000) / 10) : 100,
+        perPersonPerMinute: USAGE_PERSON_EVENTS_PER_MINUTE,
+      }))
+      .sort((a, b) => a.app.localeCompare(b.app));
+  }
+
   /** What ingestion has taken and refused per app since start: for monitoring a product's collector. */
   ingest(): Array<{ app: string; batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }> {
     return [...this.ingestBy].map(([app, s]) => ({ app, ...s, rejected: { ...s.rejected } })).sort((a, b) => a.app.localeCompare(b.app));
