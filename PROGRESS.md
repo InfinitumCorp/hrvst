@@ -967,3 +967,11 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **AdMob.** `mobile/admob.json` still carries Google's TEST ids only (`"test": true`, app `ca-app-pub-3940256099942544~…`). No production or sister-product unit is in the repo.
 - **Android gate.** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: `BUILD SUCCESSFUL` (27 s). Lint is not configured for the Capacitor shell. Installed `app-debug.apk` on device 14840705AJ005129 (`adb install -r`: Success). Launched `com.infinitumcorp.hrvst` (pid 22858 running). Logcat: 0 `FATAL EXCEPTION`, 0 `ANR in`. The focused window at check time was the notification shade, not `MainActivity`, so the first screen was not visually confirmed in this round. No APK, keystore or signing key committed.
 - **Still needs William** (see `_WILLIAM-6H-QUEUE.md`, not changed here): consent-gate decision for HRVST always-on collection (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID issuer redeploy (live `/api/auth/providers` still lists Cognito and has no Apple); the `provider=google|apple` authorize hint in infinitum-nexus `packages/cid`.
+
+## Build round: 5 Dec 2026, Android gate (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- Baseline: `npm run typecheck`, `npm run lint`, `npm test` (470 of 470 pass). Cognito is absent from shipped source; only the guard tests name it.
+- AdMob: `npm run admob -- check` passes. `mobile/admob.json` holds Google TEST ids only (`test: true`).
+- Android gate on `mobile/android`: `assembleDebug testDebugUnitTest` BUILD SUCCESSFUL; `lintDebug` passes.
+- Device 14840705AJ005129: debug APK installed (`install -r`), launched via monkey, `logcat -d` shows 0 `FATAL EXCEPTION`.
+- Store-review consent gate: HRVST always-on collection still needs a consent gate for store review (STORE-LAUNCH-RULES section 5). Not changed this round, pending William's decision.
