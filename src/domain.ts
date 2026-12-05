@@ -473,15 +473,17 @@ export class HrvstBackend {
     if (!owner || !note) throw new HrvstError("owner and note are required");
     bounded(owner, LIMITS.id, "owner");
     if (note.length > 2000) throw new HrvstError("note is too long");
+    const placeLabel = bounded(input.placeLabel, LIMITS.label, "placeLabel") || "unspecified";
     const capture: Capture = {
       id: nid("cap"),
       owner,
       note,
-      placeLabel: bounded(input.placeLabel, LIMITS.label, "placeLabel") || "unspecified",
+      placeLabel,
       placeClass: input.placeClass,
       mediaKind: input.mediaKind ?? "glasses",
       capturedAt: iso(),
-      rawDigest: sha256(`${owner}|${note}|${input.placeLabel}`),
+      // Over the trimmed values actually kept, so the same capture twice digests the same.
+      rawDigest: sha256(`${owner}|${note}|${placeLabel}`),
       status: "captured",
       redactions: [],
       ...details(input),
@@ -629,7 +631,9 @@ export class HrvstBackend {
     rows.forEach((row, n) => {
       const line = n + 1;
       if ("error" in row) return void result.errors.push({ row: line, error: row.error });
-      const digest = sha256(`${who}|${String(row.note ?? "").trim()}|${row.placeLabel}`);
+      // The same rule capture() digests by: trimmed note and place label, with the label
+      // it would keep when the column is missing.
+      const digest = sha256(`${who}|${String(row.note ?? "").trim()}|${String(row.placeLabel ?? "").trim().slice(0, LIMITS.label) || "unspecified"}`);
       if (seen.has(digest)) return void result.duplicates.push(line);
       try {
         const capture = this.capture({ ...row, owner: who });
@@ -1482,8 +1486,9 @@ export class HrvstBackend {
   }
 
   /**
-   * Erase a person's data: every capture and packet (as delete does), every open mission they posted
-   * (reward refunded), and every mission they claimed but did not finish (given back). Credits, licences
+   * Erase a person's data: every capture and packet (as delete does), every mission they posted that is
+   * still open (reward refunded) or waiting on their decision (submission turned down, reward refunded),
+   * and every mission they claimed but did not finish, submitted or not (given back). Credits, licences
    * already sold and the ledger stay: they are other people's purchases and the money record.
    */
   eraseAccount(cid: string): { captures: number; packets: number; missionsCancelled: number; missionsReleased: number } {
@@ -1509,8 +1514,19 @@ export class HrvstBackend {
       if (mission.buyer === cid && mission.status === "open") {
         this.cancelMission(mission.id);
         missionsCancelled++;
-      } else if (mission.claimer === cid && mission.status === "claimed") {
-        this.releaseMission(mission.id);
+      } else if (mission.buyer === cid && mission.status === "submitted") {
+        // The only one who could accept or turn the submission down is gone; refund the held reward.
+        if (mission.escrowed) {
+          this.credit(ESCROW, -mission.rewardCredits, `refund ${mission.id}`);
+          this.credit(cid, mission.rewardCredits, `refund ${mission.id}`);
+        }
+        if (mission.claimer) this.notify(mission.claimer, "claim_cancelled", mission.title, { missionId: mission.id });
+        mission.status = "cancelled";
+        missionsCancelled++;
+      } else if (mission.claimer === cid && (mission.status === "claimed" || mission.status === "submitted")) {
+        // Their work (submitted or not) goes back; the buyer must not pay for an emptied packet.
+        this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+        this.reopen(mission);
         missionsReleased++;
       }
     }

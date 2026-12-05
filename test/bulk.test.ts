@@ -50,6 +50,26 @@ test("an import adds good rows, reports bad ones and skips what is already there
   assert.equal(s.importCaptures("cid:b", [{ note: "Already here.", placeLabel: "Park", placeClass: "field" }]).imported, 1, "duplicates are per owner");
 });
 
+test("an import matches earlier captures whatever whitespace or a missing place label came with", () => {
+  const s = new HrvstBackend();
+  s.capture({ owner: "cid:a", note: "Queue by door.", placeLabel: " Park ", placeClass: "field" });
+  const first = s.importCaptures("cid:a", [
+    { note: "Queue by door.", placeLabel: "Park", placeClass: "field" },
+    { note: "No label given.", placeLabel: "", placeClass: "street" as const },
+  ]);
+  // The stored form is what counts: " Park " was kept as "Park", and no label as "unspecified".
+  assert.deepEqual(first.duplicates, [1], "the padded label still matches");
+  assert.deepEqual(first.imported, 1);
+  s.capture({ owner: "cid:a", note: "No label given.", placeLabel: "", placeClass: "street" });
+  const onceMore = s.importCaptures("cid:a", [
+    { note: "No label given.", placeLabel: "", placeClass: "street" as const },
+    { note: "No label given.", placeLabel: "", placeClass: "street" as const },
+    { note: "Queue by door.", placeLabel: "  Park  ", placeClass: "field" },
+  ]);
+  assert.deepEqual(onceMore.duplicates, [1, 2, 3], "missing label column and extra whitespace dedupe");
+  assert.deepEqual(onceMore.imported, 0);
+});
+
 test("with refine, each new capture is filtered into a packet; restricted places stay on the device", () => {
   const s = new HrvstBackend();
   const result = s.importCaptures(
