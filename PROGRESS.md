@@ -1028,3 +1028,12 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 483 of 483.
 - **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (26 s). No Android code changed; the shell loads the server. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 30496); logcat 0 `FATAL EXCEPTION`, 0 `ANR in`.
 - **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.
+
+## Build round: 5 Dec 2026, verification and Android gate (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Checks.** Typecheck exit 0, lint exit 0, `npm test` 483 of 483 in this worktree. A fresh clone of `feat/hrvst-8h-claude-build` (`npm ci`, typecheck, `npm test`) also gives 483 of 483, so the branch builds from a clean checkout.
+- **Store rules, section 0 (Cognito).** No Cognito in tracked source, config, dependencies or docs; only the two guard tests (`test/sign-in-providers.test.ts`, `test/account-delete-in-app.test.ts`) name it, to prove it is not offered.
+- **CI.** All three jobs use `runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}`, and the workflow cancels superseded runs (`cancel-in-progress`). No scheduled workflows.
+- **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (27 s). No Android code changed. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 31177); logcat 0 `FATAL EXCEPTION`, 0 `ANR in`. No lint task is configured for the Capacitor shell.
+- **No feature change this round.** The open items below need William's decision or credentials, so none were changed in code.
+- **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint (the live issuer still lists Cognito and has no Apple).
