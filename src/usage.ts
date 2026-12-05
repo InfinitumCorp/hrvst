@@ -25,6 +25,10 @@ export const USAGE_BATCH = 100;
 /** Accepted events one product (app id) may store per UTC day, across all people. Beyond it a batch keeps only what fits. */
 export const USAGE_APP_DAILY_EVENTS = 500_000;
 const QUOTA_APPS = 500;
+/** Accepted events one person may send for one app in any one minute (a runaway loop in a product). */
+export const USAGE_PERSON_EVENTS_PER_MINUTE = 600;
+/** Person-and-app pairs tracked for the per-minute cap (memory only; the oldest is forgotten first). */
+const PERSON_RATE_KEYS = 10_000;
 /** A summary needs at least this many events before it can become a packet. */
 export const USAGE_MIN_EVENTS = 20;
 
@@ -265,6 +269,9 @@ export class UsageLedger {
   /** Accepted events per app for the current UTC day (memory only; reset when the day changes). */
   private quotaBy = new Map<string, { day: string; used: number }>();
 
+  /** Accepted events per person and app in the current minute (memory only). */
+  private rateBy = new Map<string, { start: number; used: number }>();
+
   private readonly appDailyLimit: number;
 
   constructor(appDailyLimit = USAGE_APP_DAILY_EVENTS) {
@@ -424,11 +431,18 @@ export class UsageLedger {
     const rejected: Record<string, number> = {};
     const day = new Date(now).toISOString().slice(0, 10);
     const quota = this.quotaBy.get(app)?.day === day ? this.quotaBy.get(app)! : { day, used: 0 };
+    const rateKey = `${app}/${cid}`;
+    const minuteStart = now - (now % 60_000);
+    const rate = this.rateBy.get(rateKey)?.start === minuteStart ? this.rateBy.get(rateKey)! : { start: minuteStart, used: 0 };
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
       if (quota.used >= this.appDailyLimit) {
         rejected.app_quota = (rejected.app_quota ?? 0) + 1;
+        continue;
+      }
+      if (rate.used >= USAGE_PERSON_EVENTS_PER_MINUTE) {
+        rejected.person_rate = (rejected.person_rate ?? 0) + 1;
         continue;
       }
       // Catalogued events are checked against their schema; anything else takes the generic filter.
@@ -447,6 +461,11 @@ export class UsageLedger {
       events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
       accepted++;
       quota.used++;
+      rate.used++;
+    }
+    if (rate.used) {
+      if (!this.rateBy.has(rateKey) && this.rateBy.size >= PERSON_RATE_KEYS) this.rateBy.delete(this.rateBy.keys().next().value!);
+      this.rateBy.set(rateKey, rate);
     }
     if (accepted) {
       if (!this.quotaBy.has(app) && this.quotaBy.size >= QUOTA_APPS) this.quotaBy.delete([...this.quotaBy.keys()][0]!);

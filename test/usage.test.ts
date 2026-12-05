@@ -73,7 +73,8 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.deepEqual(u.events("cid:ada").map((e) => e.at), ["2026-11-28T11:58:00.000Z", ...Array(3).fill("2026-11-28T12:00:00.000Z")]);
   assert.throws(() => u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH + 1).fill({ name: "x" }), now), /at most/);
   assert.throws(() => u.record("cid:ada", "cumulus-notes", "x", now), /list/);
-  for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now);
+  // One minute apart: the per-person cap (USAGE_PERSON_EVENTS_PER_MINUTE) is a separate limit, tested elsewhere.
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now + i * 60_000);
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
 });
 
@@ -84,7 +85,7 @@ test("one busy app cannot push another app's usage out of the user file", () => 
   // VEIL sends a little, early; HRVST then fills the rest and keeps going.
   u.record("cid:ada", "veil", Array.from({ length: 50 }, (_, i) => ({ name: "connect", at: at(600 - i) })), now);
   for (let i = 0; i < 60; i++) {
-    u.record("cid:ada", "hrvst", Array.from({ length: USAGE_BATCH }, (_, j) => ({ name: "tab.silo", at: at(500 - (i * USAGE_BATCH + j) / 20) })), now);
+    u.record("cid:ada", "hrvst", Array.from({ length: USAGE_BATCH }, (_, j) => ({ name: "tab.silo", at: at(500 - (i * USAGE_BATCH + j) / 20) })), now + i * 60_000);
   }
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
   assert.equal(u.events("cid:ada", "veil").length, 50, "the small app keeps everything");
@@ -96,8 +97,8 @@ test("one busy app cannot push another app's usage out of the user file", () => 
   // Two busy apps end up with equal shares.
   const v = new UsageLedger();
   for (let i = 0; i < 60; i++) {
-    v.record("cid:bo", "a-app", Array(USAGE_BATCH).fill({ name: "x" }), now);
-    v.record("cid:bo", "b-app", Array(USAGE_BATCH).fill({ name: "x" }), now);
+    v.record("cid:bo", "a-app", Array(USAGE_BATCH).fill({ name: "x" }), now + i * 60_000);
+    v.record("cid:bo", "b-app", Array(USAGE_BATCH).fill({ name: "x" }), now + i * 60_000);
   }
   assert.equal(v.events("cid:bo", "a-app").length, USAGE_EVENTS_PER_PERSON / 2);
   assert.equal(v.events("cid:bo", "b-app").length, USAGE_EVENTS_PER_PERSON / 2);
