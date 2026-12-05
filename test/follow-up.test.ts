@@ -69,6 +69,25 @@ test("follow-ups survive a restart, and an erased packet drops out of the thread
   assert.deepEqual(left.map((l) => [l.id, l.threadSize]), [[p2.id, 1]]);
 });
 
+test("threadSize counts only what the thread view would show, so History never overpromises", () => {
+  const s = new HrvstBackend();
+  const p1 = first(s);
+  // A private follow-up: real, but not for sale and not a buyer's business.
+  const kept = s.refine(s.followUp(p1.id, { note: "Noted for myself.", status: "same" }, "cid:a").id).packet!;
+  s.decide(kept.id, "keep", undefined, "cid:a");
+  const listed = s.refine(s.followUp(kept.id, { note: "Wider now.", status: "worse" }, "cid:a").id).packet!;
+  s.decide(listed.id, "list", 30, "cid:a");
+
+  const market = s.market({});
+  assert.deepEqual(market.map((l) => [l.threadSize]), [[2], [2]], "the private follow-up is not counted");
+  assert.equal(s.market({ thread: listed.id }).length, 2, "the thread view shows exactly what the size promised");
+
+  // A packet retired by expiry (or deletion) leaves both the count and the view together.
+  const gone = s.refine(s.followUp(listed.id, { note: "Patched.", status: "fixed" }, "cid:a").id).packet!;
+  s.decide(gone.id, "delete", undefined, "cid:a");
+  assert.deepEqual(s.market({}).map((l) => l.threadSize), [2, 2]);
+});
+
 test("POST /v1/packets/:id/follow-up and ?thread= on the market", async () => {
   const server = createHrvstServer("svc", async () => null);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

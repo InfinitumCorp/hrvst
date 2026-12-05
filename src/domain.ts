@@ -1155,8 +1155,14 @@ export class HrvstBackend {
     // A thread can be asked for by any packet in it.
     const asked = filter.thread ? this.packets.get(filter.thread) : undefined;
     const threadWanted = asked ? this.threadOf(asked) : filter.thread;
+    // Thread sizes count what the thread view would actually show: listed, unexpired, sellable
+    // packets. Private or expired observations stay unknown to buyers.
     const sizes = new Map<string, number>();
-    for (const p of this.packets.values()) if (p.observation) sizes.set(this.threadOf(p), (sizes.get(this.threadOf(p)) ?? 0) + 1);
+    for (const p of this.packets.values()) {
+      if (p.status !== "listed" || new Date(p.expiresAt).getTime() < now || restrictedSalePlace(p)) continue;
+      const thread = this.threadOf(p);
+      sizes.set(thread, (sizes.get(thread) ?? 0) + 1);
+    }
     const listings = [...this.packets.values()]
       .filter((p) => p.status === "listed" && new Date(p.expiresAt).getTime() >= now)
       .filter((p) => !restrictedSalePlace(p))
