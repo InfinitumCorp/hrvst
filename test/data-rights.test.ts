@@ -93,6 +93,26 @@ test("erasing an account cancels a submission waiting on the erased buyer and re
   assert.equal(mine.packetId, undefined);
 });
 
+test("erasing an account cancels their claimed missions too, with the reward refunded to the erased buyer", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:ada", 100, "top up");
+  // Ada posted a mission; cid:field claimed it but has not submitted yet. Then Ada erased
+  // her account. Only the buyer can accept, reject or cancel, and only the claimer may
+  // release — without cancelling here, the reward would sit in escrow forever.
+  const claimed = store.postMission({ buyer: "cid:ada", title: "Theirs", brief: "", rewardCredits: 30, placeClass: "street" });
+  store.claimMission(claimed.id, "cid:field");
+  assert.equal(store.balance(ESCROW), 30);
+
+  const done = store.eraseAccount("cid:ada");
+  assert.deepEqual(done, { captures: 0, packets: 0, missionsCancelled: 1, missionsReleased: 0 });
+  assert.equal(claimed.status, "cancelled");
+  assert.equal(store.balance(ESCROW), 0);
+  assert.equal(store.balance("cid:ada"), 100, "the held reward came back (credits stay after erase)");
+  // The contributor was told.
+  const feed = store.snapshotFor("cid:field").activity;
+  assert.ok(feed.some((a) => a.kind === "claim_cancelled" && a.missionId === claimed.id));
+});
+
 test("over HTTP a person exports and erases only their own data, and must confirm", async () => {
   const verify = createCidVerifier("https://id.example", async () => new Response(JSON.stringify({ cid: "cid:ada", username: "ada" }), { status: 200 }));
   const server = createHrvstServer("svc", verify);

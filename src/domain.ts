@@ -1520,8 +1520,9 @@ export class HrvstBackend {
       if (mission.buyer === cid && mission.status === "open") {
         this.cancelMission(mission.id);
         missionsCancelled++;
-      } else if (mission.buyer === cid && mission.status === "submitted") {
-        // The only one who could accept or turn the submission down is gone; refund the held reward.
+      } else if (mission.buyer === cid && (mission.status === "claimed" || mission.status === "submitted")) {
+        // Only the buyer can accept or turn work down, so without them neither a claimed nor a
+        // submitted mission can ever settle: refund the held reward and tell the contributor.
         if (mission.escrowed) {
           this.credit(ESCROW, -mission.rewardCredits, `refund ${mission.id}`);
           this.credit(cid, mission.rewardCredits, `refund ${mission.id}`);
