@@ -134,6 +134,14 @@ export interface UsageState {
 /** How many apps one person's usage is kept for; app ids are free-form, so this bounds the record. */
 export const USAGE_MAX_APPS = 50;
 
+/** Quota headroom for an app today: `ok` below 80 percent, `warn` from 80, `full` at 100 (new events are refused past it). */
+export type QuotaState = "ok" | "warn" | "full";
+export const QUOTA_WARN_PERCENT = 80;
+export function quotaState(percent: number): QuotaState {
+  if (percent >= 100) return "full";
+  return percent >= QUOTA_WARN_PERCENT ? "warn" : "ok";
+}
+
 export function checkApp(app: unknown): string {
   if (typeof app !== "string" || !APP_ID.test(app)) throw new HrvstError("app must be a lower-case app id such as cumulus-notes");
   return app;
@@ -279,18 +287,22 @@ export class UsageLedger {
   }
 
   /** Today's accepted events per app against the daily quota (memory only, no person named). */
-  quotaStatus(now = Date.now()): Array<{ app: string; day: string; used: number; limit: number; percent: number; perPersonPerMinute: number }> {
+  quotaStatus(now = Date.now()): Array<{ app: string; day: string; used: number; limit: number; percent: number; state: QuotaState; perPersonPerMinute: number }> {
     const day = new Date(now).toISOString().slice(0, 10);
     return [...this.quotaBy]
       .filter(([, q]) => q.day === day)
-      .map(([app, q]) => ({
-        app,
-        day,
-        used: q.used,
-        limit: this.appDailyLimit,
-        percent: this.appDailyLimit > 0 ? Math.min(100, Math.round((q.used / this.appDailyLimit) * 1000) / 10) : 100,
-        perPersonPerMinute: USAGE_PERSON_EVENTS_PER_MINUTE,
-      }))
+      .map(([app, q]) => {
+        const percent = this.appDailyLimit > 0 ? Math.min(100, Math.round((q.used / this.appDailyLimit) * 1000) / 10) : 100;
+        return {
+          app,
+          day,
+          used: q.used,
+          limit: this.appDailyLimit,
+          percent,
+          state: quotaState(percent),
+          perPersonPerMinute: USAGE_PERSON_EVENTS_PER_MINUTE,
+        };
+      })
       .sort((a, b) => a.app.localeCompare(b.app));
   }
 

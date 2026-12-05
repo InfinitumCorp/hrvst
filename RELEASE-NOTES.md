@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 5 Dec build round (quota headroom state)
+
+- **Quota state per app.** Each row of `GET /v1/harvest/quota` now carries `state`: `ok` below 80 percent of the daily limit, `warn` from 80, `full` at 100 (new events are refused past it). Counts only. Tests: `test/usage-quota-status.test.ts` (3 cases now).
+
 ### Verification pass, 5 Dec build round (no feature change)
 
 - **Checks.** Typecheck, lint and 483 of 483 tests pass. The Android debug build, unit tests and a launch on a connected device pass with no crash in logcat. Tests: unchanged.

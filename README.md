@@ -339,7 +339,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 | GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
 | GET | `/v1/harvest/dashboard.csv?days=` | the usage dashboard as a spreadsheet: one row per app (events, previous window, change, active days, average, last active day, anomalies); counts only |
 | GET | `/v1/harvest/policy` | the retention and privacy thresholds in force (raw event days, rollup days, per-person and per-app caps, batch size, minimum people in each report); numbers only, for the store disclosures |
-| GET | `/v1/harvest/quota` | today's accepted events per app against the daily quota (used, limit, percent); counts only |
+| GET | `/v1/harvest/quota` | today's accepted events per app against the daily quota (used, limit, percent, `state`: `ok`, `warn` from 80 percent, `full` at 100); counts only |
 | GET | `/v1/harvest/export?app=&days=` | every report for the app in one JSON file (the funnel too when `steps=` is given), same 5-person rule |
 | GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |
 | GET | `/v1/harvest/daily.csv?app=&days=` | the same days as CSV (day, people, events, sessions, suppressed); no names, no people; service only |
