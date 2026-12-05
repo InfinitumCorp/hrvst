@@ -120,6 +120,35 @@ test("accept refrains after the submitted packet lapsed past expiry", () => {
   assert.equal(s.balance("cid:buyer"), buyerBefore + 60);
 });
 
+test("an expired packet cannot be accepted even before the sweep retires it", () => {
+  const s = new HrvstBackend();
+  const { m, packet } = escrowed(s);
+  // Cross the expiry but do NOT run the sweep: in that window the packet is still "private",
+  // so the older retired-only check would have let the stale sale through.
+  packet.expiresAt = new Date(Date.now() - 1000).toISOString();
+  const escrowBefore = s.balance("escrow");
+  const buyerBefore = s.balance("cid:buyer");
+  assert.throws(() => s.acceptMission(m.id, "cid:buyer"), /deleted or expired/);
+  assert.equal(packet.status, "retired", "the expired packet is retired rather than sold");
+  assert.equal(s.grants.some((g) => g.terms === `mission:${m.id}`), false, "no grant for an expired delivery");
+  assert.equal(s.balance("escrow"), escrowBefore, "escrow is untouched");
+  assert.equal(s.balance("cid:buyer"), buyerBefore, "the buyer is not charged");
+});
+
+test("an already-expired packet cannot start a submission", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 500, "top up");
+  const m = s.postMission({ buyer: "cid:buyer", title: "Signal", brief: "", rewardCredits: 60, placeClass: "street" });
+  s.claimMission(m.id, "cid:field");
+  const cap = s.capture({ owner: "cid:field", note: "District line down.", placeLabel: "Junction", placeClass: "street" });
+  const packet = s.refine(cap.id).packet!;
+  s.decide(packet.id, "keep");
+  packet.expiresAt = new Date(Date.now() - 1000).toISOString(); // no sweep: still "private"
+  assert.throws(() => s.submitMission(m.id, packet.id, "cid:field"), /sale window/);
+  assert.equal(m.status, "claimed", "the mission is left claimed, nothing paid");
+  assert.equal(packet.status, "private", "the packet is not altered by a refused submit");
+});
+
 test("GET /v1/missions accepting a deleted observation is refused over the wire", async () => {
   const people: Record<string, string> = { "t-buyer": "cid:buyer", "t-field": "cid:field" };
   const verify = createCidVerifier("https://id.example", async (_url, init) => {

@@ -1011,6 +1011,11 @@ export class HrvstBackend {
     }
     const restricted = restrictedSalePlace(packet);
     if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
+    // A packet past its expiry is out of the sale window even before the sweep retires it; it must not
+    // fulfil a mission. Refuse here the same way selling it directly does (license()).
+    if (new Date(packet.expiresAt).getTime() < Date.now()) {
+      throw new HrvstError("this observation has passed its sale window", 409);
+    }
     if (mission.area) {
       const km = mission.withinKm ?? MISSION_DEFAULT_KM;
       if (!packet.area) throw new HrvstError(`this mission wants an observation within ${km} km of its area: capture with the approximate area turned on`);
@@ -1058,6 +1063,12 @@ export class HrvstBackend {
     // reject the submission and reopen the mission with another packet.
     const packet = this.requirePacket(mission.packetId);
     if (packet.status === "retired") {
+      throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
+    }
+    // The packet may have crossed its expiry without the sweep running yet: a plain answer would
+    // deliver (and charge for) an observation past its sale window. Retire it here, like license().
+    if (new Date(packet.expiresAt).getTime() < Date.now()) {
+      packet.status = "retired";
       throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
     }
     this.credit(mission.escrowed ? ESCROW : mission.buyer, -mission.rewardCredits, `mission ${mission.id}`);
