@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Verification pass, 5 Dec build round (no feature change)
+
+- **Checks.** Typecheck, lint and 483 of 483 tests pass. The Android debug build, unit tests and a launch on a connected device pass with no crash in logcat. Tests: unchanged.
+
 ### Added in the 5 Dec build round (event schema lookup)
 
 - **One event's schema.** `GET /v1/usage/catalog?event=search.submit` (or `:v1`) returns that single catalog entry, so a product can check its own event without the whole catalog. An unknown event or version is `404`. Tests: `test/catalog-lookup.test.ts` (2 cases).
