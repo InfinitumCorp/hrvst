@@ -1052,6 +1052,14 @@ export class HrvstBackend {
     if (mission.status !== "submitted" || !mission.packetId || !mission.claimer) {
       throw new HrvstError("mission has no submission", 409);
     }
+    // The buyer commits to a real observation. A packet the contributor deleted meanwhile, or one
+    // that lapsed past expiry, is retired and the text is gone (or no longer sellable), so accepting
+    // would charge full price for nothing. Refuse, leaving the reward in escrow for the buyer to
+    // reject the submission and reopen the mission with another packet.
+    const packet = this.requirePacket(mission.packetId);
+    if (packet.status === "retired") {
+      throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
+    }
     this.credit(mission.escrowed ? ESCROW : mission.buyer, -mission.rewardCredits, `mission ${mission.id}`);
     const platform = Math.round((mission.rewardCredits * PLATFORM_FEE_BPS) / 10_000);
     const contributor = mission.rewardCredits - platform;
