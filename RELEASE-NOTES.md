@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 5 Dec build round
+
+- **Per-app daily quota.** `UsageLedger` caps the events one product (app id) may store per UTC day, across all people (`USAGE_APP_DAILY_EVENTS`, default 500,000). Events past the cap in a batch are dropped and counted under `rejected.app_quota`, so one runaway collector cannot fill the store or crowd out other apps. Counters are memory only, reset at the UTC day change, and track at most 500 apps. Covered by `test/usage-quota.test.ts` (3 cases).
+
 ### Added in the 4 Dec build round
 
 - **Usage anomaly detection.** `GET /v1/harvest/anomalies?app=&days=` (service only) flags days that break the recent 14-day baseline for an app: a whole-app spike or drop in events, and a spike in one event name. A day needs at least 7 baseline days, 3 standard deviations, and 50 events, so noise is not reported. It reads the daily rollups only, so nothing names a person. Covered by `test/harvest-anomaly.test.ts` (6 cases).

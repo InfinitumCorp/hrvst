@@ -22,6 +22,9 @@ import { anomalies, dailyReport, loadDaily, rollupAll, type Anomaly, type DailyS
 export const USAGE_RETENTION_DAYS = 30;
 export const USAGE_EVENTS_PER_PERSON = 5_000;
 export const USAGE_BATCH = 100;
+/** Accepted events one product (app id) may store per UTC day, across all people. Beyond it a batch keeps only what fits. */
+export const USAGE_APP_DAILY_EVENTS = 500_000;
+const QUOTA_APPS = 500;
 /** A summary needs at least this many events before it can become a packet. */
 export const USAGE_MIN_EVENTS = 20;
 
@@ -259,6 +262,14 @@ export class UsageLedger {
   /** Ingest counters per app since the process started (memory only, no personal data). */
   private daily: DailyState = {};
   private ingestBy = new Map<string, { batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }>();
+  /** Accepted events per app for the current UTC day (memory only; reset when the day changes). */
+  private quotaBy = new Map<string, { day: string; used: number }>();
+
+  private readonly appDailyLimit: number;
+
+  constructor(appDailyLimit = USAGE_APP_DAILY_EVENTS) {
+    this.appDailyLimit = appDailyLimit;
+  }
 
   /** What ingestion has taken and refused per app since start: for monitoring a product's collector. */
   ingest(): Array<{ app: string; batches: number; accepted: number; dropped: number; duplicates: number; rejected: Record<string, number> }> {
@@ -411,9 +422,15 @@ export class UsageLedger {
     let accepted = 0;
     let duplicates = 0;
     const rejected: Record<string, number> = {};
+    const day = new Date(now).toISOString().slice(0, 10);
+    const quota = this.quotaBy.get(app)?.day === day ? this.quotaBy.get(app)! : { day, used: 0 };
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      if (quota.used >= this.appDailyLimit) {
+        rejected.app_quota = (rejected.app_quota ?? 0) + 1;
+        continue;
+      }
       // Catalogued events are checked against their schema; anything else takes the generic filter.
       const checked = validateEvent(item.name, item.props);
       if (checked && !checked.ok) {
@@ -429,6 +446,11 @@ export class UsageLedger {
       const props = checked ? checked.props : cleanProps(item.props);
       events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
       accepted++;
+      quota.used++;
+    }
+    if (accepted) {
+      if (!this.quotaBy.has(app) && this.quotaBy.size >= QUOTA_APPS) this.quotaBy.delete([...this.quotaBy.keys()][0]!);
+      this.quotaBy.set(app, quota);
     }
     if (events.length > USAGE_EVENTS_PER_PERSON) this.evict(events);
     if (events.length) this.eventsBy.set(cid, events);
