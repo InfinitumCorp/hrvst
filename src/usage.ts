@@ -715,3 +715,66 @@ export function describeUsage(s: UsageSummary): string {
     `median session ${s.medianSessionMinutes} min, ${s.events} actions in all. Most frequent: ${actions || "none"}.`
   );
 }
+
+/** One event's result in a dry run: what `record` would do with it, and why. */
+export interface EventCheck {
+  index: number;
+  name: string;
+  ok: boolean;
+  reason?: string;
+  props?: UsageProps;
+  dropped?: PropLint["dropped"];
+}
+
+export interface BatchCheck {
+  app: string;
+  total: number;
+  wouldAccept: number;
+  wouldReject: Record<string, number>;
+  events: EventCheck[];
+  /** What a dry run cannot know: daily quota and duplicate ids depend on what is already stored. */
+  notes: string[];
+}
+
+/**
+ * Dry run of a batch for a product team: the same name, schema and privacy rules as `record`, but nothing is
+ * stored, no quota is used and no event id is remembered. Each event says whether it would be kept, and the
+ * reason it would be dropped or which properties the privacy lint would remove.
+ */
+export function checkBatch(app: unknown, batch: unknown): BatchCheck {
+  const appId = checkApp(app);
+  if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
+  if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+  const events: EventCheck[] = [];
+  const wouldReject: Record<string, number> = {};
+  let wouldAccept = 0;
+  const refuse = (index: number, name: string, reason: string) => {
+    wouldReject[reason] = (wouldReject[reason] ?? 0) + 1;
+    events.push({ index, name, ok: false, reason });
+  };
+  batch.forEach((raw, index) => {
+    const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const name = typeof item.name === "string" ? item.name : "";
+    if (!EVENT_NAME.test(name)) return refuse(index, name, "bad_name");
+    const checked = validateEvent(name, item.props);
+    if (checked && !checked.ok) return refuse(index, name, checked.reason);
+    const lint = checked ? undefined : lintProps(item.props);
+    const props = checked ? checked.props : lint!.kept;
+    wouldAccept++;
+    events.push({
+      index,
+      name,
+      ok: true,
+      ...(props && Object.keys(props).length ? { props } : {}),
+      ...(lint && lint.dropped.length ? { dropped: lint.dropped } : {}),
+    });
+  });
+  return {
+    app: appId,
+    total: batch.length,
+    wouldAccept,
+    wouldReject,
+    events,
+    notes: ["Daily app quota and duplicate event ids are checked only when the batch is sent."],
+  };
+}

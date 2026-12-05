@@ -925,3 +925,11 @@ No product code changed in this pass.
 - **Checks.** `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` 456 pass, 0 fail, 0 cancelled.
 - **Android gate (William, 2 Dec 2026).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); `am start` launched `com.infinitumcorp.hrvst/.MainActivity`, pid 12119 after 8 s; logcat `FATAL EXCEPTION` 0, `ANR in` 0. No APK, keystore or signing key committed.
 - **Store rules status (STORE-LAUNCH-RULES.md).** Section 0 (Cognito removed, guarded by `test/sign-in-providers.test.ts`), sections 1 to 4 are implemented in code. Still open and needs William: the always-on collection consent gate (section 5), the Cumulus ID provider hint and issuer redeploy in infinitum-nexus, production AdMob ids, Apple and Google Play credentials and signing.
+
+## Build round: 5 Dec 2026, batch dry run (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Feature: event batch dry run.** `POST /v1/usage/validate` runs `checkBatch` in `src/usage.ts`, which applies the same name, catalogue-schema and privacy-lint rules as `record`, without storing, using quota or remembering ids. Lets a product team check a collector payload before shipping it.
+- **Tests.** `test/usage-validate.test.ts` (4 cases), registered in `npm test`.
+- **Checks.** `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` 460 pass, 0 fail, 0 cancelled.
+- **Baseline at the start of this round.** typecheck, lint and `npm test` (456 pass) were all green before the change.
+- **Android gate.** No Android code changed in this round, so no Gradle rebuild or device install was run here; the last full gate is the 5 Dec collector-backoff entry above.

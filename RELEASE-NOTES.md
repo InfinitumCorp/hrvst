@@ -6,6 +6,8 @@ Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merg
 
 ### Added in the 5 Dec build round
 
+- **Batch dry run for products.** `POST /v1/usage/validate` (signed-in person, body `{ app, events }`) says what a batch would keep and why, using the same name, schema and privacy rules as a real send. Nothing is stored, no daily quota is used and no event id is remembered. Each event reports `ok`, its `reason` if refused, or the properties the privacy lint would remove. Covered by `test/usage-validate.test.ts` (4 cases).
+
 - **Per-app daily quota.** `UsageLedger` caps the events one product (app id) may store per UTC day, across all people (`USAGE_APP_DAILY_EVENTS`, default 500,000). Events past the cap in a batch are dropped and counted under `rejected.app_quota`, so one runaway collector cannot fill the store or crowd out other apps. Counters are memory only, reset at the UTC day change, and track at most 500 apps. Covered by `test/usage-quota.test.ts` (3 cases).
 
 ### Added in the 4 Dec build round

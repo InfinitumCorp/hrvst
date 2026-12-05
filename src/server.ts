@@ -17,7 +17,7 @@ import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
 import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, signInProviders, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
-import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
+import { checkApp, checkBatch, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
 import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv } from "./export-csv.ts";
@@ -915,6 +915,11 @@ export function createHrvstServer(
           const header = req.headers["idempotency-key"];
           const batchKey = body.batchKey ?? (typeof header === "string" && header ? header : undefined);
           return await saved(202, store.usage.record(actor, checkApp(body.app), body.events, Date.now(), batchKey));
+        }
+        // A dry run: says what a batch would keep and why, without storing anything or using a quota.
+        if (sub === "validate" && req.method === "POST" && !action) {
+          const body = await readBody(req);
+          return json(res, 200, checkBatch(body.app, body.events));
         }
         // A person's own journeys: their sessions for one app, step by step.
         // Experiment assignment: a stable variant for this person, recorded as exp.exposure in their user file.
