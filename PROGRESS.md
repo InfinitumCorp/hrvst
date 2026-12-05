@@ -933,3 +933,12 @@ No product code changed in this pass.
 - **Checks.** `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` 460 pass, 0 fail, 0 cancelled.
 - **Baseline at the start of this round.** typecheck, lint and `npm test` (456 pass) were all green before the change.
 - **Android gate.** No Android code changed in this round, so no Gradle rebuild or device install was run here; the last full gate is the 5 Dec collector-backoff entry above.
+
+## Build round: 5 Dec 2026, usage dashboard by app (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Feature: usage dashboard by app.** `GET /v1/harvest/dashboard?days=` (service only, 1 to 180 days, default 30) returns one row per app: events in the window, events in the window before it, percent change, active days, average per day, last active day, and the anomaly count. `appDashboard` in `src/harvest-daily.ts` reads the daily rollups only, so no row names a person; suppressed days count for nothing.
+- **Tests.** `test/harvest-dashboard.test.ts` (4 cases), registered in `npm test`.
+- **Android gate (5 Dec 2026, this round).** `npx cap sync android` ok (`@capacitor-community/admob@8.5.1`); `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (30 s, Gradle reused cached outputs; `app-debug.apk` is the build from 3 Dec). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); launched `com.infinitumcorp.hrvst` with monkey: pid 15838 running; logcat 0 `FATAL EXCEPTION`. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
+- **Checks.** `npm run typecheck` exit 0; `npm run lint` exit 0; `npm test` 464 pass, 0 fail.
+- **Store rules re-read.** Cognito: still only guard tests (`sign-in-providers.test.ts`, `account-delete-in-app.test.ts`); no sign-in path in shipped code. AdMob: `mobile/admob.json` is test-only (`"test": true`). PrivacyInfo.xcprivacy present under `mobile/ios/App/App/`.
+- **Still open, needs William or another repo** (unchanged): HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob ids; Apple and Google Play credentials; Android signing keystore; public HRVST host; Cumulus ID issuer redeploy and the `provider=google|apple` hint in infinitum-nexus `packages/cid`.

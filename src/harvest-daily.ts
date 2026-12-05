@@ -200,3 +200,58 @@ export function anomalies(state: DailyState, app: string, days: number, now = Da
   }
   return out.sort((a, b) => b.day.localeCompare(a.day) || (a.name ?? "").localeCompare(b.name ?? ""));
 }
+
+export interface AppDashboardRow {
+  app: string;
+  /** Events in the window (the last `days` UTC days, today included). */
+  events: number;
+  /** Events in the `days` before that window. */
+  previousEvents: number;
+  /** Percent change against the previous window, one decimal; null when the previous window is empty. */
+  changePct: number | null;
+  /** Days in the window with at least one event. */
+  activeDays: number;
+  avgPerDay: number;
+  lastDay: string | null;
+  eventsLastDay: number;
+  /** Flags from `anomalies` over the same window. */
+  anomalies: number;
+}
+
+/**
+ * One row per app for the usage dashboard: the window's events against the window before it, how many days
+ * were active, and how many anomaly flags it raised. Reads rollups only, so no row names a person, and a
+ * suppressed day (fewer than DAILY_MIN_PEOPLE people) counts for nothing.
+ */
+export function appDashboard(state: DailyState, days: number, now = Date.now()): AppDashboardRow[] {
+  const from = dayOf(now - days * DAY);
+  const previousFrom = dayOf(now - 2 * days * DAY);
+  const rows: AppDashboardRow[] = [];
+  for (const app of Object.keys(state).sort()) {
+    const stored = state[app] ?? {};
+    let events = 0, previousEvents = 0, activeDays = 0;
+    let lastDay: string | null = null;
+    for (const [day, r] of Object.entries(stored)) {
+      if (r.suppressed) continue;
+      if (day >= from) {
+        events += r.events;
+        if (r.events > 0) activeDays += 1;
+        if (r.events > 0 && (!lastDay || day > lastDay)) lastDay = day;
+      } else if (day >= previousFrom) {
+        previousEvents += r.events;
+      }
+    }
+    rows.push({
+      app,
+      events,
+      previousEvents,
+      changePct: previousEvents > 0 ? Math.round(((events - previousEvents) / previousEvents) * 1000) / 10 : null,
+      activeDays,
+      avgPerDay: Math.round((events / days) * 10) / 10,
+      lastDay,
+      eventsLastDay: lastDay ? stored[lastDay]!.events : 0,
+      anomalies: anomalies(state, app, days, now).length,
+    });
+  }
+  return rows.sort((a, b) => b.events - a.events || a.app.localeCompare(b.app));
+}

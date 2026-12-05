@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { HrvstError, privacyFilter } from "./domain.ts";
 import { validateEvent } from "./harvest-catalog.ts";
-import { anomalies, dailyReport, loadDaily, rollupAll, type Anomaly, type DailyState } from "./harvest-daily.ts";
+import { anomalies, appDashboard, dailyReport, loadDaily, rollupAll, type AppDashboardRow, type Anomaly, type DailyState } from "./harvest-daily.ts";
 
 /**
  * Built-in usage collection for Infinitum user files.
@@ -534,6 +534,12 @@ export class UsageLedger {
   /** One app's daily rollups over the last `days` days (up to the rollup keep period). */
   dailyReport(app: string, days: number, now = Date.now()) {
     return dailyReport(this.daily, app, days, now);
+  }
+
+  /** One row per app over the last `days` days against the days before (the usage dashboard). Rollups only. */
+  dashboard(days: number, now = Date.now()): AppDashboardRow[] {
+    this.rollup(now);
+    return appDashboard(this.daily, days, now);
   }
 
   /** Days that break the recent baseline for one app (spikes, drops and event-name spikes). Reads rollups only. */

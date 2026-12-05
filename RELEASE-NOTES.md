@@ -4,7 +4,11 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
-### Added in the 5 Dec build round
+### Added in the 5 Dec build round (usage dashboard)
+
+- **Usage dashboard by app.** `GET /v1/harvest/dashboard?days=` (service only, 1 to 180, default 30) lists every app side by side: events this window and the window before, percent change, active days, average per day, last active day and anomaly count. Built from daily rollups only, so no row names a person. Covered by `test/harvest-dashboard.test.ts` (4 cases).
+
+### Added in the 5 Dec build round (batch dry run and quota)
 
 - **Batch dry run for products.** `POST /v1/usage/validate` (signed-in person, body `{ app, events }`) says what a batch would keep and why, using the same name, schema and privacy rules as a real send. Nothing is stored, no daily quota is used and no event id is remembered. Each event reports `ok`, its `reason` if refused, or the properties the privacy lint would remove. Covered by `test/usage-validate.test.ts` (4 cases).
 

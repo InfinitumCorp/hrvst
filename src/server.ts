@@ -821,6 +821,12 @@ export function createHrvstServer(
         if (req.method !== "GET") throw new HrvstError("not found", 404);
         if (!id) return json(res, 200, { reports: REPORTS, minPeople: REPORT_MIN_PEOPLE, apps: store.usage.apps() });
         if (id === "ingest" && !action) return json(res, 200, store.usage.ingest());
+        // Usage dashboard: every app side by side, this window against the one before (rollups only, no person named).
+        if (id === "dashboard" && !action) {
+          const days = Number(url.searchParams.get("days") ?? 30);
+          if (!Number.isInteger(days) || days < 1 || days > 180) throw new HrvstError("days must be 1 to 180");
+          return json(res, 200, { days, minPeople: DAILY_MIN_PEOPLE, apps: store.usage.dashboard(days) });
+        }
         // Anomalies: days that break the recent baseline for an app (rollups only, no person named).
         if (id === "anomalies" && !action) {
           const app = checkApp(url.searchParams.get("app"));
