@@ -108,13 +108,21 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
 
 async function caller(req: IncomingMessage, token: string | undefined, verifyCid: (t: string) => Promise<CidProfile | null>): Promise<Caller | null> {
-  if (!token) return { kind: "service" };
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
-  const a = Buffer.from(header);
-  const b = Buffer.from(token);
-  if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
-  const profile = header ? await verifyCid(header) : null;
-  return profile ? { kind: "person", profile } : null;
+  if (header) {
+    // Whatever was presented decides the kind of caller — never less checking because
+    // no service token happens to be configured.
+    if (token) {
+      const a = Buffer.from(header);
+      const b = Buffer.from(token);
+      if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
+    }
+    const profile = await verifyCid(header);
+    return profile ? { kind: "person", profile } : null;
+  }
+  // Nothing presented: refused once a service token exists; without one (a plain
+  // local deployment) calls act as a service, as before.
+  return token ? null : { kind: "service" };
 }
 
 /** The owner a call acts for: a person is always their own CID; a service names one. */
