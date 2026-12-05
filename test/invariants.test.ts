@@ -35,7 +35,11 @@ function checkInvariants(store: HrvstBackend, where: string) {
 }
 
 test("a random-but-seeded run keeps credits, escrow and the proof chain intact", () => {
-  const next = rng(20261205);
+  for (const seed of [20261205, 991, 4242, 7777, 123456789]) walk(seed);
+});
+
+function walk(seed: number) {
+  const next = rng(seed);
   const pick = (n: number) => Math.floor(next() * n);
   const people = ["cid:a", "cid:b", "cid:c"];
 
@@ -119,9 +123,9 @@ test("a random-but-seeded run keeps credits, escrow and the proof chain intact",
       const message = (error as Error).message ?? "";
       if (!benign.some((b) => message.includes(b))) throw error;
     }
-    if (step % 25 === 24) checkInvariants(store, `step ${step}`);
+    if (step % 25 === 24) checkInvariants(store, `seed ${seed} step ${step}`);
   }
 
   store.sweep(Date.now() + 100 * 86_400_000);
-  checkInvariants(store, "after final sweep");
-});
+  checkInvariants(store, `seed ${seed} after final sweep`);
+}
