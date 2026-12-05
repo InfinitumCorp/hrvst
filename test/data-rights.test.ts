@@ -61,6 +61,38 @@ test("erasing an account wipes captures and packets, refunds open missions and g
   assert.deepEqual(store.eraseAccount("cid:ada"), { captures: 0, packets: 0, missionsCancelled: 0, missionsReleased: 0 }, "erasing twice is a no-op");
 });
 
+test("erasing an account cancels a submission waiting on the erased buyer and releases their claimed submission", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:ada", 100, "top up");
+  store.credit("cid:other", 100, "top up");
+  // Ada posted a mission; cid:field claimed and submitted. Then Ada erased her account:
+  // only she could accept or reject, so without this the reward would sit in escrow forever.
+  const theirs = store.postMission({ buyer: "cid:ada", title: "Theirs", brief: "", rewardCredits: 30, placeClass: "street" });
+  store.claimMission(theirs.id, "cid:field");
+  const fieldPacket = packetFor(store, "cid:field", "Cracked kerb by the bakery.").packet!;
+  store.decide(fieldPacket.id, "keep", undefined, "cid:field");
+  store.submitMission(theirs.id, fieldPacket.id, "cid:field");
+
+  // And the mirror case: Ada claimed someone else's mission and submitted her own packet,
+  // then erased it — the buyer must not pay for a wiped observation.
+  const mine = store.postMission({ buyer: "cid:other", title: "Mine", brief: "", rewardCredits: 20, placeClass: "street" });
+  store.claimMission(mine.id, "cid:ada");
+  const adaPacket = packetFor(store, "cid:ada", "Bent railing on the bridge.").packet!;
+  store.decide(adaPacket.id, "keep", undefined, "cid:ada");
+  store.submitMission(mine.id, adaPacket.id, "cid:ada");
+  assert.equal(store.balance(ESCROW), 50);
+
+  const done = store.eraseAccount("cid:ada");
+  // Her submitted packet is wiped with its capture (a deleted packet erases its capture too).
+  assert.deepEqual(done, { captures: 0, packets: 1, missionsCancelled: 1, missionsReleased: 1 });
+  assert.equal(theirs.status, "cancelled", "the submission waiting on the erased buyer is cancelled");
+  assert.equal(store.balance(ESCROW), 20, "the held reward was refunded to the erased buyer's credits");
+  assert.equal(store.balance("cid:ada"), 100 - 30 + 30, "their escrowed reward comes back (credits stay after erase)");
+  assert.equal(mine.status, "open", "their own submitted work is given back");
+  assert.equal(mine.claimer, undefined);
+  assert.equal(mine.packetId, undefined);
+});
+
 test("over HTTP a person exports and erases only their own data, and must confirm", async () => {
   const verify = createCidVerifier("https://id.example", async () => new Response(JSON.stringify({ cid: "cid:ada", username: "ada" }), { status: 200 }));
   const server = createHrvstServer("svc", verify);
