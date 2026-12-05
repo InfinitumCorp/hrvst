@@ -20,7 +20,7 @@ import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, checkBatch, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
 import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
-import { toCsv } from "./export-csv.ts";
+import { toCsv, usageEventsCsv } from "./export-csv.ts";
 import { dailyCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -959,6 +959,13 @@ export function createHrvstServer(
         if (sub === "export" && req.method === "GET" && !action) {
           res.setHeader("content-disposition", `attachment; filename="hrvst-usage-${checkApp(url.searchParams.get("app"))}.json"`);
           return json(res, 200, store.usage.exportApp(actor, checkApp(url.searchParams.get("app"))));
+        }
+        // The same export as a spreadsheet: one row per kept event of that app, props as JSON in one cell.
+        if (sub === "export.csv" && req.method === "GET" && !action) {
+          const app = checkApp(url.searchParams.get("app"));
+          const out = store.usage.exportApp(actor, app);
+          res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-usage-${app}.csv"` });
+          return res.end(usageEventsCsv(out.events));
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);

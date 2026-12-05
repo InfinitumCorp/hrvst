@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 5 Dec build round (usage events CSV)
+
+- **One app's usage as CSV.** `GET /v1/usage/export.csv?app=` gives the person's kept events for that app as a spreadsheet, one row per event. Same scope as the JSON export; formula-looking cells are escaped. Tests: `test/usage-export-csv.test.ts` (4 cases).
+
 ### Added in the 5 Dec build round (daily CSV)
 
 - **Daily rollups as CSV.** `GET /v1/harvest/daily.csv?app=&days=` gives the same days as `daily` in a spreadsheet: day, people, events, sessions, suppressed. Counts only; service token only. Tests: `test/harvest-daily-csv.test.ts` (2 cases).

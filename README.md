@@ -307,6 +307,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 | POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing (a refused batch creates nothing). A number prop with 5 or more digits, or more than 2 decimals, is dropped like text that could be a phone or a coordinate. An `Idempotency-Key` header (8–40 of `A-Za-z0-9_-`) stores a resent batch once (`{ duplicate: true }`). One person may have at most 600 events accepted per app in any one minute; the rest of a batch is refused under `rejected.person_rate`. |
 | GET | `/v1/usage/checkpoint?app=` | SHA-256 over the person's events for one app, with count and latest time; unchanged by a resend. A service or admin names `owner=`. |
 | GET | `/v1/usage/export?app=` | the person downloads one product's usage on its own: its consent and kept events, as a JSON file (`GET /v1/me/export` still gives everything) |
+| GET | `/v1/usage/export.csv?app=` | the same kept events as a spreadsheet: one row per event (app, name, at, props as JSON); a formula-looking cell is escaped |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
 | POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
 | GET | `/v1/usage/journeys?app=&days=` | the person's own sessions for one app (30-minute gap), step by step, latest 100 |

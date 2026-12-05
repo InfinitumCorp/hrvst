@@ -37,3 +37,12 @@ export function purchasesCsv(deliveries: Delivery[]): string {
   ]);
   return toCsv([...FIXED, ...factKeys.map((k) => `fact:${k}`)], rows);
 }
+
+/**
+ * One app's kept usage events as a spreadsheet: one row per event, oldest first as stored. Props are
+ * written as JSON in one cell so nothing is lost; csvCell escapes the quotes and commas inside it.
+ */
+export function usageEventsCsv(events: Array<{ app: string; name: string; at: string; props?: unknown }>): string {
+  const header = ["app", "name", "at", "props"];
+  return toCsv(header, events.map((e) => [e.app, e.name, e.at, e.props === undefined ? "" : JSON.stringify(e.props)]));
+}

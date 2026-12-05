@@ -984,3 +984,12 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 472/472.
 - **Android gate (William, 2 Dec 2026).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. No Android code changed (the shell loads the server). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 25293); logcat `FATAL EXCEPTION` 0, `ANR in` 0.
 - **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.
+
+## Build round: 5 Dec 2026, usage events CSV (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Baseline before the change.** Typecheck exit 0, JS lint exit 0, `npm test` 472/472. Cognito absent from shipped source (only the guard tests and history name it).
+- **Feature: usage events as CSV.** `GET /v1/usage/export.csv?app=` (signed-in person only) returns that person's kept events for one app as a spreadsheet: app, name, at, props (JSON in one cell). Helper `usageEventsCsv` in `src/export-csv.ts`; route in `src/server.ts` next to the JSON export. Route row in README, release note added.
+- **Tests.** `test/usage-export-csv.test.ts` (4 cases: header and row count, JSON props escaped, formula escape, empty app gives header only), registered in `npm test`.
+- **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 476/476.
+- **Android.** No Android code changed in this round; the shell loads the server only.
+- **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.
