@@ -17,7 +17,7 @@ import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv } from "./search/search.mjs";
 import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, signInProviders, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
-import { checkApp, checkBatch, USAGE_RETENTION_DAYS } from "./usage.ts";
+import { checkApp, checkBatch, COHORT_MIN_PEOPLE, USAGE_APP_DAILY_EVENTS, USAGE_BATCH, USAGE_EVENTS_PER_PERSON, USAGE_PERSON_EVENTS_PER_MINUTE, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
 import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv, usageEventsCsv } from "./export-csv.ts";
@@ -822,6 +822,20 @@ export function createHrvstServer(
         if (req.method !== "GET") throw new HrvstError("not found", 404);
         if (!id) return json(res, 200, { reports: REPORTS, minPeople: REPORT_MIN_PEOPLE, apps: store.usage.apps() });
         if (id === "ingest" && !action) return json(res, 200, store.usage.ingest());
+        // The retention and privacy thresholds this server enforces, as numbers, for the store disclosures and the privacy review.
+        if (id === "policy" && !action) {
+          return json(res, 200, {
+            rawEventKeepDays: USAGE_RETENTION_DAYS,
+            dailyRollupKeepDays: DAILY_KEEP_DAYS,
+            eventsPerPersonCap: USAGE_EVENTS_PER_PERSON,
+            appDailyEventLimit: USAGE_APP_DAILY_EVENTS,
+            personEventsPerMinute: USAGE_PERSON_EVENTS_PER_MINUTE,
+            batchMax: USAGE_BATCH,
+            minPeopleInReports: REPORT_MIN_PEOPLE,
+            minPeopleInDaily: DAILY_MIN_PEOPLE,
+            minPeopleInCohorts: COHORT_MIN_PEOPLE,
+          });
+        }
         // Today's use of each app's daily quota (counts only; a product team reads this before a limit bites).
         if (id === "quota" && !action) return json(res, 200, { day: new Date().toISOString().slice(0, 10), apps: store.usage.quotaStatus() });
         // Usage dashboard: every app side by side, this window against the one before (rollups only, no person named).

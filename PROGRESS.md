@@ -1011,3 +1011,11 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **Tests.** `test/harvest-dashboard-csv.test.ts` (2 cases: header and blank baseline cells, formula escape), registered in `npm test`. One first draft split lines on `\n` only; toCsv writes CRLF, so the test now accepts both.
 - **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 480 of 480.
 - **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. No Android code changed. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 28246); logcat 0 `FATAL EXCEPTION`.
+
+## Build round: 5 Dec 2026, retention and privacy policy numbers (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Checks before the change.** Typecheck exit 0, lint exit 0, `npm test` 480 of 480 (after the dashboard CSV commit 979d1d2).
+- **Feature: policy numbers.** `GET /v1/harvest/policy` (service only) states the thresholds the server enforces: raw events kept 30 days, daily rollups kept 400 days, 5,000 events per person, 500,000 events per app per day, 600 events per person per minute, 100 events per batch, and the minimum people in reports (5), daily rows (5) and cohorts (10). Store and privacy reviewers can cite these numbers; they are read from the same constants the code uses.
+- **Tests.** `test/harvest-policy.test.ts` (1 case over HTTP: a person gets 403, the service gets the exact numbers, raw keep is 30 days), registered in `npm test`.
+- **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 481 of 481.
+- **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. No Android code changed. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 28593); logcat 0 `FATAL EXCEPTION`, 0 `ANR in`.
