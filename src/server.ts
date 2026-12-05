@@ -21,7 +21,7 @@ import { checkApp, checkBatch, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, RESERVED } from "./harvest-catalog.ts";
 import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
 import { toCsv, usageEventsCsv } from "./export-csv.ts";
-import { dailyCsv } from "./harvest-daily.ts";
+import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { backupDataFile } from "./backup.ts";
@@ -825,9 +825,13 @@ export function createHrvstServer(
         // Today's use of each app's daily quota (counts only; a product team reads this before a limit bites).
         if (id === "quota" && !action) return json(res, 200, { day: new Date().toISOString().slice(0, 10), apps: store.usage.quotaStatus() });
         // Usage dashboard: every app side by side, this window against the one before (rollups only, no person named).
-        if (id === "dashboard" && !action) {
+        if ((id === "dashboard" || id === "dashboard.csv") && !action) {
           const days = Number(url.searchParams.get("days") ?? 30);
           if (!Number.isInteger(days) || days < 1 || days > 180) throw new HrvstError("days must be 1 to 180");
+          if (id === "dashboard.csv") {
+            res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-dashboard-${days}d.csv"` });
+            return res.end(dashboardCsv(store.usage.dashboard(days)));
+          }
           return json(res, 200, { days, minPeople: DAILY_MIN_PEOPLE, apps: store.usage.dashboard(days) });
         }
         // Anomalies: days that break the recent baseline for an app (rollups only, no person named).

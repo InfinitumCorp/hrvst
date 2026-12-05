@@ -105,6 +105,12 @@ export function dailyCsv(series: Array<DayRollup & { day: string }>): string {
   return toCsv(header, series.map((r) => [r.day, r.people, r.events, r.sessions, r.suppressed ? "yes" : "no"]));
 }
 
+/** The usage dashboard as CSV: one line per app, counts and percentages only, no person named. */
+export function dashboardCsv(rows: AppDashboardRow[]): string {
+  const header = ["app", "events", "previous_events", "change_pct", "active_days", "avg_per_day", "last_active_day", "anomalies"];
+  return toCsv(header, rows.map((r) => [r.app, r.events, r.previousEvents, r.changePct ?? "", r.activeDays, r.avgPerDay, r.lastDay ?? "", r.anomalies]));
+}
+
 /** One app's days in a range, oldest first, with totals per name over the range. */
 export function dailyReport(state: DailyState, app: string, days: number, now = Date.now()) {
   const from = dayOf(now - days * DAY);

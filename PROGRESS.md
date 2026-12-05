@@ -1003,3 +1003,11 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 480 of 480 (see the release notes entry for the count).
 - **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL (26 s). No Android code changed; the shell loads the server. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 27738); logcat 0 `FATAL EXCEPTION`, 0 `ANR in`. No lint task is configured for the Capacitor shell. No APK, keystore or signing key committed.
 - **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.
+
+## Build round: 5 Dec 2026, usage dashboard as CSV (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Checks before the change.** Typecheck exit 0, lint exit 0, `npm test` 480 of 480 (after the quota status commit 352a0fb).
+- **Feature: dashboard as CSV.** `GET /v1/harvest/dashboard.csv?days=` (service only, 1 to 180 days) gives the usage dashboard as a spreadsheet, one row per app: events, previous-window events, change percent (blank when there is no baseline), active days, average per day, last active day, anomaly count. `dashboardCsv` in `src/harvest-daily.ts`. Counts only; no person is named. Route row in README.
+- **Tests.** `test/harvest-dashboard-csv.test.ts` (2 cases: header and blank baseline cells, formula escape), registered in `npm test`. One first draft split lines on `\n` only; toCsv writes CRLF, so the test now accepts both.
+- **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 480 of 480.
+- **Android gate (5 Dec 2026, before this push).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. No Android code changed. `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 28246); logcat 0 `FATAL EXCEPTION`.

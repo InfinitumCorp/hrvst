@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 5 Dec build round (dashboard CSV)
+
+- **Usage dashboard as a spreadsheet.** `GET /v1/harvest/dashboard.csv?days=` (service only) gives one row per app: events, previous window, change, active days, average, last active day and anomaly count. Counts only. Tests: `test/harvest-dashboard-csv.test.ts` (2 cases).
+
 ### Added in the 5 Dec build round (daily quota status)
 
 - **Today's quota use per app.** `GET /v1/harvest/quota` (service only) lists each app's accepted events today against the daily limit, with the percent used. Counts only. Tests: `test/usage-quota-status.test.ts` (2 cases).
