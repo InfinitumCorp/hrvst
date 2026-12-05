@@ -1,5 +1,6 @@
 import type { UsageEvent } from "./usage.ts";
 import { sessionize } from "./harvest.ts";
+import { toCsv } from "./export-csv.ts";
 
 /**
  * Daily rollups: per app and UTC day, how many people were active, their events and sessions, and the
@@ -96,6 +97,12 @@ export function rollupAll(state: DailyState, eventsByPerson: Iterable<[string, U
     if (!Object.keys(days).length) delete state[app];
   }
   return changed;
+}
+
+/** Daily rows as CSV: counts only, one line per day, oldest first. */
+export function dailyCsv(series: Array<DayRollup & { day: string }>): string {
+  const header = ["day", "people", "events", "sessions", "suppressed"];
+  return toCsv(header, series.map((r) => [r.day, r.people, r.events, r.sessions, r.suppressed ? "yes" : "no"]));
 }
 
 /** One app's days in a range, oldest first, with totals per name over the range. */

@@ -338,6 +338,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 | GET | `/v1/harvest/ingest` | per app since start: batches, accepted, dropped, duplicates, rejected by reason |
 | GET | `/v1/harvest/export?app=&days=` | every report for the app in one JSON file (the funnel too when `steps=` is given), same 5-person rule |
 | GET | `/v1/harvest/daily?app=&days=` | daily rollups (people, events, sessions, events by name), kept 400 days, past the 30-day raw retention; days under 5 people are suppressed |
+| GET | `/v1/harvest/daily.csv?app=&days=` | the same days as CSV (day, people, events, sessions, suppressed); no names, no people; service only |
 
 **Admins.** The deployment names Infinitum admins in env, never in source: `INFINITUM_ADMIN_CIDS` / `HRVST_ADMIN_CIDS` (Cumulus IDs, the firmest match) and `INFINITUM_ADMIN_EMAILS` / `HRVST_ADMINS` (emails, matched only when the issuer reports `email_verified: true`). A username never matches. An admin may name another owner (`?owner=`) and call the service routes above; nobody, admin or service, can write into another person's usage. Unset: no admins.
 

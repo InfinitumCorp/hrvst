@@ -975,3 +975,12 @@ No product code changed in this round: the baseline was re-verified from this wo
 - Android gate on `mobile/android`: `assembleDebug testDebugUnitTest` BUILD SUCCESSFUL; `lintDebug` passes.
 - Device 14840705AJ005129: debug APK installed (`install -r`), launched via monkey, `logcat -d` shows 0 `FATAL EXCEPTION`.
 - Store-review consent gate: HRVST always-on collection still needs a consent gate for store review (STORE-LAUNCH-RULES section 5). Not changed this round, pending William's decision.
+
+## Build round: 5 Dec 2026, daily rollups as CSV (Claude Code, Haiku 5.5, Europe/Moscow)
+
+- **Checks before the change.** Typecheck exit 0, lint exit 0, `npm test` 470/470. Cognito absent from shipped code.
+- **Feature: daily CSV.** `GET /v1/harvest/daily.csv?app=&days=` (service only) returns the `daily` rows as a CSV attachment: day, people, events, sessions, suppressed. Counts only, no names. Formatting lives in `dailyCsv` (`src/harvest-daily.ts`).
+- **Tests.** `test/harvest-daily-csv.test.ts` (2 cases: HTTP refusals and attachment headers, CSV rows), registered in `npm test`.
+- **Checks after the change.** Typecheck exit 0, lint exit 0, `npm test` 472/472.
+- **Android gate (William, 2 Dec 2026).** `./gradlew --no-daemon assembleDebug testDebugUnitTest` in `mobile/android`: BUILD SUCCESSFUL. No Android code changed (the shell loads the server). `app-debug.apk` installed on device 14840705AJ005129 (`install -r`: Success); monkey launch of `com.infinitumcorp.hrvst` running (pid 25293); logcat `FATAL EXCEPTION` 0, `ANR in` 0.
+- **Still open, needs William** (see `_WILLIAM-6H-QUEUE.md`): the always-on collection consent gate (STORE-LAUNCH-RULES section 5), production AdMob ids, Apple and Google Play credentials and the signing keystore, the public HRVST host, and the Cumulus ID issuer redeploy with the `provider=google|apple` hint.
