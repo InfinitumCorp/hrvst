@@ -652,6 +652,20 @@ ${lines.length}
     };
   }
 
+  /**
+   * A person's own data for one app, for them to download: the consent for that app and every event
+   * kept for it. Other apps are not included, so a person can take one product's data on its own.
+   */
+  exportApp(cid: string, app: string, now = Date.now()): { app: string; exportedAt: string; consent: UsageConsent | null; events: UsageEvent[] } {
+    checkApp(app);
+    return {
+      app,
+      exportedAt: new Date(now).toISOString(),
+      consent: this.consents(cid).find((c) => c.app === app) ?? null,
+      events: this.events(cid, app),
+    };
+  }
+
   /** Erase a person's consents and events. */
   erase(cid: string): { consents: number; events: number } {
     const consents = this.consents(cid).length;

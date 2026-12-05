@@ -4,6 +4,10 @@
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
 
+### Added in the 5 Dec build round (per-app usage export)
+
+- **Per-app usage export.** `GET /v1/usage/export?app=` lets a signed-in person download one product's usage on its own: the consent for that app and every event kept for it, as an attachment. Other apps are not included. Tests: `test/usage-export.test.ts` (3 cases).
+
 ### Added in the 5 Dec build round (usage dashboard)
 
 - **Usage dashboard by app.** `GET /v1/harvest/dashboard?days=` (service only, 1 to 180, default 30) lists every app side by side: events this window and the window before, percent change, active days, average per day, last active day and anomaly count. Built from daily rollups only, so no row names a person. Covered by `test/harvest-dashboard.test.ts` (4 cases).

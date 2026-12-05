@@ -948,6 +948,11 @@ export function createHrvstServer(
           const days = Number(url.searchParams.get("days") ?? 14);
           return json(res, 200, store.usage.summarise(actor, checkApp(url.searchParams.get("app")), days));
         }
+        // A person downloads one app's usage on its own (consent and kept events), as a file.
+        if (sub === "export" && req.method === "GET" && !action) {
+          res.setHeader("content-disposition", `attachment; filename="hrvst-usage-${checkApp(url.searchParams.get("app"))}.json"`);
+          return json(res, 200, store.usage.exportApp(actor, checkApp(url.searchParams.get("app"))));
+        }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);
           const days = body.days === undefined ? 14 : Number(body.days);
