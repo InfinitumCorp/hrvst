@@ -87,6 +87,13 @@ function amount(value: unknown, what: string): number {
   throw new HrvstError(`${what} must be a number`);
 }
 
+/** A text field: absent or null is empty; anything but a string is refused rather than stringified. */
+function text(value: unknown, what: string): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") throw new HrvstError(`${what} must be a string`);
+  return value;
+}
+
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
 
@@ -251,10 +258,10 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? "");
+          const returnUrl = text(body.returnUrl, "returnUrl") || process.env.HRVST_RETURN_URL || "";
           if (!/^https?:\/\//.test(returnUrl)) throw new HrvstError("returnUrl is required");
           if (action === "checkout") {
-            const planId = String(body.planId ?? "");
+            const planId = text(body.planId, "planId");
             if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));
             return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
           }
@@ -296,8 +303,8 @@ export function createHrvstServer(
         const body = await readBody(req);
         const capture = store.capture({
           owner: ownerFor(who, body.owner),
-          note: String(body.note ?? ""),
-          placeLabel: String(body.placeLabel ?? ""),
+          note: text(body.note, "note"),
+          placeLabel: text(body.placeLabel, "placeLabel"),
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
@@ -333,8 +340,8 @@ export function createHrvstServer(
         const body = await readBody(req);
         return saved(201, store.missionFor(store.postMission({
           buyer: ownerFor(who, body.buyer),
-          title: String(body.title ?? ""),
-          brief: String(body.brief ?? ""),
+          title: text(body.title, "title"),
+          brief: text(body.brief, "brief"),
           rewardCredits: amount(body.rewardCredits, "reward"),
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : amount(body.deadlineDays, "deadlineDays"),
@@ -346,7 +353,7 @@ export function createHrvstServer(
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
         if (action === "claim") return saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
-        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor), actor));
+        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, text(body.packetId, "packetId"), actor), actor));
         if (action === "accept") return saved(200, store.missionFor(store.acceptMission(id, actor), actor));
         if (action === "cancel") return saved(200, store.missionFor(store.cancelMission(id, actor), actor));
         if (action === "release") return saved(200, store.missionFor(store.releaseMission(id, actor), actor));
@@ -357,7 +364,7 @@ export function createHrvstServer(
       if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const scoreId = body.architectScoreId === undefined ? undefined : String(body.architectScoreId);
+        const scoreId = body.architectScoreId === undefined ? undefined : text(body.architectScoreId, "architectScoreId");
         return saved(200, store.markDelivered(id, scoreId));
       }
 
@@ -365,8 +372,8 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(String(body.account ?? ""), amount(body.credits, "credits"), String(body.reason ?? ""));
-        return saved(200, { account: String(body.account).trim(), balance });
+        const balance = store.topUp(text(body.account, "account"), amount(body.credits, "credits"), text(body.reason, "reason"));
+        return saved(200, { account: text(body.account, "account").trim(), balance });
       }
 
       throw new HrvstError("not found", 404);

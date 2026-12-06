@@ -97,3 +97,26 @@ test("category and tags reject non-strings instead of stringifying them", async 
     await new Promise((r) => server.close(r));
   }
 });
+
+test("text fields reject objects and numbers instead of stringifying them", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    for (const bad of [{}, 5, true, ["x"]]) {
+      let res = await post("/v1/captures", { owner: "cid:a", note: bad, placeLabel: "Kerb", placeClass: "street" });
+      assert.equal(res.status, 400, `note ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, /note must be a string/);
+      res = await post("/v1/missions", { buyer: "cid:b", title: bad, brief: "x", rewardCredits: 5, placeClass: "street" });
+      assert.equal(res.status, 400, `title ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, /title must be a string/);
+      res = await post("/v1/credits", { account: bad, credits: 5 });
+      assert.equal(res.status, 400, `account ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, /account must be a string/);
+    }
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
