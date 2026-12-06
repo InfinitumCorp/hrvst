@@ -343,11 +343,12 @@ export class HrvstBackend {
     return mission;
   }
 
-  claimMission(missionId: string, owner: string): Mission {
+  claimMission(missionId: string, ownerInput: string): Mission {
+    const owner = ownerInput.trim();
     const mission = this.requireMission(missionId);
     if (mission.status !== "open") throw new HrvstError("mission is not open", 409);
     lapsed(mission);
-    if (!owner.trim()) throw new HrvstError("owner is required");
+    if (!owner) throw new HrvstError("owner is required");
     bounded(owner, LIMITS.id, "owner");
     if (owner === mission.buyer) throw new HrvstError("buyer cannot claim their own mission");
     mission.status = "claimed";
@@ -446,10 +447,11 @@ export class HrvstBackend {
     return mission;
   }
 
-  license(packetId: string, licensee: string): Grant {
+  license(packetId: string, licenseeInput: string): Grant {
+    const licensee = licenseeInput.trim();
     const packet = this.requirePacket(packetId);
     if (packet.status !== "listed") throw new HrvstError("packet is not listed", 409);
-    if (!licensee.trim()) throw new HrvstError("licensee is required");
+    if (!licensee) throw new HrvstError("licensee is required");
     bounded(licensee, LIMITS.id, "licensee");
     if (licensee === packet.owner) throw new HrvstError("owner already holds the packet");
     if (this.grants.some((g) => g.packetId === packet.id && g.licensee === licensee)) {

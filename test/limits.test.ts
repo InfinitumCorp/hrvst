@@ -158,3 +158,15 @@ test("oversize and non-object bodies are refused", async () => {
     server.close();
   }
 });
+
+test("padded owner and licensee ids cannot dodge the self-claim and self-license checks", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const m = store.postMission({ buyer: "cid:buyer", title: "t", brief: "", rewardCredits: 10, placeClass: "street" });
+  assert.throws(() => store.claimMission(m.id, "  cid:buyer "), /own mission/);
+  assert.equal(store.claimMission(m.id, " cid:field ").claimer, "cid:field");
+  const cap = store.capture({ owner: "cid:a", note: "Loose drain cover by the kerb.", placeLabel: "Kerb", placeClass: "street" });
+  const packet = store.refine(cap.id).packet!;
+  store.decide(packet.id, "list", 10);
+  assert.throws(() => store.license(packet.id, " cid:a "), /owner already holds/);
+});
