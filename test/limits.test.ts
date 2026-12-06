@@ -139,3 +139,22 @@ test("a service naming an owner must send a string", async () => {
     await new Promise((r) => server.close(r));
   }
 });
+
+test("oversize and non-object bodies are refused", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (body: string) =>
+    fetch(`${base}/v1/captures`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body });
+  try {
+    const big = await post(JSON.stringify({ note: "x".repeat(210_000) }));
+    assert.equal(big.status, 413);
+    for (const bad of ["[1]", "null", "5", '"s"']) {
+      const res = await post(bad);
+      assert.equal(res.status, 400, bad);
+      assert.match((await res.json()).error, /must be an object/);
+    }
+  } finally {
+    server.close();
+  }
+});
