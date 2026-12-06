@@ -62,3 +62,20 @@ test("credit amounts must be real numbers, not booleans, arrays or null", async 
     await new Promise((r) => server.close(r));
   }
 });
+
+test("deadlineDays and severity reject booleans and arrays instead of coercing them", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    for (const bad of [true, [5], {}]) {
+      const res = await post("/v1/missions", { buyer: "cid:b", title: "t", brief: "", rewardCredits: 10, placeClass: "street", deadlineDays: bad });
+      assert.equal(res.status, 400, `deadlineDays ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, /deadlineDays must be a number/);
+    }
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

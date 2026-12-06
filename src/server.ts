@@ -150,7 +150,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
   if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
-  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = Number(body.severity);
+  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = amount(body.severity, "severity");
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
     out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
@@ -330,7 +330,7 @@ export function createHrvstServer(
           brief: String(body.brief ?? ""),
           rewardCredits: amount(body.rewardCredits, "reward"),
           placeClass: place(body.placeClass),
-          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
+          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : amount(body.deadlineDays, "deadlineDays"),
         }), actor));
       }
 
