@@ -120,3 +120,22 @@ test("text fields reject objects and numbers instead of stringifying them", asyn
     await new Promise((r) => server.close(r));
   }
 });
+
+test("a service naming an owner must send a string", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const bad of [{}, 5, true, ["cid:a"]]) {
+      const res = await fetch(`${base}/v1/captures`, {
+        method: "POST",
+        headers: { authorization: "Bearer svc", "content-type": "application/json" },
+        body: JSON.stringify({ owner: bad, note: "x", placeLabel: "Kerb", placeClass: "street" }),
+      });
+      assert.equal(res.status, 400, `owner ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, /owner must be a string/);
+    }
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

@@ -109,7 +109,7 @@ async function caller(req: IncomingMessage, token: string | undefined, verifyCid
 
 /** The owner a call acts for: a person is always their own CID; a service names one. */
 function ownerFor(who: Caller, asked: unknown): string {
-  if (who.kind === "service") return String(asked ?? "");
+  if (who.kind === "service") return text(asked, "owner");
   if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
   return who.profile.cid;
 }
