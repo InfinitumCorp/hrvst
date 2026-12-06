@@ -80,6 +80,13 @@ async function readBody(req: IncomingMessage): Promise<Record<string, unknown>> 
   return parsed as Record<string, unknown>;
 }
 
+/** A JSON number or numeric string only: Number() would turn true, [5] or null into a number. */
+function amount(value: unknown, what: string): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string" && value.trim() !== "") return Number(value);
+  throw new HrvstError(`${what} must be a number`);
+}
+
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
 
@@ -302,7 +309,7 @@ export function createHrvstServer(
         if (decision !== "keep" && decision !== "list" && decision !== "delete") {
           throw new HrvstError("action must be keep, list, or delete");
         }
-        const price = body.priceCredits === undefined ? undefined : Number(body.priceCredits);
+        const price = body.priceCredits === undefined ? undefined : amount(body.priceCredits, "price");
         return saved(200, store.decide(id, decision, price, actor));
       }
 
@@ -321,7 +328,7 @@ export function createHrvstServer(
           buyer: ownerFor(who, body.buyer),
           title: String(body.title ?? ""),
           brief: String(body.brief ?? ""),
-          rewardCredits: Number(body.rewardCredits),
+          rewardCredits: amount(body.rewardCredits, "reward"),
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
         }), actor));
@@ -351,7 +358,7 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(String(body.account ?? ""), Number(body.credits), String(body.reason ?? ""));
+        const balance = store.topUp(String(body.account ?? ""), amount(body.credits, "credits"), String(body.reason ?? ""));
         return saved(200, { account: String(body.account).trim(), balance });
       }
 

@@ -43,3 +43,22 @@ test("a malformed JSON body is a 400, not a server error", async () => {
     await new Promise((r) => server.close(r));
   }
 });
+
+test("credit amounts must be real numbers, not booleans, arrays or null", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(`${base}${path}`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    for (const bad of [true, [5], null, "", {}]) {
+      const res = await post("/v1/credits", { account: "cid:x", credits: bad, reason: "t" });
+      assert.equal(res.status, 400, `credits ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, /credits must be a number/);
+    }
+    const ok = await post("/v1/credits", { account: "cid:x", credits: "7", reason: "t" });
+    assert.equal(ok.status, 200);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
