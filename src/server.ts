@@ -149,10 +149,17 @@ function marketFilter(params: URLSearchParams): MarketFilter {
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
-  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
+  if (body.category !== undefined && body.category !== null && body.category !== "") {
+    if (typeof body.category !== "string") throw new HrvstError("category must be a string");
+    out.category = body.category as Category;
+  }
   if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = amount(body.severity, "severity");
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
-    out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
+    if (Array.isArray(body.tags)) {
+      if (!body.tags.every((t) => typeof t === "string")) throw new HrvstError("tags must be strings");
+      out.tags = body.tags as string[];
+    } else if (typeof body.tags === "string") out.tags = body.tags.split(",");
+    else throw new HrvstError("tags must be an array or a comma list");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   return out;

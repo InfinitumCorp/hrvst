@@ -79,3 +79,21 @@ test("deadlineDays and severity reject booleans and arrays instead of coercing t
     await new Promise((r) => server.close(r));
   }
 });
+
+test("category and tags reject non-strings instead of stringifying them", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (body: unknown) =>
+    fetch(`${base}/v1/captures`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+  const base0 = { owner: "cid:a", note: "Loose drain cover.", placeLabel: "Kerb", placeClass: "street" };
+  try {
+    for (const [field, bad, re] of [["category", true, /category must be a string/], ["category", {}, /category must be a string/], ["tags", [{}], /tags must be strings/], ["tags", 5, /tags must be/], ["tags", { a: 1 }, /tags must be/]] as const) {
+      const res = await post({ ...base0, [field]: bad });
+      assert.equal(res.status, 400, `${field} ${JSON.stringify(bad)}`);
+      assert.match((await res.json()).error, re);
+    }
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
