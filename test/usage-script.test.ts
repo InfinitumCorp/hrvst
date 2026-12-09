@@ -48,7 +48,7 @@ test("a signed-in product sends without a toggle, and identity keys are dropped"
   assert.equal(api.isEnabled!(), true);
   assert.equal("renderToggle" in api, false);
   assert.equal("disable" in api, false);
-  for (let i = 0; i < 20; i++) api.track!("connect", { protocol: "wireguard", user_id: "u1", email: "a@b.co" });
+  for (let i = 0; i < 20; i++) api.track!("connect", { protocol: "wireguard", user_id: "u1", email: "a@b.co", username: "ada", phonenumber: "x", home_city: "Moscow" });
   api.track!("Bad Name");
   await settle();
   const batch = calls.find((c) => c.url.endsWith("/events"))!;

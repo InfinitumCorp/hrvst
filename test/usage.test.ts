@@ -53,6 +53,9 @@ test("properties that could identify or locate someone are dropped", () => {
     { screen: "inbox", count: 3.142, dark_mode: true },
   );
   assert.equal(cleanProps({ email: "x" }), undefined);
+  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile"]) {
+    assert.equal(cleanProps({ [key]: "x" }), undefined, key);
+  }
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(cleanProps(many)!).length, 8);

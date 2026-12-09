@@ -25,7 +25,7 @@
  */
 (() => {
   const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
-  const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie)(_|$)/;
+  const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie|fingerprint|imei|mac|serial|username|firstname|lastname|fullname|nickname|login|emailaddress|phonenumber|mobile|ipaddr|ipaddress|street|city|zip|zipcode|postcode|postal|birthday|dob|passport|addr|latitude|longitude|loc|useragent|userid|pass)(?=_|$)/;
   const FLUSH_MS = 15_000;
   const FLUSH_AT = 20;
 
