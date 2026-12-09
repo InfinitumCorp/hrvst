@@ -181,13 +181,21 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     [/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[email]", "email"],
+    // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
+    [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s-]*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, "[phone]", "phone"],
     [/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}\b/g, "[phone]", "phone"],
+    // Any other number written in international form (+44 20 7946 0958, +375 29 123-45-67): a plus,
+    // then 8 to 15 digits in groups.
+    [/(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
     [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
+    // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
+    [/(?<![\d-])\d{3}-\d{3}-\d{3}[\s-]\d{2}(?![\d-])/g, "[id]", "national-id"],
+    [/(?<![\d-])\d{2}\s?\d{2}\s(?:№\s?)?\d{6}(?![\d-])/g, "[id]", "national-id"],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
@@ -211,6 +219,25 @@ export function isGtin(digits: string): boolean {
   let sum = 0;
   for (let i = digits.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(digits[i]) * w;
   return (10 - (sum % 10)) % 10 === Number(digits[digits.length - 1]);
+}
+
+/** Whether the match holds from `min` to `max` digits. */
+function digitCount(match: string, min: number, max: number): boolean {
+  const n = match.replace(/\D/g, "").length;
+  return n >= min && n <= max;
+}
+
+/** The IBAN check: country and check digits moved to the end, letters as 10-35, the number mod 97 is 1. */
+function iban(match: string): boolean {
+  const compact = match.replace(/\s/g, "");
+  if (compact.length < 15 || compact.length > 34) return false;
+  const moved = compact.slice(4) + compact.slice(0, 4);
+  let rest = 0;
+  for (const ch of moved) {
+    const v = ch >= "A" && ch <= "Z" ? String(ch.charCodeAt(0) - 55) : ch;
+    for (const d of v) rest = (rest * 10 + Number(d)) % 97;
+  }
+  return rest === 1;
 }
 
 /** The Luhn checksum that payment card numbers carry; random digit runs fail it nine times in ten. */
