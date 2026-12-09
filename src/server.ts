@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
@@ -179,7 +179,13 @@ async function caller(req: IncomingMessage, token: string | undefined, verifyCid
 
 /** The owner a call acts for: a person is always their own CID; a service names one. */
 function ownerFor(who: Caller, asked: unknown): string {
-  if (who.kind === "service") return String(asked ?? "");
+  if (who.kind === "service") {
+    if (asked !== undefined && asked !== null && typeof asked !== "string") throw new HrvstError("owner must be a Cumulus ID");
+    const named = (asked ?? "").trim();
+    // HRVST's own books are not people: acting as one would spend the rewards held for every other buyer.
+    if (named === ESCROW || named === "platform") throw new HrvstError("that account is HRVST's own and cannot act", 403);
+    return named;
+  }
   if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
   return who.profile.cid;
 }

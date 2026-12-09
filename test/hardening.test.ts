@@ -197,3 +197,17 @@ test("a top-up with a payment ref is credited once, even when the settlement ser
     assert.equal((await post({ account, credits: 30, reason: "x", ref: "no spaces allowed" })).status, 400);
   });
 });
+
+test("a service cannot act as HRVST's own escrow or platform account, nor as a non-text owner", async () => {
+  await withServer(async (base) => {
+    const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+    const mission = { title: "Queue", brief: "How long?", rewardCredits: 1, placeClass: "retail" };
+    assert.equal((await post("/v1/missions", { ...mission, buyer: "escrow" })).status, 403, "would spend every buyer's held rewards");
+    assert.equal((await post("/v1/missions", { ...mission, buyer: " platform " })).status, 403);
+    assert.equal((await post("/v1/captures", { owner: "escrow", note: "n", placeLabel: "p", placeClass: "street" })).status, 403);
+    assert.equal((await post("/v1/missions", { ...mission, buyer: { cid: "x" } })).status, 400);
+    const board = await (await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer svc" } })).json();
+    const listed = board.packets.find((p: { status: string }) => p.status === "listed");
+    if (listed) assert.equal((await post(`/v1/packets/${listed.id}/license`, { licensee: "escrow" })).status, 403);
+  });
+});
