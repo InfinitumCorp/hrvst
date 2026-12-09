@@ -399,7 +399,7 @@ Everything below is optional; a feature whose variables are unset stays off.
 | `SEARXNG_URL`, `BRAVE_SEARCH_API_KEY`, `YANDEX_SEARCH_API_KEY` + `YANDEX_FOLDER_ID` | Web search engines for `/v1/search`; search is off until at least one is set. |
 | `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | The OpenAI-compatible fallback for search answers. |
 | `OMNIROUTE_BASE_URL`, `OMNIROUTE_API_KEY`, `OMNIROUTE_SMART_MODEL` | OmniRoute as the fallback when `AI_BASE_URL` is unset (default base `http://localhost:20128/v1`). |
-| `SEARCH_MODEL` | Model for search answers, ahead of `AI_MODEL` / `OMNIROUTE_SMART_MODEL`. `SEARCH_ANSWERS=off` returns sources without a written answer. |
+| `SEARCH_MODEL` | Model for search answers, ahead of `AI_MODEL` / `OMNIROUTE_SMART_MODEL`. `SEARCH_ANSWERS=off` turns off this `AI_BASE_URL` / OmniRoute fallback (Google and providers you add still answer). |
 | `CONJURE_URL`, `CONJURE_PRODUCT_KEY` | Turn on `/v1/conjure`. |
 | `OPENCLAW_GATEWAY_URL`, `OPENCLAW_GATEWAY_TOKEN`, `OPENCLAW_AGENT` | Turn on `/v1/openclaw` (the SCALVS agent). |
 
