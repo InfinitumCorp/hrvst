@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
-import { createHrvstServer } from "../src/server.ts";
+import { billingReturnUrl, createHrvstServer } from "../src/server.ts";
 import { billingEnabled, createRevenueClient, formatPrice, planCard, type Plan } from "../src/billing.ts";
 
 const PLANS: Plan[] = [
@@ -124,4 +124,15 @@ test("with billing off the account plan routes do not exist", async () => {
   await withServer(null, async (base) => {
     assert.equal((await fetch(`${base}/v1/account/plan`, { headers: ada })).status, 404);
   });
+});
+
+test("the return address after checkout is an http(s) URL, on HRVST_RETURN_URL's origin once that is set", () => {
+  assert.equal(billingReturnUrl("https://evil.example/x", undefined), "https://evil.example/x", "no configured origin: any http(s) URL");
+  assert.equal(billingReturnUrl(undefined, "https://hrvst.example/account"), "https://hrvst.example/account");
+  assert.equal(billingReturnUrl("https://hrvst.example/a?b=1", "https://hrvst.example/account"), "https://hrvst.example/a?b=1");
+  assert.throws(() => billingReturnUrl("https://evil.example/account", "https://hrvst.example/account"), /must be on https:\/\/hrvst.example/);
+  assert.throws(() => billingReturnUrl("https://hrvst.example.evil.example/", "https://hrvst.example/"), /must be on/);
+  for (const bad of ["javascript:alert(1)", "ftp://hrvst.example/", "hrvst.example/account", "", undefined]) {
+    assert.throws(() => billingReturnUrl(bad, undefined), /returnUrl is required/, String(bad));
+  }
 });

@@ -130,6 +130,32 @@ async function webRequest(req: IncomingMessage): Promise<Request> {
   }
 }
 
+/**
+ * Where checkout or the billing portal sends the person back: the one asked for, else HRVST_RETURN_URL.
+ * It must be an http(s) URL, and once HRVST_RETURN_URL is set, on that same origin, so a checkout link
+ * cannot be made to land somewhere else after payment.
+ */
+export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
+  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : String(asked);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new HrvstError("returnUrl is required");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
+  if (configured) {
+    let home: string | undefined;
+    try {
+      home = new URL(configured).origin;
+    } catch {
+      home = undefined;
+    }
+    if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
+  }
+  return raw;
+}
+
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
 
@@ -395,8 +421,7 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? "");
-          if (!/^https?:\/\//.test(returnUrl)) throw new HrvstError("returnUrl is required");
+          const returnUrl = billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL);
           if (action === "checkout") {
             const planId = String(body.planId ?? "");
             if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));
