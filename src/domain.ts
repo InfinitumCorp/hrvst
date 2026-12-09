@@ -1612,17 +1612,22 @@ export class HrvstBackend {
     // and work out those packets' own answers. Against this buyer's summaries of the last 30 days, the
     // packets covered must be the same, or differ by at least SUMMARY_MIN_PACKETS.
     const ids = new Set(packets.map((p) => p.id));
+    // Exactly the same packets as a summary bought in that window: the buyer already paid for these figures
+    // (a double tap, a retry after a lost reply, or opening it again), so it is handed back without charge.
     const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+    let boughtAlready = false;
     for (const sale of this.summarySales) {
       if (sale.buyer !== buyer || sale.category !== category || Date.parse(sale.at) <= cutoff) continue;
       const before = new Set(sale.packets);
       let differ = 0;
       for (const id of ids) if (!before.has(id)) differ++;
       for (const id of before) if (!ids.has(id)) differ++;
-      if (differ > 0 && differ < SUMMARY_MIN_PACKETS) {
+      if (differ === 0) boughtAlready = true;
+      else if (differ < SUMMARY_MIN_PACKETS) {
         throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet${differ === 1 ? "" : "s"}; narrow or widen the search, or wait for more observations`, 409);
       }
     }
+    if (boughtAlready) return { summary, priceCredits: 0 };
     const price = summary.packets * SUMMARY_PRICE_PER_PACKET;
     if (this.balance(buyer) < price) throw new HrvstError(`a summary of ${summary.packets} packets costs ${price} credits`, 402);
     const perPacket = Math.floor((price - Math.round((price * PLATFORM_FEE_BPS) / 10_000)) / summary.packets);

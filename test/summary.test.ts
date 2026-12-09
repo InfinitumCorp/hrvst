@@ -130,8 +130,13 @@ test("a buyer cannot buy two summaries that differ by only a few packets (no sub
   const owners = ["cid:a", "cid:b", "cid:c"];
   for (let i = 0; i < 6; i++) queue(s, owners[i % 3]!, { people: i + 1 });
   const victim = queue(s, "cid:victim", { people: 40 });
-  s.buySummary({ category: "queue" }, "cid:buyer");
-  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"), "the same packets again teach nothing new");
+  const first = s.buySummary({ category: "queue" }, "cid:buyer");
+  const paid = s.balance("cid:buyer");
+  const again = s.buySummary({ category: "queue" }, "cid:buyer"); // the same packets again teach nothing new
+  assert.equal(again.priceCredits, 0, "the same packets again (a double tap, a retry) are not charged twice");
+  assert.equal(s.balance("cid:buyer"), paid);
+  assert.deepEqual(again.summary, first.summary, "the buyer gets the figures they already paid for");
+  assert.equal(s.summarySales.length, 1, "no second sale");
   s.decide(victim.id, "delete", undefined, "cid:victim");
   assert.throws(() => s.buySummary({ category: "queue" }, "cid:buyer"), /differs from one you bought recently by only 1 packet/);
   assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:other"), "checked per buyer");
