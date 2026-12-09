@@ -314,9 +314,9 @@
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       window.CumulusID.signOut();
-      throw new Error(t("Your sign-in ended. Please sign in again."));
+      throw Object.assign(new Error(t("Your sign-in ended. Please sign in again.")), { status: 401 });
     }
-    if (!res.ok) throw new Error(data.error || t("Request failed ({status})", { status: res.status }));
+    if (!res.ok) throw Object.assign(new Error(data.error || t("Request failed ({status})", { status: res.status })), { status: res.status });
     return data;
   }
 
@@ -967,6 +967,8 @@
   }
   /** fetch rejects with a TypeError when the network is down, not when the server says no. */
   const offline = (e) => !navigator.onLine || e instanceof TypeError;
+  /** Replies that say "not now" rather than "no": an ended sign-in, too many requests, a busy or failing server. */
+  const later = (e) => offline(e) || (e && (e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500));
 
   /** Send a capture, or keep it for later when there is no connection. Returns true when it was kept. */
   async function sendCapture(body) {
@@ -983,7 +985,10 @@
     }
   }
 
-  /** Send what is waiting, oldest first. Stops at the first network failure; a refusal stays listed with its reason. */
+  /**
+   * Send what is waiting, oldest first. Stops at the first network failure or "not now" reply (kept for the
+   * next try); a refusal stays listed with its reason.
+   */
   let flushing = false;
   async function flushQueue() {
     if (flushing) return;
@@ -997,7 +1002,7 @@
           sent++;
           writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
         } catch (e) {
-          if (offline(e)) break;
+          if (later(e)) break;
           writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
         }
       }
