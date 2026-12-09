@@ -1127,31 +1127,44 @@
     for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => showTab(b.dataset.tab));
     document.querySelector('[data-tab="activity"]').addEventListener("click", () => setTimeout(markActivitySeen, 1500));
 
+    // A second tap while a capture is still being sent would send the same observation again under a
+    // new clientRef, so it is ignored until the first one is done.
+    let capturing = false;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (capturing) return;
+      capturing = true;
       const f = new FormData(ev.target);
       act(t("Capture"), async () => {
-        const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
-        const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
-        const area = wantsArea ? await roughPosition() : null;
-        const queued = await sendCapture({
-          note: f.get("note"),
-          placeLabel: f.get("placeLabel"),
-          placeClass: f.get("placeClass"),
-          mediaKind: "note",
-          category: f.get("category"),
-          ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
-          ...(tags.length ? { tags } : {}),
-          ...factsIfAny(captureFacts.read()),
-          ...(area ? { area } : {}),
-          clientRef: newRef(),
-          observedAt: new Date().toISOString(),
-        });
-        ev.target.reset();
-        showCaptureFacts();
-        if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
+        try {
+          return await captureFrom(ev.target, f);
+        } finally {
+          capturing = false;
+        }
       });
     });
+    /** Send the capture form's observation, or keep it on the device when there is no connection. */
+    async function captureFrom(form, f) {
+      const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
+      const area = wantsArea ? await roughPosition() : null;
+      const queued = await sendCapture({
+        note: f.get("note"),
+        placeLabel: f.get("placeLabel"),
+        placeClass: f.get("placeClass"),
+        mediaKind: "note",
+        category: f.get("category"),
+        ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
+        ...(tags.length ? { tags } : {}),
+        ...factsIfAny(captureFacts.read()),
+        ...(area ? { area } : {}),
+        clientRef: newRef(),
+        observedAt: new Date().toISOString(),
+      });
+      form.reset();
+      showCaptureFacts();
+      if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
+    }
 
     $("capture-form").elements.category.addEventListener("change", showCaptureFacts);
     $("template-save").addEventListener("click", () => {
