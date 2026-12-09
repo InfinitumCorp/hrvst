@@ -27,7 +27,10 @@ document touches disk:
   plaintext: the proof chain, market listings, exports, erasure and privacy filter are untouched.
 - On disk, non-sensitive structure stays plaintext **by design**: place labels, place classes,
   categories, tags, severities, statuses, prices, credit ledger entries, activity lines, grant
-  metadata. These are what makes the market searchable; sealing them would break search.
+  metadata, checklist answers (`facts`, already through the privacy filter; barcodes included),
+  the coarse area (snapped to about 1 km), `observedAt`, follow-up links, and missions' titles,
+  briefs and questions. These are what makes the market searchable; sealing them would break search.
+  What is sealed: capture notes, packet observations, photos, mission answers and usage events.
 
 ## Master key
 
@@ -72,7 +75,7 @@ only capture templates, the offline queue and the Cumulus ID token in localStora
 - **Browser storage** on the contributor's device: capture templates, the offline send queue
   (localStorage) and the Cumulus ID token (sessionStorage). Device security is the device's job.
 - **Deliberately searchable fields** (listed above): place labels, tags, categories, statuses,
-  ledger reasons, activity titles. They are visible in the data file in plaintext. Anyone who can
+  ledger reasons, activity titles, checklist answers, coarse areas, mission titles and briefs. They are visible in the data file in plaintext. Anyone who can
   read the file learns *what kind* of observations exist, though not their text content.
 - **Derived hashes**: capture `rawDigest` and packet proof-chain hashes are SHA-256 over plaintext
   fields and stay as they are — they are the integrity feature, never committed elsewhere, and do
