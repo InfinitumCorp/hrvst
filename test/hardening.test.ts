@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { getBackend } from "../src/domain.ts";
-import { createHrvstServer, createRateLimiter } from "../src/server.ts";
+import { createHrvstServer, createRateLimiter, rateFromEnv } from "../src/server.ts";
+import { request } from "node:http";
 import { createCidVerifier } from "../src/cid.ts";
 
 test("the rate limiter counts reads and writes separately and resets each minute", () => {
@@ -81,4 +82,38 @@ test("an unexpected failure is a plain 500 that does not reveal internals", asyn
     store.file = before;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a rate from the environment must be a whole number; anything else keeps the default", () => {
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(rateFromEnv(undefined, 60), 60);
+    assert.equal(rateFromEnv("", 60), 60);
+    assert.equal(rateFromEnv("  ", 60), 60);
+    assert.equal(rateFromEnv("0", 60), 0, "0 turns the limit off on purpose");
+    assert.equal(rateFromEnv("25", 60), 25);
+    assert.equal(rateFromEnv("abc", 60), 60, "a typo never turns the limit off");
+    assert.equal(rateFromEnv("-5", 60), 60);
+    assert.equal(rateFromEnv("2.5", 60), 60);
+  } finally {
+    console.error = quiet;
+  }
+});
+
+test("a request path that is not a valid URL gets a 400 and the server keeps running", async () => {
+  await withServer(async (base) => {
+    const { hostname, port } = new URL(base);
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request({ hostname, port, path: "//", method: "GET" }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(status, 400);
+    const after = await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer t-ada" } });
+    assert.equal(after.status, 200, "the server still answers afterwards");
+  });
 });
