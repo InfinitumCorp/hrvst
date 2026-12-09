@@ -68,6 +68,7 @@ function walk(seed: number) {
     "observations from",
     "was seen more than",
     "wants an observation within",
+    "already hold this observation",
   ];
 
   for (let step = 0; step < 400; step++) {

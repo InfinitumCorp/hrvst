@@ -28,7 +28,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed (not yet submitted) missions at a time, the 11th is `409` |
 | POST | `/v1/missions/:id/submit` | `{ packetId }` |
 | GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation comes with the licence that accepting creates |
-| POST | `/v1/missions/:id/accept` | pays the claimer from escrow |
+| POST | `/v1/missions/:id/accept` | pays the claimer from escrow; a packet the buyer already holds (e.g. sent again to the next round) is `409`, nothing charged, and the buyer rejects it to reopen the mission |
 | POST | `/v1/missions/:id/cancel` | buyer withdraws an open mission, or one claimed over 7 days ago with no submission; the reward comes back |
 | POST | `/v1/missions/:id/release` | claimer gives the mission back; they can claim that same mission again after 10 minutes (`429` before) |
 | POST | `/v1/missions/:id/reject` | buyer turns a submission down; the mission reopens, the reward stays held, and that packet cannot be sent again |

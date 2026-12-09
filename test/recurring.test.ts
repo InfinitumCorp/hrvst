@@ -113,9 +113,9 @@ test("the same packet sent to the next round is not charged to the buyer a secon
   s.claimMission(first.id, "cid:field");
   s.submitMission(first.id, packet.id, "cid:field");
   s.acceptMission(first.id, "cid:buyer");
-  const paid = s.balance("cid:buyer");
 
   s.sweep(now + 7 * DAY + 1000);
+  const paid = s.balance("cid:buyer"); // after the next round's reward is held in escrow
   const second = [...s.missions.values()].find((m) => m.series?.index === 2)!;
   s.claimMission(second.id, "cid:field");
   s.submitMission(second.id, packet.id, "cid:field");
