@@ -500,7 +500,8 @@ export class HrvstBackend {
   /** Built-in usage collection for Infinitum user files; see usage.ts. */
   usage = new UsageLedger();
   /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
-  cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
+  /** Group reports sold: who bought which app's report when, and the report itself (records before it was kept have none). */
+  cohortSales: Array<{ buyer: string; app: string; at: string; report?: CohortReport }> = [];
   /** Checklist summaries sold in the last 30 days, with the packets each covered (see buySummary). */
   summarySales: SummarySale[] = [];
   /** Photo files by capture id, metadata already stripped. Kept apart from the board, which only shows PhotoRef. */
@@ -1680,7 +1681,11 @@ export class HrvstBackend {
     if (!buyer.trim()) throw new HrvstError("buyer is required");
     bounded(buyer, LIMITS.id, "buyer");
     const since = now - Math.max(days, 14) * 24 * 60 * 60 * 1000;
-    if (this.cohortSales.some((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since)) {
+    const earlier = this.cohortSales.find((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since);
+    if (earlier) {
+      // The same request again (a double tap, a retry after a lost reply): the report they paid for, unchanged
+      // and free. It is the old figures, so it cannot be compared with a newer report.
+      if (earlier.report && earlier.report.days === days) return { report: earlier.report, priceCredits: 0 };
       throw new HrvstError("you already bought a group report on this app recently; one per app per window", 409);
     }
     const { report, people } = this.usage.cohortReport(app, days, now);
@@ -1695,7 +1700,7 @@ export class HrvstBackend {
       this.notify(cid, "cohort_sold", `${app} app`, { credits: each });
     }
     this.credit("platform", price - each * people.length, `group report fee ${app}`);
-    this.cohortSales.push({ buyer, app, at: new Date(now).toISOString() });
+    this.cohortSales.push({ buyer, app, at: new Date(now).toISOString(), report });
     return { report, priceCredits: price };
   }
 
@@ -1962,7 +1967,7 @@ export interface SummarySale {
 export type StoredState = Omit<Board, "activity"> & {
   activity?: Activity[];
   usage?: StoredUsage;
-  cohortSales?: Array<{ buyer: string; app: string; at: string }>;
+  cohortSales?: Array<{ buyer: string; app: string; at: string; report?: CohortReport }>;
   summarySales?: SummarySale[];
   /** Photo files by capture, base64 (sealed when a master key is configured). Files written before photos have none. */
   photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;

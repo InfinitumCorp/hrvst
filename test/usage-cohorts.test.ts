@@ -82,14 +82,19 @@ test("leaving the pool or turning sharing off takes a person out of later report
 test("one buyer gets one report per app per window, so two reports cannot be compared", () => {
   const s = crowd(12);
   const now = Date.now();
-  s.buyCohort(APP, "cid:buyer", 14, now);
+  const bought = s.buyCohort(APP, "cid:buyer", 14, now);
+  const paid = s.balance("cid:buyer");
   s.usage.setPooled("cid:p00", APP, false);
-  assert.throws(() => s.buyCohort(APP, "cid:buyer", 14, now + 60_000), /already bought/);
+  const retry = s.buyCohort(APP, "cid:buyer", 14, now + 60_000);
+  assert.deepEqual(retry, { report: bought.report, priceCredits: 0 }, "the same request again returns the report already paid for, unchanged");
+  assert.equal(s.balance("cid:buyer"), paid, "and charges nothing");
+  assert.equal(s.cohortSales.length, 1);
   assert.throws(() => s.buyCohort(APP, "cid:buyer", 7, now + 60_000), /already bought/, "a shorter window does not get round it");
   s.credit("cid:other-buyer", 500, "top up");
   s.buyCohort(APP, "cid:other-buyer", 14, now + 60_000);
   const again = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
-  assert.throws(() => again.buyCohort(APP, "cid:buyer", 14, now + 120_000), /already bought/, "remembered across a restart");
+  assert.throws(() => again.buyCohort(APP, "cid:buyer", 7, now + 120_000), /already bought/, "remembered across a restart");
+  assert.deepEqual(again.buyCohort(APP, "cid:buyer", 14, now + 120_000).report, bought.report, "the report is kept across a restart");
   assert.equal(again.pruneCohortSales(now + 31 * 24 * 60 * 60 * 1000), 2, "records go after 30 days");
 });
 
