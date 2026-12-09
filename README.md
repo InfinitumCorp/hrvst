@@ -211,7 +211,7 @@ In the web app, the import sits under the capture form. Choose a CSV or JSON fil
 A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
 - **Metadata is stripped twice.**
   - The web app redraws the picture on the device, at most 1600 pixels a side, so the camera's metadata never leaves the phone.
-  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
+  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, embedded thumbnails, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
   - The capture's `photo` lists what was removed, along with the size and a SHA-256 of the stored file.
 - **The person confirms what is in it.** HRVST cannot see faces, number plates or screens, so the owner must confirm there are none (`confirmClear`). Restricted places take no photo at all.
 - **It travels with the packet.** The photo adds 0.02 quality, the listing shows `hasPhoto`, and the market filters with `withPhoto=1`.
