@@ -1223,12 +1223,12 @@ export class HrvstBackend {
   }
 
   /** The licensee collects what they paid for. The contributor stays anonymous. */
-  delivery(grantId: string, actor?: string): Delivery {
+  delivery(grantId: string, actor?: string, chain = this.walkChain()): Delivery {
     const grant = this.grants.find((g) => g.id === grantId);
     if (!grant) throw new HrvstError("grant not found", 404);
     mustBe(actor, grant.licensee, "licensee");
     const { owner: _o, captureId: _c, status: _s, priceCredits: _p, remindAt: _r, ...packet } = this.requirePacket(grant.packetId);
-    const { report, sealed } = this.walkChain();
+    const { report, sealed } = chain;
     const check: ProofCheck = !report.ok ? "broken" : sealed.has(packet.id) ? "verified" : "linked";
     const mission = grant.terms.startsWith("mission:") ? this.missions.get(grant.terms.slice("mission:".length)) : undefined;
     if (mission?.questions) return { grant, packet, check, questions: mission.questions, answers: mission.answers ?? {} };
@@ -1237,7 +1237,9 @@ export class HrvstBackend {
 
   /** Every licence this person holds, as they would collect it, oldest first. */
   purchasesFor(cid: string): Delivery[] {
-    return this.grants.filter((g) => g.licensee === cid).map((g) => this.delivery(g.id, cid));
+    // One walk of the proof chain serves every purchase, not one walk per purchase.
+    const chain = this.walkChain();
+    return this.grants.filter((g) => g.licensee === cid).map((g) => this.delivery(g.id, cid, chain));
   }
 
   /** Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved. */

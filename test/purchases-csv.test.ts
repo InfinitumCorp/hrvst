@@ -56,3 +56,26 @@ test("GET /v1/grants/export.csv answers text/csv with a BOM for the signed-in li
     await new Promise((r) => server.close(r));
   }
 });
+
+test("purchasesFor walks the proof chain once, and each purchase matches its single delivery", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:bob", 5000, "top up");
+  for (let i = 0; i < 30; i++) {
+    const cap = s.capture({ owner: "cid:ann", note: `Queue at till ${i}, a few people.`, placeLabel: "Shop", placeClass: "retail", category: "queue", facts: { people: i } });
+    const p = s.refine(cap.id, false, "cid:ann").packet!;
+    s.decide(p.id, "list", 10, "cid:ann");
+    s.license(p.id, "cid:bob");
+  }
+  const walks = { n: 0 };
+  const proto = Object.getPrototypeOf(s) as { walkChain: () => unknown };
+  const original = proto.walkChain;
+  (s as unknown as { walkChain: () => unknown }).walkChain = function (this: unknown) {
+    walks.n++;
+    return original.call(this);
+  };
+  const all = s.purchasesFor("cid:bob");
+  assert.equal(walks.n, 1);
+  assert.equal(all.length, 30);
+  assert.ok(all.every((d) => d.check === "verified"));
+  assert.deepEqual(all[7], s.delivery(all[7]!.grant.id, "cid:bob"));
+});
