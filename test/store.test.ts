@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -30,6 +30,26 @@ test("a data file keeps captures, credits and the proof chain across restarts", 
     // The chain continues from the saved tip, not from genesis.
     const next = second.capture({ owner: "cid:field", note: "Second kerb crack nearby.", placeLabel: "Stop 5", placeClass: "street" });
     assert.equal(second.refine(next.id).packet?.previousProof, packet!.proof);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a save that cannot complete throws, leaves no half-written temp file and keeps the old data file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-"));
+  try {
+    const file = join(dir, "hrvst.json");
+    const store = openBackend(file);
+    store.credit("cid:buyer", 40, "top up");
+    store.save();
+    const before = readFileSync(file, "utf8");
+    // A directory where the data file should go: the rename fails.
+    const blocked = join(dir, "blocked");
+    mkdirSync(join(blocked, "inside"), { recursive: true });
+    assert.throws(() => store.save(blocked));
+    assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith(".tmp")), [], "temp file removed");
+    assert.equal(readFileSync(file, "utf8"), before, "the good data file is untouched");
+    assert.equal(openBackend(file).balance("cid:buyer"), 40);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

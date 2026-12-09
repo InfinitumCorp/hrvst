@@ -9,7 +9,7 @@ import {
   type UsageState,
   type UsageSummary,
 } from "./usage.ts";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { StrippedPhoto } from "./photo.ts";
 import {
@@ -1708,13 +1708,29 @@ export class HrvstBackend {
     return store;
   }
 
-  /** Write the store to disk atomically (temp file, then rename). No-op without a data file. */
+  /**
+   * Write the store to disk atomically (temp file, flushed to disk, then rename). No-op without a data
+   * file. The flush means a power cut right after the rename cannot leave an empty data file; a failed
+   * write (disk full) leaves the old file as it was and removes the half-written temp file.
+   */
   save(file = this.file) {
     if (!file) return;
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.toJSON()), { mode: 0o600 });
-    renameSync(tmp, file);
+    const text = JSON.stringify(this.toJSON());
+    try {
+      const fd = openSync(tmp, "w", 0o600);
+      try {
+        writeFileSync(fd, text);
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      renameSync(tmp, file);
+    } catch (error) {
+      rmSync(tmp, { force: true });
+      throw error;
+    }
   }
 
   file?: string;
