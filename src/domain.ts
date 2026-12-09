@@ -839,11 +839,12 @@ export class HrvstBackend {
       packet.status = "private";
       return packet;
     }
+    // Refuse before changing anything: a refused listing must not leave a new price behind.
+    const restricted = restrictedSalePlace(packet);
+    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (priceCredits !== undefined) {
       packet.priceCredits = creditsIn(priceCredits, "price");
     }
-    const restricted = restrictedSalePlace(packet);
-    if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     const firstListing = packet.status !== "listed";
     packet.status = "listed";
     // Buyers who asked for a follow-up on the earlier packet hear that one is on the market.
