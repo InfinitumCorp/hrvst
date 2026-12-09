@@ -224,3 +224,22 @@ test("JPEG: a JFIF or JFXX thumbnail is cut and a plain JFIF header is kept", ()
   assert.ok(out.removed.includes("thumbnail"));
   assert.equal(out.width, 320);
 });
+
+test("JPEG: data under reserved extension markers (0xF0-0xFD) is cut", () => {
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xe0, "JFIF\0\x01\x02\0\0\x01\0\x01\0\0"),
+    seg(0xf1, "HIDDEN-IN-JPG1 GPS 55.75"),
+    seg(0xfd, "HIDDEN-IN-JPG13"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(100, 50),
+    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  assert.ok(!out.bytes.toString("latin1").includes("HIDDEN"));
+  assert.ok(out.removed.includes("other metadata"));
+  assert.equal(out.height, 50);
+});
