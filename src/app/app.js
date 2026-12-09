@@ -325,22 +325,36 @@
    * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
    * file is fetched with the sign-in token and read here; it is never put in a URL anyone could share.
    */
+  // Each entry is the load itself, so a redraw while a photo is still loading waits for that load instead
+  // of fetching it again. At most PHOTO_CACHE photos (each up to ~2 MB as a data: URL) are kept; the
+  // least recently shown goes first. A failed load is forgotten so the next redraw tries again.
+  const PHOTO_CACHE = 30;
   const photoCache = new Map();
-  async function photoData(path, digest) {
+  function photoData(path, digest) {
     const key = `${path}#${digest}`;
-    if (photoCache.has(key)) return photoCache.get(key);
+    const hit = photoCache.get(key);
+    if (hit) {
+      photoCache.delete(key);
+      photoCache.set(key, hit);
+      return hit;
+    }
+    const load = loadPhoto(path);
+    photoCache.set(key, load);
+    while (photoCache.size > PHOTO_CACHE) photoCache.delete(photoCache.keys().next().value);
+    load.catch(() => { if (photoCache.get(key) === load) photoCache.delete(key); });
+    return load;
+  }
+  async function loadPhoto(path) {
     const token = window.CumulusID && window.CumulusID.token();
     const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
     const blob = await res.blob();
-    const url = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result);
       r.onerror = () => reject(r.error);
       r.readAsDataURL(blob);
     });
-    photoCache.set(key, url);
-    return url;
   }
 
   /** An <img> that fills in once the photo has loaded. */
