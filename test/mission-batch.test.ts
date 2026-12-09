@@ -139,3 +139,16 @@ test("a mission's clientRef is shown to its buyer only, and survives a restart",
   assert.equal(back.missionPostedWith("cid:buyer", "ref-abcdef01")!.id, m.id);
   assert.equal(back.missionPostedWith("cid:other", "ref-abcdef01"), undefined);
 });
+
+test("an open mission does not show earlier claimers' rejected packet ids to anyone but its buyer", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 100, "top up");
+  const m = s.postMission(ask);
+  const packet = packetOf(s, "cid:field");
+  s.claimMission(m.id, "cid:field");
+  s.submitMission(m.id, packet.id, "cid:field");
+  s.rejectMission(m.id, "cid:buyer");
+  assert.deepEqual(s.missionFor(m, "cid:buyer").rejectedPackets, [packet.id]);
+  assert.equal(s.missionFor(m, "cid:passer-by").rejectedPackets, undefined);
+  assert.equal(JSON.stringify(s.snapshotFor("cid:passer-by").missions).includes(packet.id), false);
+});

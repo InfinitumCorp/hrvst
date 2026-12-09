@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   cohortPrice,
+  cohortShownPeople,
   describeUsage,
   UsageLedger,
   USAGE_MIN_EVENTS,
@@ -1503,7 +1504,7 @@ export class HrvstBackend {
   missionFor(mission: Mission, cid?: string): Mission {
     if (cid === undefined) return mission;
     const hide = (who: string) => (who === cid ? who : ANONYMOUS);
-    const { answers, clientRef, ...rest } = mission;
+    const { answers, clientRef, rejectedPackets, ...rest } = mission;
     // Answers are part of what the buyer pays for: the claimer sees their own, the buyer only after accepting.
     const seesAnswers = answers && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
     return {
@@ -1512,6 +1513,8 @@ export class HrvstBackend {
       ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}),
       ...(seesAnswers ? { answers } : {}),
       ...(clientRef && mission.buyer === cid ? { clientRef } : {}),
+      // Earlier claimers' packet ids are theirs and the buyer's business, not every passer-by's.
+      ...(rejectedPackets && mission.buyer === cid ? { rejectedPackets } : {}),
     };
   }
 
@@ -1714,8 +1717,8 @@ export class HrvstBackend {
 
   /**
    * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person it
-   * shows (the count rounded down to a multiple of 5, so the price never reveals the exact number); the platform keeps its 15% and the rest is split equally among those people (any remainder from
-   * the split goes to the platform). Each of them sees the sale in their activity, without the buyer.
+   * shows (the count rounded down to a multiple of 5, so the price never reveals the exact number); the platform keeps its 15% and each of those people gets an equal
+   * share sized for the largest group shown alike (see below), the rest going to the platform. Each of them sees the sale in their activity, without the buyer.
    */
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
     if (!buyer.trim()) throw new HrvstError("buyer is required");
@@ -1733,7 +1736,10 @@ export class HrvstBackend {
     if (sellers.length < people.length) throw new HrvstError("you are part of this group; buy a report you are not in", 409);
     const price = cohortPrice(people.length);
     const pool = price - Math.round((price * PLATFORM_FEE_BPS) / 10_000);
-    const each = Math.floor(pool / people.length);
+    // Everyone gets the share for the largest group that rounds to the shown count (shown + 4): dividing by
+    // the exact head count would put that count in each member's payout (85 credits: 8 each for 10 people,
+    // 7 for 11 or 12, 6 for 13 or 14). The unpaid part goes to the platform.
+    const each = Math.floor(pool / (cohortShownPeople(people.length) + 4));
     this.credit(buyer, -price, `group report ${app}`);
     for (const cid of people) {
       this.credit(cid, each, `group report ${app}`);

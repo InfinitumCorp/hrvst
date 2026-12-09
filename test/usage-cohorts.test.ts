@@ -55,11 +55,12 @@ test("the buyer pays per person, the platform keeps 15%, and each person gets an
   const s = crowd(12);
   s.buyCohort(APP, "cid:buyer");
   assert.equal(s.balance("cid:buyer"), 10_000 - 100);
-  // 12 people shown as 10, so 100 credits: platform 15, pool 85, 12 people get 7 each (84), remainder 1 to the platform.
-  for (let i = 0; i < 12; i++) assert.equal(s.balance(`cid:p${String(i).padStart(2, "0")}`), 7);
-  assert.equal(s.balance("platform"), 16);
+  // 12 people shown as 10, so 100 credits: platform 15, pool 85; each share is 85 / 14 (the most people shown
+  // as 10) = 6, so 12 get 6 each (72) and the remaining 13 go to the platform.
+  for (let i = 0; i < 12; i++) assert.equal(s.balance(`cid:p${String(i).padStart(2, "0")}`), 6);
+  assert.equal(s.balance("platform"), 28);
   const line = s.snapshotFor("cid:p03").activity[0]!;
-  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, 7]);
+  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, 6]);
   assert.equal(JSON.stringify(line).includes("cid:buyer"), false);
 });
 
@@ -107,4 +108,13 @@ test("action shares are given to one decimal, so they do not reveal the exact he
     const share = report.actions.find((a) => a.name === "export")!.share;
     assert.equal(share * 10, Math.round(share * 10), `share ${share} for ${n} people has one decimal at most`);
   }
+});
+
+test("a member's share is the same for every group size shown alike, so it does not give the exact size away", () => {
+  const shares = [10, 11, 12, 13, 14].map((n) => {
+    const s = crowd(n);
+    s.buyCohort(APP, "cid:buyer");
+    return s.balance("cid:p00");
+  });
+  assert.deepEqual(new Set(shares).size, 1, `shares ${shares.join(", ")}`);
 });
