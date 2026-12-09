@@ -92,3 +92,41 @@ test("a second tap on Post mission while the first post is under way does not po
   finish();
   await Promise.all(acts);
 });
+
+test("a second tap on Save follow-up while the first is being saved does not make two follow-ups", async () => {
+  const FOLLOW = APP.slice(APP.indexOf("  function followUpForm(p) {"), APP.indexOf('  /** "Look again in'));
+  const buttons: { onclick?: () => unknown }[] = [];
+  const h = (_tag: string, attrs: Record<string, unknown> = {}) => {
+    const el = { ...attrs, value: "" } as { onclick?: () => unknown; value: string };
+    if (typeof attrs.onclick === "function") buttons.push(el);
+    return el;
+  };
+  const sent: unknown[] = [];
+  let finish: () => void = () => {};
+  const api = (path: string, body: unknown) => {
+    sent.push([path, body]);
+    return new Promise((resolve) => (finish = () => resolve({})));
+  };
+  const acts: Promise<unknown>[] = [];
+  const act = (_label: string, fn: () => Promise<unknown>) => {
+    const p = fn().catch(() => {});
+    acts.push(p);
+    return p;
+  };
+  const followUpForm = new Function("h", "t", "act", "api", "factForm", "factsIfAny", "FOLLOW_UP", `${FOLLOW}\nreturn followUpForm;`)(
+    h, (s: string) => s, act, api, () => ({ el: {}, read: () => ({}) }), () => ({}), { same: "Same" },
+  );
+  followUpForm({ id: "pkt_1", category: "other" });
+  const save = buttons.at(-1)!.onclick!;
+  save();
+  save();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sent.length, 1, "the double tap saves one follow-up");
+  finish();
+  await Promise.all(acts);
+  save();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(sent.length, 2, "once it is saved, another follow-up can be sent");
+  finish();
+  await Promise.all(acts);
+});

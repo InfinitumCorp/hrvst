@@ -451,6 +451,20 @@
     const facts = factForm(p.category);
     const note = h("textarea", { rows: 2, maxlength: 2000, "aria-label": t("What do you see now?"), placeholder: t("What do you see now?") });
     const state = h("select", { "aria-label": t("Since last time") }, Object.entries(FOLLOW_UP).map(([value, label]) => h("option", { value }, t(label))));
+    // Each follow-up is a new capture, so a second tap while the first is being saved is ignored
+    // rather than saving the same follow-up twice.
+    let saving = false;
+    const save = () => {
+      if (saving) return;
+      saving = true;
+      return act(t("Follow up"), async () => {
+        try {
+          return await api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) });
+        } finally {
+          saving = false;
+        }
+      });
+    };
     return h("details", { class: "photo-add" },
       h("summary", {}, t("Follow up")),
       h("div", { class: "form" },
@@ -460,7 +474,7 @@
         h("p", { class: "muted" }, t("The place, its kind, category, tags and area come from the earlier observation. The follow-up is a new capture: refine it as usual.")),
         h("button", {
           type: "button",
-          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) })),
+          onclick: save,
         }, t("Save follow-up")),
       ),
     );
