@@ -445,7 +445,7 @@ export function createHrvstServer(
               if (typeof orgName !== "string" || orgName.trim().length > 120) throw new HrvstError("orgName must be text of at most 120 characters");
               return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, orgName.trim() || undefined));
             }
-            return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
+            return json(res, 200, { status: "checkout", url: (await revenue.checkout(cidToken, planId, returnUrl)).url });
           }
           if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));
         }

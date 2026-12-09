@@ -142,3 +142,28 @@ test("the return address after checkout is an http(s) URL, on HRVST_RETURN_URL's
     assert.throws(() => billingReturnUrl(bad, undefined), /returnUrl is required/, String(bad));
   }
 });
+
+test("an odd answer from the revenue Worker is a clear 502, never a crash or a page without an address", async () => {
+  const answers: Record<string, Response> = {};
+  const fetchImpl = async (url: string) => answers[new URL(url).pathname] ?? new Response("{}", { status: 404 });
+  const client = createRevenueClient("https://revenue.example", fetchImpl);
+  const failsWith = async (run: () => Promise<unknown>, status: number) => {
+    await assert.rejects(run, (e: unknown) => (e as { status?: number }).status === status && e instanceof Error && !(e instanceof TypeError));
+  };
+  // A failing answer whose body is JSON null, a list or a bare string.
+  for (const body of ["null", "[1]", '"down"']) {
+    answers["/v1/billing/portal"] = new Response(body, { status: 503 });
+    await failsWith(() => client.portal("t", "https://hrvst.example/"), 502);
+  }
+  // A 4xx keeps its status and only a text message is taken.
+  answers["/v1/billing/portal"] = new Response(JSON.stringify({ error: { message: { html: 1 }, code: 7 } }), { status: 409 });
+  await assert.rejects(() => client.portal("t", "https://hrvst.example/"), (e: { status?: number; message?: string; code?: unknown }) =>
+    e.status === 409 && e.message === "billing request failed (409)" && e.code === undefined);
+  // A 200 without a usable web address.
+  for (const body of ["null", "{}", JSON.stringify({ url: 5 }), JSON.stringify({ url: "javascript:alert(1)" }), JSON.stringify({ url: "not a url" })]) {
+    answers["/v1/subscriptions/checkout"] = new Response(body, { status: 200 });
+    await failsWith(() => client.checkout("t", "hrvst_pro", "https://hrvst.example/"), 502);
+  }
+  answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: "https://checkout.stripe.test/x", status: "paid" }), { status: 200 });
+  assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/x" });
+});

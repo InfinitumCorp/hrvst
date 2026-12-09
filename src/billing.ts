@@ -126,12 +126,31 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     } catch {
       throw new RevenueError("billing is unreachable right now", 502);
     }
-    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: string } | string };
+    // A body that is not a JSON object (null, a list, a bare string) is read as empty, so it cannot crash HRVST.
+    const parsed: unknown = await res.json().catch(() => ({}));
+    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as {
+      error?: { message?: unknown; code?: unknown } | string;
+    };
     if (!res.ok) {
-      const err = typeof data.error === "object" ? data.error : { message: data.error };
-      throw new RevenueError(err?.message || `billing request failed (${res.status})`, res.status >= 500 ? 502 : res.status, err?.code);
+      const err = data.error && typeof data.error === "object" ? data.error : { message: data.error };
+      const message = typeof err.message === "string" && err.message ? err.message.slice(0, 300) : `billing request failed (${res.status})`;
+      // Only a client error passes through as is; anything else (a redirect, an odd code, an outage) is a 502.
+      const status = res.status >= 400 && res.status < 500 ? res.status : 502;
+      throw new RevenueError(message, status, typeof err.code === "string" ? err.code : undefined);
     }
     return data as T;
+  }
+  /** Checkout and the portal must answer with a web address to open; anything else is the Worker's fault, not the person's. */
+  async function link(path: string, token: string, body: Record<string, unknown>): Promise<{ url: string }> {
+    const { url } = await call<{ url?: unknown }>(path, token, body);
+    let ok = false;
+    try {
+      ok = typeof url === "string" && ["https:", "http:"].includes(new URL(url).protocol);
+    } catch {
+      ok = false;
+    }
+    if (!ok) throw new RevenueError("billing did not return a page to open", 502);
+    return { url: url as string };
   }
   return {
     base: root,
@@ -144,8 +163,8 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
       return e.products?.find((p) => p.product === PRODUCT) ?? null;
     },
     checkout: (token, planId, returnUrl, quantity) =>
-      call<{ url: string }>("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),
-    portal: (token, returnUrl) => call<{ url: string }>("/v1/billing/portal", token, { returnUrl }),
+      link("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),
+    portal: (token, returnUrl) => link("/v1/billing/portal", token, { returnUrl }),
     becomeBusiness: (token, name) => call<unknown>("/v1/me/org", token, { kind: "business", ...(name ? { name } : {}) }),
   };
 }
