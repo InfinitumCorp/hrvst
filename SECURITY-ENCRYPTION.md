@@ -50,6 +50,11 @@ and are sealed by the next successful `save()` — migration happens through nor
 field family at a time, nothing all-or-nothing. The reverse also works while a file still has no
 sealed values. Sealed values never get wrapped twice (sealing works from plaintext copies only).
 
+Without a key, a plaintext value that itself begins with `inf5:` or `inf5~` (a note typed that
+way) is written as `inf5~` + the value, so it is never mistaken for a sealed value on load; the
+prefix is removed when the file is read. A file written before this escape existed that holds such
+a note in plaintext will still not load under the old rule; edit that note in the file by hand.
+
 ## GCM here, XTS deliberately not
 
 The reference library provides AES-256-XTS+HMAC for files, volumes and local databases with

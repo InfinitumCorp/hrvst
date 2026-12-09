@@ -30,6 +30,11 @@ import * as inf5 from "../third_party/inf512-v1/dist/src/index.js";
 
 /** Disambiguates a sealed value from legacy plaintext stored before inf512-v1. */
 export const SEALED_MARKER = "inf5:";
+/**
+ * Without a key, a plaintext value that itself starts with the marker (a note typed as "inf5: ...")
+ * is written behind this prefix, so it is never mistaken for a sealed value when the file is read back.
+ */
+export const PLAIN_ESCAPE = "inf5~";
 /** Product name bound into every info string: "inf512-v1|hrvst|<purpose>|<id>". */
 const PRODUCT = "hrvst";
 const ENV_VAR = "INF512_MASTER_KEY";
@@ -98,13 +103,14 @@ function info(purpose: string, id: string): string {
 
 /** Plaintext to the wire form: marker + base64 of the frozen GCM envelope. Null key passes text through. */
 export function sealValue(key: Uint8Array | null, purpose: string, id: string, plaintext: string): string {
-  if (!key) return plaintext;
+  if (!key) return plaintext.startsWith(SEALED_MARKER) || plaintext.startsWith(PLAIN_ESCAPE) ? PLAIN_ESCAPE + plaintext : plaintext;
   const env = inf5.sealGcm(key, info(purpose, id), Buffer.from(plaintext, "utf8"));
   return SEALED_MARKER + Buffer.from(env).toString("base64");
 }
 
 /** Wire form back to plaintext. Legacy values without the marker pass through unchanged (migrated on next save). */
 export function openValue(key: Uint8Array | null, purpose: string, id: string, stored: string): string {
+  if (stored.startsWith(PLAIN_ESCAPE)) return stored.slice(PLAIN_ESCAPE.length);
   if (!stored.startsWith(SEALED_MARKER)) return stored;
   if (!key) {
     throw new Error(

@@ -258,3 +258,30 @@ test("every sealed field family uses its own info purpose and record id", () => 
     );
   });
 });
+
+test("without a key, a note that starts with the sealed marker still loads back exactly", () => {
+  withKey(null, () => {
+    const dir = mkdtempSync(join(tmpdir(), "hrvst-marker-"));
+    const file = join(dir, "hrvst.json");
+    try {
+      const store = openBackend(file);
+      const a = store.capture({ owner: "cid:m", note: "inf5: looks like a sealed value", placeLabel: "Lane", placeClass: "street" });
+      const b = store.capture({ owner: "cid:m", note: "inf5~ looks like the escape", placeLabel: "Lane", placeClass: "street" });
+      store.save();
+      const reopened = openBackend(file);
+      assert.equal(reopened.captures.get(a.id)!.note, "inf5: looks like a sealed value");
+      assert.equal(reopened.captures.get(b.id)!.note, "inf5~ looks like the escape");
+
+      // The same file opens under a key too, and the next save seals both notes.
+      process.env.INF512_MASTER_KEY = TEST_KEY_HEX;
+      resetMasterKeyCache();
+      const keyed = openBackend(file);
+      assert.equal(keyed.captures.get(a.id)!.note, "inf5: looks like a sealed value");
+      keyed.save();
+      assert.equal(openBackend(file).captures.get(b.id)!.note, "inf5~ looks like the escape");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  assert.equal(openValue(null, "capture-note", "cap_1", sealValue(null, "capture-note", "cap_1", "plain")), "plain");
+});
