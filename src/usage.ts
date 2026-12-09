@@ -19,6 +19,8 @@ import { HrvstError, privacyFilter } from "./domain.ts";
 export const USAGE_RETENTION_DAYS = 30;
 export const USAGE_EVENTS_PER_PERSON = 5_000;
 export const USAGE_BATCH = 100;
+/** A person's collection records (one per app); any app id is accepted, so this keeps the store bounded. */
+export const USAGE_APPS_PER_PERSON = 100;
 /** A summary needs at least this many events before it can become a packet. */
 export const USAGE_MIN_EVENTS = 20;
 
@@ -166,6 +168,7 @@ export class UsageLedger {
     const mine = this.consentsBy.get(cid) ?? new Map<string, UsageConsent>();
     const existing = mine.get(app);
     if (existing) return existing;
+    if (mine.size >= USAGE_APPS_PER_PERSON) throw new HrvstError(`usage is collected for at most ${USAGE_APPS_PER_PERSON} apps per person`, 409);
     const consent = { app, grantedAt: new Date(now).toISOString() };
     mine.set(app, consent);
     this.consentsBy.set(cid, mine);

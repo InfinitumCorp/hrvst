@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
-import { checkApp, cleanProps, UsageLedger, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
+import { checkApp, cleanProps, UsageLedger, USAGE_APPS_PER_PERSON, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
 import { createHrvstServer } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
@@ -229,4 +229,14 @@ test("a late batch from an offline device is kept in time order, and a refused b
 
   assert.throws(() => u.record("cid:bob", "cumulus-notes", "not a list", now), /list/);
   assert.equal(u.hasConsent("cid:bob", "cumulus-notes"), false, "nothing is created for a refused batch");
+});
+
+test("one person's collection records are capped, so made-up app ids cannot grow the store without end", () => {
+  const u = new UsageLedger();
+  for (let i = 0; i < USAGE_APPS_PER_PERSON; i++) u.record("cid:a", `app-${i}`, [{ name: "open" }]);
+  assert.throws(() => u.record("cid:a", "app-extra", [{ name: "open" }]), /at most 100 apps/);
+  assert.equal(u.consents("cid:a").length, USAGE_APPS_PER_PERSON);
+  assert.equal(u.events("cid:a", "app-extra").length, 0, "nothing kept for the refused app");
+  assert.equal(u.record("cid:a", "app-0", [{ name: "open" }]).accepted, 1, "apps already collected for still work");
+  assert.equal(u.record("cid:b", "app-extra", [{ name: "open" }]).accepted, 1, "the cap is per person");
 });
