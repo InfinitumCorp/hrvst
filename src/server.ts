@@ -424,7 +424,12 @@ export function createHrvstServer(
           const returnUrl = billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL);
           if (action === "checkout") {
             const planId = String(body.planId ?? "");
-            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));
+            if (planId === BUYER_PLAN) {
+              // Passed on to the revenue Worker, so only a short name goes, never whatever JSON was sent.
+              const orgName = body.orgName === undefined || body.orgName === null ? "" : body.orgName;
+              if (typeof orgName !== "string" || orgName.trim().length > 120) throw new HrvstError("orgName must be text of at most 120 characters");
+              return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, orgName.trim() || undefined));
+            }
             return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
           }
           if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));

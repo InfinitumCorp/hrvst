@@ -112,6 +112,12 @@ test("Buyer Access switches to business first and waits for Infinitum's approval
     const paths = pending.calls.map((c) => c.path).filter((p) => p !== "/v1/catalog");
     assert.deepEqual(paths, ["/v1/me/org", "/v1/subscriptions/checkout"]);
     assert.deepEqual(pending.calls[0].body, { kind: "business", name: "Ada Ltd" });
+    const before = pending.calls.length;
+    for (const orgName of [{ admin: true }, ["Ada"], 42, "x".repeat(121)]) {
+      const bad = await post(base, "/v1/account/plan/checkout", { planId: "hrvst_buyer", returnUrl: "https://hrvst.example/a", orgName });
+      assert.equal(bad.status, 400, JSON.stringify(orgName).slice(0, 20));
+    }
+    assert.equal(pending.calls.filter((c) => c.path === "/v1/me/org").length, pending.calls.slice(0, before).filter((c) => c.path === "/v1/me/org").length, "nothing reaches the revenue Worker");
   });
   const approved = fakeRevenue({ approved: true });
   await withServer(approved.client, async (base) => {
