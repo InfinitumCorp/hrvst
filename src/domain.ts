@@ -126,6 +126,13 @@ export const ESCROW = "escrow";
 
 /** After this long without a submission, the buyer may cancel a claimed mission. */
 export const CLAIM_TIMEOUT_MS = 1000 * 60 * 60 * 24 * 7;
+/**
+ * How many missions one person can hold claimed (not yet submitted) at a time, so nobody can claim every
+ * open mission and sit on them until the buyers may cancel.
+ */
+export const OPEN_CLAIMS_PER_PERSON = 10;
+/** After giving a mission back, the same person waits this long to claim it again (each claim and release tells the buyer). */
+export const RECLAIM_WAIT_MS = 10 * 60_000;
 
 const RESTRICTED = new Set<PlaceClass>(["private_residence", "school", "hospital", "military", "home_interior"]);
 
@@ -1079,6 +1086,15 @@ export class HrvstBackend {
         (m.status === "claimed" || m.status === "submitted" || m.status === "accepted"));
       if (taken) throw new HrvstError("you already have a copy of this mission; each copy goes to someone else", 409);
     }
+    const gaveBack = this.releasedAt.get(`${mission.id} ${owner}`);
+    if (gaveBack !== undefined && Date.now() - gaveBack < RECLAIM_WAIT_MS) {
+      throw new HrvstError("you gave this mission back a moment ago; try again in a few minutes", 429);
+    }
+    let holding = 0;
+    for (const m of this.missions.values()) if (m.status === "claimed" && m.claimer === owner) holding++;
+    if (holding >= OPEN_CLAIMS_PER_PERSON) {
+      throw new HrvstError(`you already hold ${OPEN_CLAIMS_PER_PERSON} claimed missions; submit or give one back first`, 409);
+    }
     mission.status = "claimed";
     mission.claimer = owner;
     mission.claimedAt = iso();
@@ -1086,12 +1102,18 @@ export class HrvstBackend {
     return mission;
   }
 
+  /** "<mission id> <person>" → when they last gave it back. In memory only: the wait is minutes, not worth keeping over a restart. */
+  private releasedAt = new Map<string, number>();
+
   /** The claimer gives the mission back so someone else can take it. */
   releaseMission(missionId: string, actor?: string): Mission {
     const mission = this.requireMission(missionId);
     mustBe(actor, mission.claimer, "claimer");
     if (mission.status !== "claimed") throw new HrvstError("only a claimed mission can be released", 409);
     this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+    const now = Date.now();
+    if (this.releasedAt.size >= 10_000) for (const [key, at] of this.releasedAt) if (now - at >= RECLAIM_WAIT_MS) this.releasedAt.delete(key);
+    this.releasedAt.set(`${mission.id} ${mission.claimer}`, now);
     return this.reopen(mission);
   }
 
