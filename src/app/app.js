@@ -859,7 +859,13 @@
     fill($("usage"), apps.map((a) => {
       const pool = h("input", { type: "checkbox", checked: pooled.has(a.app) });
       pool.addEventListener("change", () => act(t("Group reports"), async () => {
-        await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        try {
+          await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        } catch (e) {
+          // Nothing changed on the server, so the box goes back to what is true there.
+          pool.checked = !pool.checked;
+          throw e;
+        }
         return pool.checked ? t("You are in group reports for {app}.", { app: a.app }) : t("You left group reports for {app}.", { app: a.app });
       }));
       const days = h("select", { "aria-label": t("Days to include") }, [7, 14, 30].map((d) => h("option", { value: d, selected: d === 14 }, t("{n} days", { n: d }))));
