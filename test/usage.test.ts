@@ -126,10 +126,14 @@ test("a summary becomes a packet in the person's own silo, then sells like any o
   assert.match(packet.observation, /^App usage for cumulus-notes over 14 days: active on 1 of them, 1 session,/);
   assert.doesNotMatch(packet.observation, /@|cid:/);
   assert.equal(s.verifyChain().ok, true);
+  assert.equal(s.packageUsage("cid:ada", "cumulus-notes").packet.id, packet.id, "the same figures again give back the same packet");
+  assert.equal([...s.packets.values()].filter((p) => p.owner === "cid:ada").length, 1, "never a second copy to sell");
 
   s.decide(packet.id, "list", 40, "cid:ada");
   s.license(packet.id, "cid:buyer");
   assert.equal(s.balance("cid:ada"), 34, "the contributor gets 85%");
+  s.usage.record("cid:ada", "cumulus-notes", [{ name: "export" }]);
+  assert.notEqual(s.packageUsage("cid:ada", "cumulus-notes").packet.id, packet.id, "new usage makes a new packet");
 });
 
 test("usage is saved, exported and erased with the rest of a person's data", () => {

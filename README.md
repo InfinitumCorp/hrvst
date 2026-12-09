@@ -293,7 +293,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 | POST | `/v1/usage/consents/:app/revoke` | delete stored events for that product. The next send collects again. |
 | POST | `/v1/usage/events` | `{ app, events: [{ name, at?, props? }] }`, up to 100 per batch. Accepted for a signed-in person, and the collection record is created when missing. |
 | GET | `/v1/usage/summary?app=&days=` | the summary over 1 to 30 days |
-| POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions) |
+| POST | `/v1/usage/package` | `{ app, days? }`: the person chooses to make a packet from the summary (`409` under 20 actions); the same figures again return the packet already made |
 
 These calls take a person's Cumulus ID token. The service token cannot collect for them.
 

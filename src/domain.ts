@@ -1755,9 +1755,16 @@ export class HrvstBackend {
     if (summary.events < USAGE_MIN_EVENTS) {
       throw new HrvstError(`not enough usage yet: ${summary.events} of ${USAGE_MIN_EVENTS} actions in the last ${days} days`, 409);
     }
+    // The same figures packaged again (a double tap, a retry) give back the packet already made: two packets
+    // of one summary would sell the same observation twice.
+    const note = describeUsage(summary);
+    for (const c of this.captures.values()) {
+      if (c.owner !== cid || c.status !== "refined" || c.placeClass !== "digital" || c.placeLabel !== `${app} app` || c.note !== note) continue;
+      for (const p of this.packets.values()) if (p.captureId === c.id && p.status !== "retired") return { summary, packet: p };
+    }
     const capture = this.capture({
       owner: cid,
-      note: describeUsage(summary),
+      note,
       placeLabel: `${app} app`,
       placeClass: "digital",
       mediaKind: "note",
