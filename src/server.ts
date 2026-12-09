@@ -588,7 +588,7 @@ export function createHrvstServer(
         if (decision !== "keep" && decision !== "list" && decision !== "delete") {
           throw new HrvstError("action must be keep, list, or delete");
         }
-        const price = body.priceCredits === undefined ? undefined : Number(body.priceCredits);
+        const price = body.priceCredits === undefined ? undefined : numberFrom(body.priceCredits);
         return saved(200, store.decide(id, decision, price, actor));
       }
 
@@ -603,23 +603,23 @@ export function createHrvstServer(
 
       if (resource === "missions" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : Number(body.copies);
+        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : numberFrom(body.copies);
         const input = {
           buyer: ownerFor(who, body.buyer),
           title: String(body.title ?? ""),
           brief: String(body.brief ?? ""),
-          rewardCredits: Number(body.rewardCredits),
+          rewardCredits: numberFrom(body.rewardCredits),
           placeClass: place(body.placeClass),
-          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
+          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : numberFrom(body.deadlineDays),
           questions: body.questions,
           ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
-          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
+          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: numberFrom(body.withinKm) }),
         };
         const blank = (v: unknown) => v === undefined || v === null || v === "";
         // A repeating mission comes back as { recurrence, mission }: the first occurrence is posted now.
         if (!blank(body.everyDays) || !blank(body.times)) {
           if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
-          const { recurrence, mission } = store.postRecurring(input, Number(body.everyDays), Number(body.times));
+          const { recurrence, mission } = store.postRecurring(input, numberFrom(body.everyDays), numberFrom(body.times));
           return saved(201, { recurrence, mission: store.missionFor(mission, actor) });
         }
         // Several copies come back as { batch, missions }; one stays the mission itself, as before.
@@ -654,7 +654,7 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(String(body.account ?? ""), Number(body.credits), String(body.reason ?? ""));
+        const balance = store.topUp(String(body.account ?? ""), numberFrom(body.credits), String(body.reason ?? ""));
         return saved(200, { account: String(body.account).trim(), balance });
       }
 

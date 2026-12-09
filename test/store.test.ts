@@ -75,6 +75,13 @@ test("people act only on what they own and see only their own silo", async () =>
     const cap = await (await post("/v1/captures", "t-ada", { note: "Oat milk facings empty in aisle six.", placeLabel: "Aisle 6", placeClass: "retail" })).json();
     const refined = await (await post(`/v1/captures/${cap.id}/refine`, "t-ada")).json();
     assert.equal((await post(`/v1/packets/${refined.packet.id}/decide`, "t-ada", { action: "keep" })).status, 200);
+    for (const priceCredits of [true, [40], null]) {
+      assert.equal((await post(`/v1/packets/${refined.packet.id}/decide`, "t-ada", { action: "list", priceCredits })).status, 400, `price ${JSON.stringify(priceCredits)}`);
+    }
+    for (const rewardCredits of [true, [10]]) {
+      const r = await post("/v1/missions", "t-ada", { title: "Check the shelf", brief: "Is oat milk back?", rewardCredits, placeClass: "retail" });
+      assert.equal(r.status, 400, `reward ${JSON.stringify(rewardCredits)}`);
+    }
     assert.equal((await post(`/v1/missions/${mission.id}/submit`, "t-ada", { packetId: refined.packet.id })).status, 200);
     assert.equal((await post(`/v1/missions/${mission.id}/accept`, "t-ada")).status, 403);
     assert.equal((await post(`/v1/missions/${mission.id}/accept`, "svc")).status, 200);
