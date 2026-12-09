@@ -206,8 +206,9 @@ test("a service cannot act as HRVST's own escrow or platform account, nor as a n
     assert.equal((await post("/v1/missions", { ...mission, buyer: " platform " })).status, 403);
     assert.equal((await post("/v1/captures", { owner: "escrow", note: "n", placeLabel: "p", placeClass: "street" })).status, 403);
     assert.equal((await post("/v1/missions", { ...mission, buyer: { cid: "x" } })).status, 400);
-    const board = await (await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer svc" } })).json();
-    const listed = board.packets.find((p: { status: string }) => p.status === "listed");
-    if (listed) assert.equal((await post(`/v1/packets/${listed.id}/license`, { licensee: "escrow" })).status, 403);
+    const cap = await (await post("/v1/captures", { owner: "cid:seller-esc", note: "Broken bench by the fountain.", placeLabel: "Park", placeClass: "street" })).json();
+    const { packet } = await (await post(`/v1/captures/${cap.id}/refine`, {})).json();
+    assert.equal((await post(`/v1/packets/${packet.id}/decide`, { action: "list", priceCredits: 5 })).status, 200);
+    assert.equal((await post(`/v1/packets/${packet.id}/license`, { licensee: "escrow" })).status, 403, "the escrow pool cannot buy");
   });
 });
