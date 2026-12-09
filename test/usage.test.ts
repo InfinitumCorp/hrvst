@@ -213,3 +213,17 @@ test("the summary does not reveal times of day beyond the minute or anything fro
   const text = JSON.stringify(u.summarise("cid:ada", "cumulus-notes", 7, now + MIN));
   assert.doesNotMatch(text, /secret-project/);
 });
+
+test("a late batch from an offline device is kept in time order, and a refused batch creates no record", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  u.record("cid:ada", "cumulus-notes", [{ name: "today", at: "2026-11-28T11:00:00Z" }], now);
+  u.record("cid:ada", "cumulus-notes", [{ name: "two-days-ago", at: "2026-11-26T09:00:00Z" }, { name: "yesterday", at: "2026-11-27T09:00:00Z" }], now);
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["two-days-ago", "yesterday", "today"]);
+  const app = u.overview("cid:ada").apps[0]!;
+  assert.equal(app.firstAt, "2026-11-26T09:00:00.000Z");
+  assert.equal(app.lastAt, "2026-11-28T11:00:00.000Z");
+
+  assert.throws(() => u.record("cid:bob", "cumulus-notes", "not a list", now), /list/);
+  assert.equal(u.hasConsent("cid:bob", "cumulus-notes"), false, "nothing is created for a refused batch");
+});

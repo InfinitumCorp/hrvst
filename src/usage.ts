@@ -247,20 +247,27 @@ export class UsageLedger {
    */
   record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
     checkApp(app);
-    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    // A batch that is refused creates no collection record.
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
+    let outOfOrder = false;
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
       const props = cleanProps(item.props);
-      events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
+      const stamp = minute(when);
+      if (events.length && stamp < events[events.length - 1]!.at) outOfOrder = true;
+      events.push({ app, name: item.name, at: stamp, ...(props ? { props } : {}) });
       accepted++;
     }
+    // Keep events in time order: a batch sent late from an offline device carries older times, and
+    // the overview's first and last times and the cap (which drops the oldest) rely on the order.
+    if (outOfOrder) events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
     if (events.length) this.eventsBy.set(cid, events);
     return { accepted, dropped: batch.length - accepted };
