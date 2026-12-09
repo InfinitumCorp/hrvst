@@ -510,8 +510,8 @@ export class HrvstBackend {
     const ref = input.clientRef;
     if (ref !== undefined) {
       if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
-      const owner = input.owner.trim();
-      for (const c of this.captures.values()) if (c.owner === owner && c.clientRef === ref) return { capture: c, created: false };
+      const earlier = this.byClientRef(input.owner.trim(), ref);
+      if (earlier) return { capture: earlier, created: false };
     }
     let observedAt: string | undefined;
     if (input.observedAt !== undefined) {
@@ -523,9 +523,27 @@ export class HrvstBackend {
     }
     const { clientRef: _r, observedAt: _o, ...rest } = input;
     const capture = this.capture(rest);
-    if (ref) capture.clientRef = ref;
+    if (ref) {
+      capture.clientRef = ref;
+      this.byClientRef(capture.owner, ref);
+      this.clientRefs!.index.set(`${capture.owner}\u0000${ref}`, capture.id);
+    }
     if (observedAt) capture.observedAt = observedAt;
     return { capture, created: true };
+  }
+
+  /** Owner + clientRef to capture id, built once per captures map so a retry is not a scan of every capture. */
+  private clientRefs?: { of: Map<string, Capture>; index: Map<string, string> };
+
+  /** The owner's capture sent with this clientRef, if it is still there (erasing a capture drops its clientRef). */
+  private byClientRef(owner: string, ref: string): Capture | undefined {
+    if (this.clientRefs?.of !== this.captures) {
+      const index = new Map<string, string>();
+      for (const c of this.captures.values()) if (c.clientRef) index.set(`${c.owner}\u0000${c.clientRef}`, c.id);
+      this.clientRefs = { of: this.captures, index };
+    }
+    const c = this.captures.get(this.clientRefs.index.get(`${owner}\u0000${ref}`) ?? "");
+    return c && c.owner === owner && c.clientRef === ref ? c : undefined;
   }
 
   /**

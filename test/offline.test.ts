@@ -19,6 +19,23 @@ test("the same clientRef twice gives back the first capture, per owner", () => {
   for (const bad of ["short", "has space here", "x".repeat(65), 42 as never]) assert.throws(() => s.submitCapture({ ...base, clientRef: bad }), /clientRef must be/);
 });
 
+test("a retry is found without scanning every capture, still after a restart, and not once the capture was erased", () => {
+  const s = new HrvstBackend();
+  for (let i = 0; i < 20_000; i++) s.submitCapture({ ...base, note: `Note ${i}`, clientRef: `dev-${String(i).padStart(8, "0")}` });
+  let scans = 0;
+  const values = s.captures.values.bind(s.captures);
+  s.captures.values = () => (scans++, values());
+  for (let i = 0; i < 2_000; i++) assert.equal(s.submitCapture({ ...base, clientRef: `dev-${String(i * 10).padStart(8, "0")}` }).created, false);
+  assert.equal(scans, 0, "2,000 retries over 20,000 captures walk none of them");
+  assert.equal(s.captures.size, 20_000);
+
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  const first = back.submitCapture({ ...base, clientRef: "dev-00000007" });
+  assert.equal(first.created, false, "the index is rebuilt from the saved captures");
+  back.eraseAccount("cid:a");
+  assert.equal(back.submitCapture({ ...base, clientRef: "dev-00000007" }).created, true, "an erased capture is not handed back");
+});
+
 test("observedAt: kept to the minute, at most 7 days back, not in the future; it travels to the listing", () => {
   const s = new HrvstBackend();
   const now = Date.parse("2026-11-28T16:00:00Z");
