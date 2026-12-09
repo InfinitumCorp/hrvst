@@ -181,6 +181,10 @@ test("a top-up with a payment ref is credited once, even when the settlement ser
   assert.throws(() => s.topUp("cid:pay", 5, "bad", "has space"), /ref must be/);
   const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
   assert.equal(reloaded.topUp("cid:pay", 50, "invoice 7", "pi_7"), 110, "the ref survives a restart");
+  // A reason that merely looks like a ref does not mark that ref as used, before or after a restart.
+  s.topUp("cid:pay", 1, "promo [ref pi_9]");
+  const again = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(again.topUp("cid:pay", 50, "invoice 9", "pi_9"), 161, "pi_9 was never paid in, so it is credited");
 
   await withServer(async (base) => {
     const post = (body: unknown) => fetch(`${base}/v1/credits`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });

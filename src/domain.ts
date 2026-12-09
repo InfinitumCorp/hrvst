@@ -544,11 +544,11 @@ export class HrvstBackend {
     return this.activityCount.count;
   }
 
-  credit(account: string, delta: number, reason: string) {
+  credit(account: string, delta: number, reason: string, ref?: string) {
     const next = (this.balances.get(account) ?? 0) + delta;
     if (next < 0) throw new HrvstError(`${account} does not have enough Harvest Credits`);
     this.balances.set(account, next);
-    this.ledger.push({ id: nid("led"), account, delta, reason, at: iso() });
+    this.ledger.push({ id: nid("led"), account, delta, reason, at: iso(), ...(ref !== undefined ? { ref } : {}) });
   }
 
   balance(account: string): number {
@@ -787,6 +787,12 @@ export class HrvstBackend {
     const capture = this.requireCapture(captureId);
     mustBe(actor, capture.owner, "owner");
     if (capture.status === "deleted") throw new HrvstError("capture was deleted", 409);
+    // Refined already (a double tap, a retry after a lost reply): hand back the packet it made. A second
+    // packet would put the same observation on sale twice, and deleting one would leave the other behind.
+    if (capture.status === "refined") {
+      for (const packet of this.packets.values()) if (packet.captureId === capture.id) return { capture, packet };
+      throw new HrvstError("capture was already refined", 409);
+    }
     if (RESTRICTED.has(capture.placeClass) && !optedIn) {
       capture.status = "excluded";
       capture.excludedReason = `${capture.placeClass} stays on the device until the owner opts in`;
@@ -1448,7 +1454,7 @@ export class HrvstBackend {
   /**
    * Issue credits after payment. With `ref` (the payment's own reference), the same ref for the same account
    * is credited once: a settlement service that retries after a lost reply does not pay the person twice.
-   * The ref is kept in the ledger line, so this holds across restarts.
+   * The ref is kept in the ledger entry's own `ref` field, so this holds across restarts.
    */
   topUp(account: string, credits: number, reason: string, ref?: string): number {
     const who = account.trim();
@@ -1460,7 +1466,7 @@ export class HrvstBackend {
     if (!reason.trim()) throw new HrvstError("a reason is required");
     if (ref !== undefined && !TOP_UP_REF.test(ref)) throw new HrvstError("ref must be 1 to 120 letters, digits or . _ : -");
     if (ref !== undefined && this.topUpSeen(who, ref)) return this.balance(who);
-    this.credit(who, credits, `top up: ${reason.trim()}${ref !== undefined ? ` [ref ${ref}]` : ""}`);
+    this.credit(who, credits, `top up: ${reason.trim()}`, ref);
     if (ref !== undefined) this.topUpRefs!.keys.add(`${who} ${ref}`);
     return this.balance(who);
   }
@@ -1469,10 +1475,8 @@ export class HrvstBackend {
   topUpSeen(account: string, ref: string): boolean {
     if (!this.topUpRefs || this.topUpRefs.ledger !== this.ledger) {
       const keys = new Set<string>();
-      for (const e of this.ledger) {
-        const m = / \[ref ([A-Za-z0-9._:-]{1,120})\]$/.exec(e.reason);
-        if (m && e.reason.startsWith("top up: ")) keys.add(`${e.account} ${m[1]}`);
-      }
+      // Only the dedicated field counts: the reason is the caller's own text and must not be able to mark a ref as used.
+      for (const e of this.ledger) if (typeof e.ref === "string") keys.add(`${e.account} ${e.ref}`);
       this.topUpRefs = { ledger: this.ledger, keys };
     }
     return this.topUpRefs.keys.has(`${account.trim()} ${ref}`);
@@ -1519,10 +1523,10 @@ export class HrvstBackend {
   missionPostedWith(buyer: string, clientRef: string): Mission | undefined {
     if (this.missionRefs?.of !== this.missions) {
       const index = new Map<string, string>();
-      for (const m of this.missions.values()) if (m.clientRef) index.set(`${m.buyer} ${m.clientRef}`, m.id);
+      for (const m of this.missions.values()) if (m.clientRef) index.set(`${m.buyer}\u0000${m.clientRef}`, m.id);
       this.missionRefs = { of: this.missions, index };
     }
-    const m = this.missions.get(this.missionRefs.index.get(`${buyer} ${clientRef}`) ?? "");
+    const m = this.missions.get(this.missionRefs.index.get(`${buyer}\u0000${clientRef}`) ?? "");
     return m && m.buyer === buyer && m.clientRef === clientRef ? m : undefined;
   }
 
@@ -1531,7 +1535,7 @@ export class HrvstBackend {
     if (!MISSION_REF.test(clientRef)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
     this.missionPostedWith(mission.buyer, clientRef); // builds the index if needed
     mission.clientRef = clientRef;
-    this.missionRefs!.index.set(`${mission.buyer} ${clientRef}`, mission.id);
+    this.missionRefs!.index.set(`${mission.buyer}\u0000${clientRef}`, mission.id);
   }
 
   /** Buyer + clientRef to mission id, built once per missions map. */
@@ -1775,14 +1779,19 @@ export class HrvstBackend {
     let missionsReleased = 0;
     // Which packets were licensed, worked out once: asking per packet walked every grant for every packet in the store.
     const licensed = new Set(this.grants.map((g) => g.packetId));
+    // Captures behind a licensed packet keep their photo: the buyer paid for it (a packet retired at expiry
+    // is skipped below, so its capture is only reached by the capture loop).
+    const soldCaptures = new Set<string>();
     for (const packet of this.packets.values()) {
-      if (packet.owner !== cid || (packet.status === "retired" && (!packet.observation || licensed.has(packet.id)))) continue;
+      if (packet.owner !== cid) continue;
+      if (licensed.has(packet.id)) soldCaptures.add(packet.captureId);
+      if (packet.status === "retired" && (!packet.observation || licensed.has(packet.id))) continue;
       this.erasePacket(packet, licensed.has(packet.id));
       packets++;
     }
     for (const capture of this.captures.values()) {
       if (capture.owner !== cid || (capture.status === "deleted" && !capture.note)) continue;
-      this.eraseCapture(capture);
+      this.eraseCapture(capture, soldCaptures.has(capture.id));
       captures++;
     }
     for (const recurrence of this.recurrences.values()) {

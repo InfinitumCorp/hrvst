@@ -296,6 +296,8 @@ export interface CreditEntry {
   delta: number;
   reason: string;
   at: string;
+  /** A top-up's payment reference (POST /v1/credits `ref`); the same ref is credited to an account once. */
+  ref?: string;
 }
 
 export interface ArchitectSignal {

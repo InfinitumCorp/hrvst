@@ -164,3 +164,14 @@ test("erasing one account does not walk every grant for every packet in the stor
   assert.equal(s.packets.get(mine.id)!.status, "retired");
   assert.ok(s.packets.get(mine.id)!.observation, "a licensed packet keeps what its buyer paid for");
 });
+
+test("refining the same capture twice gives back the one packet, never a second copy of the observation", () => {
+  const s = new HrvstBackend();
+  const cap = s.capture({ owner: "cid:a", note: "The lift is out of order again.", placeLabel: "Station", placeClass: "street" });
+  const first = s.refine(cap.id, false, "cid:a").packet!;
+  const again = s.refine(cap.id, false, "cid:a").packet!;
+  assert.equal(again.id, first.id);
+  assert.equal([...s.packets.values()].filter((p) => p.captureId === cap.id).length, 1);
+  s.decide(first.id, "delete", undefined, "cid:a");
+  assert.throws(() => s.refine(cap.id, false, "cid:a"), /deleted/);
+});

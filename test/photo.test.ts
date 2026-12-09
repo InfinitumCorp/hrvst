@@ -243,3 +243,19 @@ test("JPEG: data under reserved extension markers (0xF0-0xFD) is cut", () => {
   assert.ok(out.removed.includes("other metadata"));
   assert.equal(out.height, 50);
 });
+
+test("erasing an account keeps the photo of a packet a buyer licensed, even after the packet expired", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 500, "top up");
+  const cap = s.capture({ owner: "cid:a", note: "Cracked bollard at the crossing.", placeLabel: "Crossing", placeClass: "street" });
+  const photo = stripPhoto(jpeg());
+  s.addPhoto(cap.id, photo, true, "cid:a");
+  const packet = s.refine(cap.id, false, "cid:a").packet!;
+  s.decide(packet.id, "list", 30, "cid:a");
+  const grant = s.license(packet.id, "cid:buyer");
+  s.sweep(Date.now() + 181 * 24 * 60 * 60 * 1000);
+  assert.equal(packet.status, "retired", "the packet passed its sale window");
+  s.eraseAccount("cid:a");
+  assert.deepEqual(s.photoOfGrant(grant.id, "cid:buyer").bytes, photo.bytes, "the buyer still has the photo they paid for");
+  assert.equal(cap.note, "", "the owner's own capture is still erased");
+});
