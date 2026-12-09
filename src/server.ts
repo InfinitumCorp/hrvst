@@ -693,8 +693,10 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(text(body, "account"), numberFrom(body.credits), text(body, "reason"));
-        return saved(200, { account: text(body, "account").trim(), balance });
+        const ref = body.ref === undefined || body.ref === null || body.ref === "" ? undefined : text(body, "ref");
+        const duplicate = ref !== undefined && store.topUpSeen(text(body, "account"), ref);
+        const balance = store.topUp(text(body, "account"), numberFrom(body.credits), text(body, "reason"), ref);
+        return saved(200, { account: text(body, "account").trim(), balance, ...(duplicate ? { duplicate: true } : {}) });
       }
 
       throw new HrvstError("not found", 404);

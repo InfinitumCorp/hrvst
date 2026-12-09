@@ -168,3 +168,28 @@ test("rate limiter: past 50,000 live windows, new people do not each rescan them
   t = 61_000;
   assert.equal(allow("cid:old1", false), true, "an expired window starts afresh");
 });
+
+test("a top-up with a payment ref is credited once, even when the settlement service retries", async () => {
+  const { HrvstBackend } = await import("../src/domain.ts");
+  const s = new HrvstBackend();
+  assert.equal(s.topUp("cid:pay", 50, "invoice 7", "pi_7"), 50);
+  assert.equal(s.topUp("cid:pay", 50, "invoice 7", "pi_7"), 50, "the retry is not credited again");
+  assert.equal(s.topUp("cid:other", 50, "invoice 7", "pi_7"), 50, "a ref is per account");
+  assert.equal(s.topUp("cid:pay", 50, "invoice 8", "pi_8"), 100, "another payment is credited");
+  assert.equal(s.topUp("cid:pay", 5, "manual"), 105, "no ref: every call is credited, as before");
+  assert.equal(s.topUp("cid:pay", 5, "manual"), 110);
+  assert.throws(() => s.topUp("cid:pay", 5, "bad", "has space"), /ref must be/);
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(reloaded.topUp("cid:pay", 50, "invoice 7", "pi_7"), 110, "the ref survives a restart");
+
+  await withServer(async (base) => {
+    const post = (body: unknown) => fetch(`${base}/v1/credits`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+    const account = `cid:topup-${Date.now()}`;
+    const first = await post({ account, credits: 30, reason: "invoice 9", ref: "inv-9" });
+    assert.deepEqual(await first.json(), { account, balance: 30 });
+    const again = await post({ account, credits: 30, reason: "invoice 9", ref: "inv-9" });
+    assert.deepEqual(await again.json(), { account, balance: 30, duplicate: true });
+    assert.equal((await post({ account, credits: 30, reason: "x", ref: { a: 1 } })).status, 400);
+    assert.equal((await post({ account, credits: 30, reason: "x", ref: "no spaces allowed" })).status, 400);
+  });
+});

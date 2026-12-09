@@ -485,6 +485,9 @@ function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): n
   return Math.round(score * 100) / 100;
 }
 
+/** A payment reference on a top-up (POST /v1/credits `ref`). */
+const TOP_UP_REF = /^[A-Za-z0-9._:-]{1,120}$/;
+
 export class HrvstBackend {
   captures = new Map<string, Capture>();
   packets = new Map<string, Packet>();
@@ -1437,7 +1440,12 @@ export class HrvstBackend {
   }
 
   /** Issue Harvest Credits to an account (a purchase or a grant settled outside HRVST). */
-  topUp(account: string, credits: number, reason: string): number {
+  /**
+   * Issue credits after payment. With `ref` (the payment's own reference), the same ref for the same account
+   * is credited once: a settlement service that retries after a lost reply does not pay the person twice.
+   * The ref is kept in the ledger line, so this holds across restarts.
+   */
+  topUp(account: string, credits: number, reason: string, ref?: string): number {
     const who = account.trim();
     if (!who || who === ESCROW || who === "platform") throw new HrvstError("a person or buyer account is required");
     if (!Number.isInteger(credits) || credits < 1) throw new HrvstError("credits must be a whole number of at least 1");
@@ -1445,9 +1453,28 @@ export class HrvstBackend {
     bounded(who, LIMITS.id, "account");
     bounded(reason, LIMITS.title, "reason");
     if (!reason.trim()) throw new HrvstError("a reason is required");
-    this.credit(who, credits, `top up: ${reason.trim()}`);
+    if (ref !== undefined && !TOP_UP_REF.test(ref)) throw new HrvstError("ref must be 1 to 120 letters, digits or . _ : -");
+    if (ref !== undefined && this.topUpSeen(who, ref)) return this.balance(who);
+    this.credit(who, credits, `top up: ${reason.trim()}${ref !== undefined ? ` [ref ${ref}]` : ""}`);
+    if (ref !== undefined) this.topUpRefs!.keys.add(`${who} ${ref}`);
     return this.balance(who);
   }
+
+  /** Whether a top-up with this payment reference was already credited to this account. */
+  topUpSeen(account: string, ref: string): boolean {
+    if (!this.topUpRefs || this.topUpRefs.ledger !== this.ledger) {
+      const keys = new Set<string>();
+      for (const e of this.ledger) {
+        const m = / \[ref ([A-Za-z0-9._:-]{1,120})\]$/.exec(e.reason);
+        if (m && e.reason.startsWith("top up: ")) keys.add(`${e.account} ${m[1]}`);
+      }
+      this.topUpRefs = { ledger: this.ledger, keys };
+    }
+    return this.topUpRefs.keys.has(`${account.trim()} ${ref}`);
+  }
+
+  /** "<account> <ref>" of every top-up made with a payment reference; rebuilt from the ledger when it is replaced (load). */
+  private topUpRefs?: { ledger: CreditEntry[]; keys: Set<string> };
 
   snapshot(): Board {
     return {
