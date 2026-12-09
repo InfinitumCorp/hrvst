@@ -117,3 +117,29 @@ test("a request path that is not a valid URL gets a 400 and the server keeps run
     assert.equal(after.status, 200, "the server still answers afterwards");
   });
 });
+
+test("closing the server stops its sweep and prune timers", async () => {
+  const started: unknown[] = [];
+  const stopped: unknown[] = [];
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    const handle = realSet(...args);
+    started.push(handle);
+    return handle;
+  }) as typeof setInterval;
+  globalThis.clearInterval = ((handle: Parameters<typeof clearInterval>[0]) => {
+    stopped.push(handle);
+    realClear(handle);
+  }) as typeof clearInterval;
+  try {
+    const server = createHrvstServer("svc", async () => null);
+    assert.equal(started.length, 2, "a sweep timer and a prune timer");
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await new Promise((r) => server.close(r));
+    for (const handle of started) assert.ok(stopped.includes(handle), "each timer is stopped once the server closes");
+  } finally {
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+  }
+});

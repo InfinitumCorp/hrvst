@@ -295,7 +295,7 @@ export function createHrvstServer(
   }, 60 * 60_000);
   pruner.unref();
   const allow = createRateLimiter(rateFromEnv(process.env.HRVST_RATE_READS, 300), rateFromEnv(process.env.HRVST_RATE_WRITES, 60));
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     // A path such as "//" is not a valid URL; parsing it outside the try would reject the
     // handler and take the whole process down.
     let url: URL;
@@ -656,6 +656,12 @@ export function createHrvstServer(
       json(res, 500, { error: "internal error" });
     }
   });
+  // A closed server stops its background work, so a host (or a test) that closes it leaves nothing running.
+  server.on("close", () => {
+    clearInterval(sweeper);
+    clearInterval(pruner);
+  });
+  return server;
 }
 
 const self = process.argv[1] ?? "";
@@ -671,7 +677,11 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   }
   if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
-  const port = Number(process.env.PORT ?? 7340);
+  const port = Number(process.env.PORT || 7340);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    console.error(`HRVST: PORT must be a whole number from 0 to 65535, not "${process.env.PORT}"`);
+    process.exit(1);
+  }
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);
@@ -679,13 +689,22 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   // Stop taking requests, write the store one last time, then exit.
   const stop = (signal: string) => {
     console.log(`HRVST stopping (${signal})`);
-    server.close();
-    try {
-      getBackend().save();
-    } catch (error) {
-      console.error("HRVST final save failed:", error);
-      process.exitCode = 1;
-    }
+    const finalSave = () => {
+      try {
+        getBackend().save();
+      } catch (error) {
+        console.error("HRVST final save failed:", error);
+        process.exitCode = 1;
+      }
+    };
+    // Save now, and once more after requests already under way have finished, so a change
+    // that lands during shutdown is not lost.
+    finalSave();
+    server.close(() => {
+      finalSave();
+      process.exit();
+    });
+    server.closeIdleConnections();
     setTimeout(() => process.exit(), 2_000).unref();
   };
   process.once("SIGTERM", () => stop("SIGTERM"));
