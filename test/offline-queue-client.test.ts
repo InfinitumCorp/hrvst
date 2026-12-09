@@ -96,3 +96,11 @@ test("with the sign-in token gone, a flush keeps every capture waiting (not mark
   assert.equal(fetched, 0);
   assert.deepEqual(q.readQueue().map((x) => [x.body.clientRef, x.error]), [["a", undefined], ["b", undefined]]);
 });
+
+test("waiting captures: damaged stored entries are skipped, so the good ones still send", async () => {
+  const h = harness(() => 201);
+  h.writeQueue([null, 7, { keptAt: "x" }, { body: null }, { body: { note: "no ref" } }, ...items("a")] as never);
+  assert.deepEqual(h.readQueue(), items("a"));
+  await h.flushQueue();
+  assert.deepEqual(h.sent, ["a"]);
+});

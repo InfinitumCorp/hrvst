@@ -978,7 +978,8 @@
   function readQueue() {
     try {
       const q = JSON.parse(localStorage.getItem(queueKey()) || "[]");
-      return Array.isArray(q) ? q : [];
+      // A damaged or hand-edited entry is skipped rather than breaking the list and every later send.
+      return Array.isArray(q) ? q.filter((x) => x && typeof x === "object" && x.body && typeof x.body === "object" && typeof x.body.clientRef === "string") : [];
     } catch {
       return [];
     }
