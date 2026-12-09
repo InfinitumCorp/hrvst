@@ -75,7 +75,12 @@ test("purchasesFor walks the proof chain once, and each purchase matches its sin
     walks.n++;
     return original.call(this);
   };
+  let finds = 0;
+  const find = s.grants.find.bind(s.grants);
+  s.grants.find = ((...args: Parameters<typeof find>) => (finds++, find(...args))) as typeof s.grants.find;
   const all = s.purchasesFor("cid:bob");
+  assert.equal(finds, 0, "each grant is used as found, not searched for again among all grants");
+  s.grants.find = find as typeof s.grants.find;
   assert.equal(walks.n, 1);
   assert.equal(all.length, 30);
   assert.ok(all.every((d) => d.check === "verified"));

@@ -1342,6 +1342,10 @@ export class HrvstBackend {
     const grant = this.grants.find((g) => g.id === grantId);
     if (!grant) throw new HrvstError("grant not found", 404);
     mustBe(actor, grant.licensee, "licensee");
+    return this.deliveryOf(grant, chain);
+  }
+
+  private deliveryOf(grant: Grant, chain: ReturnType<HrvstBackend["walkChain"]>): Delivery {
     const { owner: _o, captureId: _c, status: _s, priceCredits: _p, remindAt: _r, ...packet } = this.requirePacket(grant.packetId);
     const { report, sealed } = chain;
     const check: ProofCheck = !report.ok ? "broken" : sealed.has(packet.id) ? "verified" : "linked";
@@ -1352,9 +1356,10 @@ export class HrvstBackend {
 
   /** Every licence this person holds, as they would collect it, oldest first. */
   purchasesFor(cid: string): Delivery[] {
-    // One walk of the proof chain serves every purchase, not one walk per purchase.
+    // One walk of the proof chain serves every purchase, not one walk per purchase; and each grant is
+    // used as found, not looked up again among all grants.
     const chain = this.walkChain();
-    return this.grants.filter((g) => g.licensee === cid).map((g) => this.delivery(g.id, cid, chain));
+    return this.grants.filter((g) => g.licensee === cid).map((g) => this.deliveryOf(g, chain));
   }
 
   /**
