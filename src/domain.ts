@@ -268,7 +268,7 @@ export const AREA_GRID = 0.01;
  * A number given as a number or as a numeric string. Anything else (null, true, "", [], an object) is NaN,
  * where Number() would have turned null, "" and [] into 0 and true into 1.
  */
-function numberFrom(v: unknown): number {
+export function numberFrom(v: unknown): number {
   if (typeof v === "number") return v;
   if (typeof v === "string" && v.trim()) return Number(v);
   return NaN;

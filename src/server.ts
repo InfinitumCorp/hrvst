@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { coarseArea, getBackend, HrvstError, isGtin, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
@@ -454,7 +454,7 @@ export function createHrvstServer(
       if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));
       if (resource === "packets" && id && action === "remind" && req.method === "POST") {
         const body = await readBody(req);
-        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
+        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : numberFrom(body.days);
         return saved(200, store.remindMe(id, days, actor));
       }
 
@@ -516,7 +516,7 @@ export function createHrvstServer(
         if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
         if (action && parts[4] === "buy" && req.method === "POST") {
           const body = await readBody(req);
-          const buyDays = body.days === undefined ? 14 : Number(body.days);
+          const buyDays = body.days === undefined ? 14 : numberFrom(body.days);
           return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
         }
         throw new HrvstError("not found", 404);
@@ -546,7 +546,7 @@ export function createHrvstServer(
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);
-          const days = body.days === undefined ? 14 : Number(body.days);
+          const days = body.days === undefined ? 14 : numberFrom(body.days);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
           return saved(201, store.packageUsage(actor, checkApp(body.app), days));
         }

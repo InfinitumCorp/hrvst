@@ -80,6 +80,7 @@ test("POST /v1/packets/:id/remind and /v1/grants/:id/ask-follow-up", async () =>
     const cleared = await (await post(`/packets/${packet.id}/remind`, { days: null })).json();
     assert.equal(cleared.remindAt, undefined);
     assert.equal((await post(`/packets/${packet.id}/remind`, { days: 500 })).status, 400);
+    for (const days of [true, [7], "  "]) assert.equal((await post(`/packets/${packet.id}/remind`, { days })).status, 400, `days ${JSON.stringify(days)}`);
     assert.equal((await post(`/grants/grt_nope/ask-follow-up`, {})).status, 404);
   } finally {
     await new Promise((r) => server.close(r));
