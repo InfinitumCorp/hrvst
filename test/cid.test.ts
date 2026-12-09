@@ -77,3 +77,22 @@ test("a rejected token is remembered briefly, an outage is not, and parallel che
   assert.ok(all.every((p) => p?.cid === "cid:ada"));
   assert.equal(calls, 5, "three parallel checks of one token make one call");
 });
+
+test("a flood of made-up tokens does not push a signed-in person out of the cache", async () => {
+  let calls = 0;
+  const verify = createCidVerifier("https://id.example", async (u, i) => (calls++, fakeIssuer(u, i)));
+  assert.equal((await verify("cid-token-ada"))?.cid, "cid:ada");
+  for (let i = 0; i < 999; i++) await verify(`made-up-${i}`);
+  await verify("cid-token-ada");
+  for (let i = 999; i < 1500; i++) await verify(`made-up-${i}`);
+  const before = calls;
+  assert.equal((await verify("cid-token-ada"))?.cid, "cid:ada");
+  assert.equal(calls, before, "still cached: the made-up tokens pushed out only ones not used since");
+});
+
+test("only text is taken for a username or email from the issuer", async () => {
+  const verify = createCidVerifier("https://id.example", async () =>
+    new Response(JSON.stringify({ cid: "cid:bo", username: { x: 1 }, email: ["a@b"] }), { status: 200 }),
+  );
+  assert.deepEqual(await verify("tok"), { cid: "cid:bo", username: undefined, email: undefined });
+});

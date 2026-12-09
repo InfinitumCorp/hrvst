@@ -21,15 +21,27 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
   const cache = new Map<string, { profile: CidProfile | null; until: number }>();
   // The same token arriving several times at once (a page loading in parallel) asks the issuer once.
   const pending = new Map<string, Promise<CidProfile | null>>();
+  // When full, expired answers go first, then the least recently used: a flood of made-up tokens pushes out only
+  // the oldest entries instead of emptying the cache and sending every signed-in person back to the issuer.
   const remember = (token: string, profile: CidProfile | null, ms: number) => {
-    if (cache.size >= MAX_CACHE) cache.clear();
+    cache.delete(token);
+    if (cache.size >= MAX_CACHE) {
+      const t = now();
+      for (const [key, entry] of cache) if (entry.until <= t) cache.delete(key);
+      while (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
+    }
     cache.set(token, { profile, until: now() + ms });
   };
   /** The profile behind a Cumulus ID token, or null when the issuer does not accept it. */
   return function verify(token: string): Promise<CidProfile | null> {
     if (!token || token.length > 8000) return Promise.resolve(null);
     const hit = cache.get(token);
-    if (hit && hit.until > now()) return Promise.resolve(hit.profile);
+    if (hit && hit.until > now()) {
+      // Used again: it moves to the newest end, so people who keep using HRVST are the last pushed out.
+      cache.delete(token);
+      cache.set(token, hit);
+      return Promise.resolve(hit.profile);
+    }
     const inFlight = pending.get(token);
     if (inFlight) return inFlight;
     const asked = ask(token).finally(() => pending.delete(token));
@@ -55,7 +67,9 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
     }
     const body = (await res.json().catch(() => null)) as Partial<CidProfile> | null;
     if (!body || typeof body.cid !== "string" || !body.cid) return null;
-    const profile: CidProfile = { cid: body.cid, username: body.username, email: body.email };
+    // Only text is taken from the issuer's answer, so an odd username or email cannot reach the rest of HRVST as an object.
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const profile: CidProfile = { cid: body.cid, username: text(body.username), email: text(body.email) };
     remember(token, profile, CACHE_MS);
     return profile;
   }
