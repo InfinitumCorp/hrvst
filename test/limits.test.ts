@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
-import { HrvstBackend, LIMITS } from "../src/domain.ts";
+import { CAPTURES_PER_PERSON, HrvstBackend, LIMITS } from "../src/domain.ts";
 import { createHrvstServer } from "../src/server.ts";
 
 const long = (n: number) => "x".repeat(n + 1);
@@ -42,4 +42,22 @@ test("a malformed JSON body is a 400, not a server error", async () => {
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("one person holds at most CAPTURES_PER_PERSON captures; deleting one makes room, others are not affected", () => {
+  const store = new HrvstBackend();
+  const base = { owner: "cid:flood", placeLabel: "Gate", placeClass: "street" as const };
+  for (let i = 0; i < CAPTURES_PER_PERSON; i++) store.capture({ ...base, note: `n${i}` });
+  assert.throws(() => store.capture({ ...base, note: "one more" }), (e: Error & { status?: number }) => /at most 25000 captures per person/.test(e.message) && e.status === 409);
+  assert.equal(store.captures.size, CAPTURES_PER_PERSON, "the refused capture is not kept");
+  assert.ok(store.capture({ ...base, owner: "cid:other", note: "mine" }), "another person can still capture");
+
+  // The count survives a restart (rebuilt from the saved captures) and a deleted capture frees its place.
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(store.toJSON())));
+  assert.throws(() => back.capture({ ...base, note: "after restart" }), /at most/);
+  const first = [...back.captures.values()].find((c) => c.owner === "cid:flood")!;
+  const packet = back.refine(first.id, false, "cid:flood").packet!;
+  back.decide(packet.id, "delete", undefined, "cid:flood");
+  assert.ok(back.capture({ ...base, note: "room again" }));
+  assert.throws(() => back.capture({ ...base, note: "and full again" }), /at most/);
 });

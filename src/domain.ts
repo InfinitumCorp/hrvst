@@ -168,6 +168,12 @@ export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export const PHOTO_LIMIT = 50;
 
 /**
+ * How many captures one person can hold at a time (deleted ones do not count). The store is one data file,
+ * so without a ceiling one account inside the write rate limit could add tens of thousands a day.
+ */
+export const CAPTURES_PER_PERSON = 25_000;
+
+/**
  * A new id: 80 random bits as 20 hex digits. (It was 36 bits, so two of 20,000 captures shared an id
  * about once in 300 stores, and the newer silently replaced the older in its map.) Ids already stored
  * keep their shorter form.
@@ -541,8 +547,24 @@ export class HrvstBackend {
       if (RESTRICTED.has(input.placeClass)) throw new HrvstError("a restricted place cannot carry an area", 400);
       capture.area = coarseArea(input.area.lat, input.area.lon);
     }
+    const held = this.heldCaptures();
+    const count = held.get(owner) ?? 0;
+    if (count >= CAPTURES_PER_PERSON) throw new HrvstError(`at most ${CAPTURES_PER_PERSON} captures per person; delete some first`, 409);
     this.captures.set(capture.id, capture);
+    held.set(owner, count + 1);
     return capture;
+  }
+
+  /** Owner to the number of captures they hold (not deleted), built once per captures map so a capture is not a scan. */
+  private held?: { of: Map<string, Capture>; count: Map<string, number> };
+
+  private heldCaptures(): Map<string, number> {
+    if (this.held?.of !== this.captures) {
+      const count = new Map<string, number>();
+      for (const c of this.captures.values()) if (c.status !== "deleted") count.set(c.owner, (count.get(c.owner) ?? 0) + 1);
+      this.held = { of: this.captures, count };
+    }
+    return this.held.count;
   }
 
   /**
@@ -1438,6 +1460,10 @@ export class HrvstBackend {
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
   private eraseCapture(capture: Capture, keepPhoto = false) {
+    if (capture.status !== "deleted") {
+      const held = this.heldCaptures();
+      held.set(capture.owner, Math.max(0, (held.get(capture.owner) ?? 1) - 1));
+    }
     capture.status = "deleted";
     capture.note = "";
     capture.placeLabel = "deleted";
