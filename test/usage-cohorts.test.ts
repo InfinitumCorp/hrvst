@@ -92,3 +92,14 @@ test("one buyer gets one report per app per window, so two reports cannot be com
   assert.throws(() => again.buyCohort(APP, "cid:buyer", 14, now + 120_000), /already bought/, "remembered across a restart");
   assert.equal(again.pruneCohortSales(now + 31 * 24 * 60 * 60 * 1000), 2, "records go after 30 days");
 });
+
+test("action shares are given to one decimal, so they do not reveal the exact head count", () => {
+  for (const n of [12, 13, 14]) {
+    const s = crowd(n);
+    // Ten of the n people also use "export".
+    for (let i = 0; i < 10; i++) s.usage.record(`cid:p${String(i).padStart(2, "0")}`, APP, [{ name: "export" }]);
+    const { report } = s.buyCohort(APP, "cid:buyer");
+    const share = report.actions.find((a) => a.name === "export")!.share;
+    assert.equal(share * 10, Math.round(share * 10), `share ${share} for ${n} people has one decimal at most`);
+  }
+});

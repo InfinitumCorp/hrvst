@@ -74,7 +74,11 @@ export interface CohortReport {
   medianActiveDays: number;
   medianSessions: number;
   medianSessionMinutes: number;
-  /** Share of the group (0 to 1, two decimals) that used each action; only actions COHORT_MIN_PEOPLE or more used. */
+  /**
+   * Share of the group (0 to 1, one decimal) that used each action; only actions COHORT_MIN_PEOPLE or more used.
+   * One decimal, not two: with the same exact head count behind every share, finer shares would give that
+   * count away (10 of 12 people is 0.83, 10 of 13 is 0.77) even though `people` is rounded.
+   */
   actions: Array<{ name: string; share: number }>;
 }
 
@@ -235,7 +239,7 @@ export class UsageLedger {
           .filter(([, n]) => n >= COHORT_MIN_PEOPLE)
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .slice(0, 12)
-          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 100) / 100 })),
+          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 10) / 10 })),
       },
     };
   }

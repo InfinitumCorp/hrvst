@@ -278,7 +278,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 - `POST /v1/usage/cohorts/:app/buy { days?, buyer? }` sells a report holding only group figures:
   - people, rounded down to a multiple of 5;
   - median active days, sessions and session length;
-  - for each action, the share of people who used it (only actions at least 10 people used).
+  - for each action, the share of people who used it, to one decimal so it does not give the exact count away (only actions at least 10 people used).
 - The buyer pays 10 credits per person shown (the rounded-down count, so the price does not reveal the exact number). The platform keeps 15%, and the rest is split equally among the people in the report, each of whom gets an activity line. Someone inside the group cannot buy it. A buyer can buy each app's report once per window (at least 14 days), so they cannot compare two reports to single someone out. These sale records are dropped after 30 days.
 
 | Method | Path | |
