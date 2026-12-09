@@ -60,3 +60,10 @@ test("SNILS, passport numbers, international phone numbers and IBANs are removed
     assert.deepEqual(privacyFilter(note).redactions, [], note);
   }
 });
+
+test("Cyrillic email addresses and @handles are removed; a lone @ stays", () => {
+  assert.deepEqual(privacyFilter("Пишите иван@почта.рф вечером"), { text: "Пишите [email] вечером", redactions: ["email"] });
+  assert.deepEqual(privacyFilter("Telegram @ivan_petrov, ask for keys"), { text: "Telegram [handle], ask for keys", redactions: ["handle"] });
+  assert.deepEqual(privacyFilter("Mail ivan.petrov@yandex.ru"), { text: "Mail [email]", redactions: ["email"] });
+  for (const note of ["Meet @ the gate at 10:00", "Apples @5 each", "Bench @ 3rd street"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
+});

@@ -129,3 +129,15 @@ function walk(seed: number) {
   store.sweep(Date.now() + 100 * 86_400_000);
   checkInvariants(store, `seed ${seed} after final sweep`);
 }
+
+test("new ids carry 80 random bits, so a large store does not hand out the same id twice", () => {
+  const s = new HrvstBackend();
+  const ids = new Set<string>();
+  for (let i = 0; i < 5_000; i++) {
+    const c = s.capture({ owner: "cid:a", note: `Note ${i}`, placeLabel: "Gate", placeClass: "street" });
+    assert.match(c.id, /^cap_[0-9a-f]{20}$/);
+    ids.add(c.id);
+  }
+  assert.equal(ids.size, 5_000);
+  assert.equal(s.captures.size, 5_000, "no capture replaced another");
+});

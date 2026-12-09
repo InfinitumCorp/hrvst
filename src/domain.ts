@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   cohortPrice,
   describeUsage,
@@ -167,8 +167,13 @@ export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 /** How many photos one person can keep on captures at a time. */
 export const PHOTO_LIMIT = 50;
 
+/**
+ * A new id: 80 random bits as 20 hex digits. (It was 36 bits, so two of 20,000 captures shared an id
+ * about once in 300 stores, and the newer silently replaced the older in its map.) Ids already stored
+ * keep their shorter form.
+ */
 function nid(prefix: string): string {
-  return `${prefix}_${randomUUID().slice(0, 10)}`;
+  return `${prefix}_${randomBytes(10).toString("hex")}`;
 }
 
 function iso(ms = Date.now()): string {
@@ -180,7 +185,11 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
   let text = raw;
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
-    [/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, "[email]", "email"],
+    // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
+    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
+    // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
+    // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
+    [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
     // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which

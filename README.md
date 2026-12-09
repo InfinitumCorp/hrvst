@@ -110,7 +110,8 @@ Every note, text answer and text fact goes through the privacy filter before it 
 
 | What | Becomes |
 |---|---|
-| Email addresses | `[email]` |
+| Email addresses, in Latin or Cyrillic (иван@почта.рф) | `[email]` |
+| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov) | `[handle]` |
 | Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
 | Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789, and any number written with a + and a country code (+44 20 7946 0958) | `[phone]` |
 | US-style ID numbers, Russian SNILS (112-233-445 95) and passport series and number (4510 123456) | `[id]` |
