@@ -1209,6 +1209,12 @@ export class HrvstBackend {
       packet.status = "retired";
       throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
     }
+    // The same packet sent again (to the next round of a repeating mission, or to another of the buyer's
+    // missions) would charge the buyer a second time for an observation they already hold. Checked here, not
+    // at submit, so the contributor does not learn that this anonymous buyer bought it before.
+    if (this.grants.some((g) => g.packetId === packet.id && g.licensee === mission.buyer)) {
+      throw new HrvstError("you already hold this observation; reject it to reopen the mission", 409);
+    }
     this.credit(mission.escrowed ? ESCROW : mission.buyer, -mission.rewardCredits, `mission ${mission.id}`);
     const platform = Math.round((mission.rewardCredits * PLATFORM_FEE_BPS) / 10_000);
     const contributor = mission.rewardCredits - platform;
