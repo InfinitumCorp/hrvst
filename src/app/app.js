@@ -305,7 +305,8 @@
 
   async function api(path, body, method) {
     const token = window.CumulusID && window.CumulusID.token();
-    if (!token) throw new Error(t("Please sign in again."));
+    // Same status as an ended sign-in, so waiting captures stay waiting instead of being marked failed.
+    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401 });
     const res = await fetch(path, {
       method: method || (body === undefined ? "GET" : "POST"),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },

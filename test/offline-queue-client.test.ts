@@ -70,3 +70,29 @@ test("capture templates: damaged stored entries are skipped, good ones kept", ()
   const { readTemplates } = new Function("localStorage", "me", `${code}\nreturn { readTemplates };`)(localStorage, "cid:ann") as { readTemplates: () => { name: string }[] };
   assert.deepEqual(readTemplates().map((x) => x.name), ["Corner shop"]);
 });
+
+test("with the sign-in token gone, a flush keeps every capture waiting (not marked failed)", async () => {
+  const apiCode = APP.slice(APP.indexOf("  async function api("), APP.indexOf("  /**", APP.indexOf("  async function api(")));
+  const storage = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, v),
+    removeItem: (k: string) => void storage.delete(k),
+  };
+  const window = { CumulusID: { token: () => null, signOut: () => {} } };
+  let fetched = 0;
+  const fetch = async () => (fetched++, new Response("{}"));
+  const make = new Function(
+    "localStorage", "navigator", "window", "fetch", "t", "renderQueue", "status", "load", "me", "crypto",
+    `${apiCode}\n${QUEUE}\nreturn { readQueue, writeQueue, flushQueue };`,
+  );
+  const q = make(localStorage, { onLine: true }, window, fetch, (s: string) => s, () => {}, () => {}, async () => {}, "cid:ann", globalThis.crypto) as {
+    readQueue: () => Item[];
+    writeQueue: (q: Item[]) => void;
+    flushQueue: () => Promise<void>;
+  };
+  q.writeQueue(items("a", "b"));
+  await q.flushQueue();
+  assert.equal(fetched, 0);
+  assert.deepEqual(q.readQueue().map((x) => [x.body.clientRef, x.error]), [["a", undefined], ["b", undefined]]);
+});
