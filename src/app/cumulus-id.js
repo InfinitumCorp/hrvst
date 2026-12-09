@@ -69,7 +69,9 @@
         // The profile is base64url of UTF-8 JSON: decode the bytes as UTF-8 so non-Latin names and emails survive.
         const bytes = Uint8Array.from(atob(frag.get("profile").replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
         const profile = JSON.parse(new TextDecoder().decode(bytes));
-        store.set(KEY, { token: frag.get("cid_token"), profile, until: Date.now() + Number(frag.get("expires_in") || 3600) * 1000 });
+        // A missing, unreadable or non-positive lifetime counts as an hour, so the person is not silently signed out at once.
+        const life = Number(frag.get("expires_in"));
+        store.set(KEY, { token: frag.get("cid_token"), profile, until: Date.now() + (Number.isFinite(life) && life > 0 ? life : 3600) * 1000 });
         if (pending.scroll) requestAnimationFrame(() => scrollTo(0, pending.scroll));
       } catch { error = "Sign-in failed. Please try again."; }
       return false;

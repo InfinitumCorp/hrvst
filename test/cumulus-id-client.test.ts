@@ -6,7 +6,7 @@ import { runInNewContext } from "node:vm";
 const SOURCE = readFileSync(new URL("../src/app/cumulus-id.js", import.meta.url), "utf8");
 
 /** Runs the sign-in button script as a page coming back from Cumulus ID with a token in the fragment. */
-function returnWithProfile(profile: unknown, state = "st") {
+function returnWithProfile(profile: unknown, state = "st", expires = "3600") {
   const storage = new Map<string, string>([["cumulus-id:hrvst:pending", JSON.stringify({ verifier: "v", state, redirect: "https://hrvst.example/app/", scroll: 0 })]]);
   const sessionStorage = {
     getItem: (k: string) => storage.get(k) ?? null,
@@ -14,7 +14,7 @@ function returnWithProfile(profile: unknown, state = "st") {
     removeItem: (k: string) => void storage.delete(k),
   };
   const encoded = Buffer.from(JSON.stringify(profile), "utf8").toString("base64url");
-  const href = `https://hrvst.example/app/#cid_token=tok&expires_in=3600&state=${state}&profile=${encoded}`;
+  const href = `https://hrvst.example/app/#cid_token=tok&expires_in=${expires}&state=${state}&profile=${encoded}`;
   const url = new URL(href);
   const events: unknown[] = [];
   const window = { dispatchEvent: (e: { detail: unknown }) => void events.push(e.detail), CumulusID: undefined as unknown };
@@ -44,4 +44,15 @@ test("a profile with a Cyrillic name and non-ASCII email comes back intact after
 test("an ASCII profile still decodes as before", () => {
   const profile = { cid: "cid:2", username: "ada", email: "ada@example.com", name: "Ada" };
   assert.deepEqual(returnWithProfile(profile).saved.profile, profile);
+});
+
+test("an unreadable or non-positive expires_in keeps the person signed in for an hour instead of signing them out at once", () => {
+  const profile = { cid: "cid:3", username: "ada" };
+  for (const expires of ["soon", "-5", "0", ""]) {
+    const { saved, events } = returnWithProfile(profile, "st", expires);
+    assert.ok(Number.isFinite(saved.until) && saved.until > Date.now() + 3_500_000, `expires_in=${expires}`);
+    assert.deepEqual(JSON.parse(JSON.stringify(events.at(-1))), profile, "the page hears the person as signed in");
+  }
+  const { saved } = returnWithProfile(profile, "st", "120");
+  assert.ok(saved.until <= Date.now() + 120_000 && saved.until > Date.now() + 100_000);
 });
