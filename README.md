@@ -385,3 +385,24 @@ AI_PROVIDERS_JSON='[{"name":"claude","kind":"anthropic","apiKeyEnv":"ANTHROPIC_A
 # 3. A local Ollama (no key; models discovered from /models)
 AI_PROVIDERS_JSON='[{"name":"ollama","kind":"openai","baseUrl":"http://localhost:11434/v1","smart":"auto","fast":"auto","priority":40}]'
 ```
+
+## Other configuration
+
+Everything below is optional; a feature whose variables are unset stays off.
+
+| Variable | Meaning |
+|---|---|
+| `PORT` | Listening port (default `7340`). A value that is not a whole number from 0 to 65535 stops startup with a message. |
+| `HRVST_RETURN_URL` | Default page billing returns to when a checkout or portal call sends no `returnUrl`. |
+| `HRVST_SETTINGS_PATH` | Where the saved preferences live (default `.hrvst/settings.json`). |
+| `INFINITUM_GEO_DIR` | Folder holding `geoip.dat` and `geosite.dat` (default `data/`). |
+| `SEARXNG_URL`, `BRAVE_SEARCH_API_KEY`, `YANDEX_SEARCH_API_KEY` + `YANDEX_FOLDER_ID` | Web search engines for `/v1/search`; search is off until at least one is set. |
+| `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` | The OpenAI-compatible fallback for search answers. |
+| `OMNIROUTE_BASE_URL`, `OMNIROUTE_API_KEY`, `OMNIROUTE_SMART_MODEL` | OmniRoute as the fallback when `AI_BASE_URL` is unset (default base `http://localhost:20128/v1`). |
+| `SEARCH_MODEL` | Model for search answers, ahead of `AI_MODEL` / `OMNIROUTE_SMART_MODEL`. `SEARCH_ANSWERS=off` returns sources without a written answer. |
+| `CONJURE_URL`, `CONJURE_PRODUCT_KEY` | Turn on `/v1/conjure`. |
+| `OPENCLAW_GATEWAY_URL`, `OPENCLAW_GATEWAY_TOKEN`, `OPENCLAW_AGENT` | Turn on `/v1/openclaw` (the SCALVS agent). |
+
+Keys stay in the server's environment; never commit them.
+
+A Cumulus ID token the issuer rejects is remembered as rejected for 15 seconds, so a bad token cannot make every request call the issuer. Issuer outages are not remembered.
