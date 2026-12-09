@@ -116,6 +116,11 @@ export interface MarketFilter {
 export const ANONYMOUS = "anonymous";
 /** How many activity lines the store keeps in all; a person's board shows their latest 50. */
 export const ACTIVITY_CAP = 20_000;
+/**
+ * How many activity lines one account keeps. Without it, one person claiming and releasing someone's
+ * mission over and over (each a line for the buyer) could fill the shared store and push out everyone's feed.
+ */
+export const ACTIVITY_PER_ACCOUNT = 200;
 /** Holds mission rewards between posting and acceptance. */
 export const ESCROW = "escrow";
 
@@ -499,8 +504,30 @@ export class HrvstBackend {
 
   /** Add a line to one person's activity feed. The oldest lines go once the feed store passes its cap. */
   private notify(account: string, kind: ActivityKind, title: string, extra: Pick<Activity, "packetId" | "missionId" | "credits"> = {}) {
+    const count = this.activityCounts();
+    let mine = (count.get(account) ?? 0) + 1;
     this.activity.push({ id: nid("act"), account, kind, at: iso(), title, ...extra });
-    if (this.activity.length > ACTIVITY_CAP) this.activity.splice(0, this.activity.length - ACTIVITY_CAP);
+    // Past the cap this account's oldest lines go, so its feed stays at the cap without touching anyone else's.
+    while (mine > ACTIVITY_PER_ACCOUNT) {
+      this.activity.splice(this.activity.findIndex((a) => a.account === account), 1);
+      mine--;
+    }
+    count.set(account, mine);
+    if (this.activity.length > ACTIVITY_CAP) {
+      for (const gone of this.activity.splice(0, this.activity.length - ACTIVITY_CAP)) count.set(gone.account, (count.get(gone.account) ?? 1) - 1);
+    }
+  }
+
+  /** Account to its number of activity lines, built once per activity list. */
+  private activityCount?: { of: Activity[]; count: Map<string, number> };
+
+  private activityCounts(): Map<string, number> {
+    if (this.activityCount?.of !== this.activity) {
+      const count = new Map<string, number>();
+      for (const a of this.activity) count.set(a.account, (count.get(a.account) ?? 0) + 1);
+      this.activityCount = { of: this.activity, count };
+    }
+    return this.activityCount.count;
   }
 
   credit(account: string, delta: number, reason: string) {

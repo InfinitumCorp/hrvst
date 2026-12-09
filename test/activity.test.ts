@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HrvstBackend } from "../src/domain.ts";
+import { ACTIVITY_CAP, ACTIVITY_PER_ACCOUNT, HrvstBackend } from "../src/domain.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -86,4 +86,25 @@ test("the feed survives a restart, old files load without one, and erasing clear
 
   s.eraseAccount("cid:field");
   assert.deepEqual(kinds(s, "cid:field"), []);
+});
+
+test("claiming and releasing someone's mission over and over cannot push other people's lines out", () => {
+  const s = store();
+  const p = packetOf(s, "cid:field", "Pothole by the tram stop.");
+  s.decide(p.id, "list", 30);
+  s.license(p.id, "cid:buyer");
+  const m = s.postMission({ buyer: "cid:buyer", title: "Ramps", brief: "", rewardCredits: 40, placeClass: "street" });
+  for (let i = 0; i < ACTIVITY_CAP; i++) {
+    s.claimMission(m.id, "cid:pest");
+    s.releaseMission(m.id, "cid:pest");
+  }
+  assert.deepEqual(kinds(s, "cid:field"), ["sold"], "the contributor's sale is still there");
+  assert.equal(s.activity.filter((a) => a.account === "cid:buyer").length, ACTIVITY_PER_ACCOUNT, "the flooded feed stays at its cap");
+  assert.equal(kinds(s, "cid:buyer")[0], "mission_released", "and keeps the newest lines");
+
+  // After a restart the counts are rebuilt from the saved feed, and the cap still holds.
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  back.claimMission(m.id, "cid:pest");
+  assert.equal(back.activity.filter((a) => a.account === "cid:buyer").length, ACTIVITY_PER_ACCOUNT);
+  assert.deepEqual(kinds(back, "cid:field"), ["sold"]);
 });

@@ -314,7 +314,7 @@ Each person has an activity feed in their board (`activity`, newest first, lates
 - a submission of theirs accepted (with what they earned) or turned down;
 - a claim of theirs cancelled after 7 days without a submission.
 
-Lines carry the packet's place or the mission's title, never another person's ID. The web app shows them in an Activity tab, with a badge counting what is new since the person last looked. Erasing an account clears its feed.
+Lines carry the packet's place or the mission's title, never another person's ID. The web app shows them in an Activity tab, with a badge counting what is new since the person last looked. Erasing an account clears its feed. The store keeps at most 200 lines per person (older ones go first) and 20,000 in all, so a flood of lines to one person does not push out other people's.
 
 ## Proof chain
 
