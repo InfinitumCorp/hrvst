@@ -14,7 +14,7 @@ export const SUMMARY_MAX_PACKETS = 500;
 export interface FieldSummary {
   key: string;
   kind: FactKind;
-  /** How many packets answered this field. Figures appear only when at least SUMMARY_MIN_PACKETS did. */
+  /** How many packets answered this field (price: in the figures' currency). Figures appear only when at least SUMMARY_MIN_PACKETS did. */
   answered: number;
   median?: number;
   min?: number;
@@ -23,6 +23,8 @@ export interface FieldSummary {
   yesShare?: number;
   /** choice: how many picked each option. */
   options?: Record<string, number>;
+  /** price: the currency the figures are in. Prices in other currencies are left out of them. */
+  currency?: string;
 }
 
 export interface FactSummary {
@@ -44,6 +46,27 @@ function median(values: number[]): number {
   return Math.round(m * 100) / 100;
 }
 
+/** Currencies a price median can be stated in; "other" could be any of many, so it never is. */
+const PRICE_CURRENCIES = ["RUB", "USD", "EUR"];
+
+/**
+ * Prices in different currencies cannot share one median. When priced packets name a currency, the
+ * figures use only the most common one (ties go to the earlier in PRICE_CURRENCIES).
+ */
+function priceGroup(packets: Packet[]): { currency?: string; packets: Packet[] } {
+  const priced = packets.filter((p) => p.facts?.price !== undefined);
+  let best: { currency?: string; packets: Packet[] } = { packets: priced };
+  let bestCount = 0;
+  for (const c of PRICE_CURRENCIES) {
+    const group = priced.filter((p) => p.facts?.currency === c);
+    if (group.length > bestCount) {
+      best = { currency: c, packets: group };
+      bestCount = group.length;
+    }
+  }
+  return best;
+}
+
 export function summarise(category: Category, packets: Packet[]): FactSummary {
   const fields = (CHECKLISTS[category] ?? []).filter((f) => SUMMED.has(f.kind));
   const seen = packets.map((p) => p.observedAt ?? p.createdAt).sort();
@@ -54,8 +77,9 @@ export function summarise(category: Category, packets: Packet[]): FactSummary {
     from: seen[0] ?? "",
     to: seen[seen.length - 1] ?? "",
     fields: fields.map((f) => {
-      const values = packets.map((p) => p.facts?.[f.key]).filter((v) => v !== undefined);
-      const out: FieldSummary = { key: f.key, kind: f.kind, answered: values.length };
+      const price = category === "price" && f.key === "price" ? priceGroup(packets) : undefined;
+      const values = (price?.packets ?? packets).map((p) => p.facts?.[f.key]).filter((v) => v !== undefined);
+      const out: FieldSummary = { key: f.key, kind: f.kind, answered: values.length, ...(price?.currency ? { currency: price.currency } : {}) };
       if (values.length < SUMMARY_MIN_PACKETS) return out;
       if (f.kind === "number") {
         const nums = values as number[];

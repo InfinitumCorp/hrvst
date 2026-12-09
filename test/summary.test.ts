@@ -90,3 +90,23 @@ test("GET /v1/summaries and POST /v1/summaries/buy", async () => {
     await new Promise((r) => server.close(r));
   }
 });
+
+test("summarise: price figures use one currency, never a median across roubles and dollars", () => {
+  const s = new HrvstBackend();
+  const priced = (owner: string, price: number, currency?: string) => {
+    const cap = s.capture({ owner, note: "Price of milk on the shelf today.", placeLabel: "Corner shop", placeClass: "retail", category: "price", facts: { price, ...(currency ? { currency } : {}) } });
+    return s.refine(cap.id, false, owner).packet!;
+  };
+  const ps = [
+    priced("cid:a", 90, "RUB"), priced("cid:b", 100, "RUB"), priced("cid:c", 110, "RUB"), priced("cid:a", 95, "RUB"), priced("cid:b", 105, "RUB"),
+    priced("cid:c", 1.2, "USD"), priced("cid:a", 1.1, "EUR"), priced("cid:b", 5000, "other"), priced("cid:c", 3),
+  ];
+  const f = summarise("price", ps).fields.find((x) => x.key === "price")!;
+  assert.deepEqual([f.currency, f.answered, f.median, f.min, f.max], ["RUB", 5, 100, 90, 110]);
+  const cur = summarise("price", ps).fields.find((x) => x.key === "currency")!;
+  assert.deepEqual(cur.options, { RUB: 5, USD: 1, EUR: 1, other: 1 });
+
+  const unnamed = [1, 2, 3, 4, 5].map((n, i) => priced(`cid:u${i}`, n));
+  const u = summarise("price", unnamed).fields.find((x) => x.key === "price")!;
+  assert.deepEqual([u.currency, u.answered, u.median], [undefined, 5, 3], "no currency named: all prices, as before");
+});
