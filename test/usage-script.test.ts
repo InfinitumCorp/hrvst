@@ -81,3 +81,27 @@ test("the send as the page goes away stays under the 64 KB keepalive limit; the 
   const total = calls.filter((c) => c.url.endsWith("/events")).reduce((n, c) => n + (c.body as { events: unknown[] }).events.length, 0);
   assert.ok(total > sent, "the events left over go in a later send");
 });
+
+test("a token() that throws (the sign-in script not loaded yet) never breaks the product and reads as signed out", async () => {
+  const calls: string[] = [];
+  const fetch = async (url: string) => (calls.push(url), { ok: true, json: async () => ({}) });
+  const listeners: Record<string, () => void> = {};
+  const window: Record<string, unknown> = { addEventListener: (type: string, f: () => void) => { listeners[type] = f; } };
+  const document = { addEventListener: () => {}, visibilityState: "visible" };
+  runInNewContext(SOURCE, { window, document, fetch, setTimeout: () => 1, clearTimeout: () => {} });
+  const api = (window.HRVSTUsage as { init: (o: unknown) => Record<string, (...a: unknown[]) => unknown> }).init({
+    app: "veil",
+    endpoint: "https://hrvst.example/v1/usage",
+    token: () => (window.CumulusID as { token: () => string }).token(),
+  });
+  api.track!("connect");
+  assert.equal(api.isEnabled!(), false);
+  listeners.pagehide!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.length, 0);
+  window.CumulusID = { token: () => "t-ada" };
+  listeners["cumulus-id"]!();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(api.isEnabled!(), true);
+  assert.ok(calls.some((u) => u.endsWith("/consents")));
+});

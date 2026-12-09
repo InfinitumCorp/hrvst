@@ -45,7 +45,17 @@
   function init(options) {
     const app = String(options.app || "");
     const endpoint = String(options.endpoint || "").replace(/\/+$/, "");
-    const token = typeof options.token === "function" ? options.token : () => null;
+    // A token() that throws (window.CumulusID not loaded yet, as in the example above) reads as signed out,
+    // so the product's own code is never broken by usage collection; sending starts once it answers.
+    const ask = typeof options.token === "function" ? options.token : () => null;
+    const token = () => {
+      try {
+        const t = ask();
+        return typeof t === "string" && t ? t : null;
+      } catch {
+        return null;
+      }
+    };
     let queue = [];
     let timer = null;
     let ensuring = null;
