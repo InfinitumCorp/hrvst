@@ -697,6 +697,13 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     console.error(`HRVST: PORT must be a whole number from 0 to 65535, not "${process.env.PORT}"`);
     process.exit(1);
   }
+  if (!process.env.HRVST_API_TOKEN) {
+    // Without a service token, a call with no Authorization header acts as a service (see caller()).
+    console.error(
+      "HRVST warning: HRVST_API_TOKEN is not set, so anyone who can reach this port acts as a service " +
+        "(top-ups, any owner). Set it before the server is reachable by anyone else.",
+    );
+  }
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);
