@@ -154,3 +154,17 @@ test("an oversized body to the @conjure, @scalvs and @search routes is a 413, no
     }
   });
 });
+
+test("rate limiter: past 50,000 live windows, new people do not each rescan them all; old ones are still swept", () => {
+  let t = 0;
+  const allow = createRateLimiter(1, 1, () => t);
+  for (let i = 0; i < 50_001; i++) allow(`cid:old${i}`, false);
+  t = 1_000;
+  const started = performance.now();
+  for (let i = 0; i < 5_000; i++) assert.equal(allow(`cid:new${i}`, false), true);
+  assert.ok(performance.now() - started < 1_000, `took ${Math.round(performance.now() - started)} ms`);
+  assert.equal(allow("cid:new0", false), false, "the read limit still holds");
+  assert.equal(allow("cid:old0", false), false, "a live window still counts");
+  t = 61_000;
+  assert.equal(allow("cid:old1", false), true, "an expired window starts afresh");
+});

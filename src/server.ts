@@ -66,13 +66,18 @@ function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
  */
 export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now()) {
   const windows = new Map<string, { start: number; reads: number; writes: number }>();
+  // Past 50,000 people, expired windows are swept at most every 10 s, not on every new window.
+  let lastSweep = -Infinity;
   return function allow(key: string, write: boolean): boolean {
     const t = now();
     let w = windows.get(key);
     if (!w || t - w.start >= 60_000) {
       w = { start: t, reads: 0, writes: 0 };
       windows.set(key, w);
-      if (windows.size > 50_000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+      if (windows.size > 50_000 && t - lastSweep >= 10_000) {
+        lastSweep = t;
+        for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+      }
     }
     if (write) {
       if (writes > 0 && w.writes >= writes) return false;
