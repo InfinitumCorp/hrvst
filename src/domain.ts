@@ -264,10 +264,20 @@ const TAG = /^[\p{Ll}\p{N}][\p{Ll}\p{N}-]{0,23}$/u;
 /** The area grid: 0.01 degrees, about 1.1 km north to south. */
 export const AREA_GRID = 0.01;
 
+/**
+ * A number given as a number or as a numeric string. Anything else (null, true, "", [], an object) is NaN,
+ * where Number() would have turned null, "" and [] into 0 and true into 1.
+ */
+function numberFrom(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && v.trim()) return Number(v);
+  return NaN;
+}
+
 /** Snap a point to the area grid. Anything finer than the grid never reaches the store. */
 export function coarseArea(lat: unknown, lon: unknown): Area {
-  const la = Number(lat);
-  const lo = Number(lon);
+  const la = numberFrom(lat);
+  const lo = numberFrom(lon);
   if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
     throw new HrvstError("area needs a latitude from -90 to 90 and a longitude from -180 to 180");
   }
@@ -329,7 +339,7 @@ export function answersFor(questions: Question[], input: unknown): Record<string
       if (typeof value !== "boolean") throw new HrvstError(`${q.id}: answer yes or no`);
       out[q.id] = value;
     } else if (q.kind === "number") {
-      const n = Number(value);
+      const n = numberFrom(value);
       if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
       out[q.id] = n;
     } else if (q.kind === "choice") {

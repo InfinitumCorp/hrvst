@@ -206,7 +206,7 @@ function marketFilter(params: URLSearchParams): MarketFilter {
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
   if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
-  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = Number(body.severity);
+  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
     out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
