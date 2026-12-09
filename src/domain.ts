@@ -434,6 +434,8 @@ export class HrvstBackend {
   usage = new UsageLedger();
   /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
   cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
+  /** Checklist summaries sold in the last 30 days, with the packets each covered (see buySummary). */
+  summarySales: SummarySale[] = [];
   /** Photo files by capture id, metadata already stripped. Kept apart from the board, which only shows PhotoRef. */
   photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
@@ -1398,8 +1400,11 @@ export class HrvstBackend {
   /** Drop group report sale records older than 30 days; past that, no limit depends on them. */
   pruneCohortSales(now = Date.now()): number {
     const before = this.cohortSales.length;
-    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > now - 30 * 24 * 60 * 60 * 1000);
-    return before - this.cohortSales.length;
+    const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > cutoff);
+    const summaries = this.summarySales.length;
+    this.summarySales = this.summarySales.filter((s) => Date.parse(s.at) > cutoff);
+    return before - this.cohortSales.length + summaries - this.summarySales.length;
   }
 
   /**
@@ -1440,13 +1445,28 @@ export class HrvstBackend {
    * Buy the summary. The price is per packet covered; after the platform fee, each packet's owner gets an
    * equal share per packet and sees the sale in their activity without learning who bought.
    */
-  buySummary(filter: MarketFilter, buyer: string): { summary: FactSummary; priceCredits: number } {
+  buySummary(filter: MarketFilter, buyer: string, now = Date.now()): { summary: FactSummary; priceCredits: number } {
     if (!buyer.trim()) throw new HrvstError("buyer is required");
     bounded(buyer, LIMITS.id, "buyer");
     const { category, packets } = this.summaryPool(filter, buyer);
     const summary = summarise(category, packets);
     if (summary.packets < SUMMARY_MIN_PACKETS || summary.contributors < SUMMARY_MIN_PEOPLE) {
       throw new HrvstError(`a summary needs at least ${SUMMARY_MIN_PACKETS} packets from ${SUMMARY_MIN_PEOPLE} people`, 409);
+    }
+    // Two summaries that differ by only a packet or a few would let a buyer subtract one from the other
+    // and work out those packets' own answers. Against this buyer's summaries of the last 30 days, the
+    // packets covered must be the same, or differ by at least SUMMARY_MIN_PACKETS.
+    const ids = new Set(packets.map((p) => p.id));
+    const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+    for (const sale of this.summarySales) {
+      if (sale.buyer !== buyer || sale.category !== category || Date.parse(sale.at) <= cutoff) continue;
+      const before = new Set(sale.packets);
+      let differ = 0;
+      for (const id of ids) if (!before.has(id)) differ++;
+      for (const id of before) if (!ids.has(id)) differ++;
+      if (differ > 0 && differ < SUMMARY_MIN_PACKETS) {
+        throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet${differ === 1 ? "" : "s"}; narrow or widen the search, or wait for more observations`, 409);
+      }
     }
     const price = summary.packets * SUMMARY_PRICE_PER_PACKET;
     if (this.balance(buyer) < price) throw new HrvstError(`a summary of ${summary.packets} packets costs ${price} credits`, 402);
@@ -1460,6 +1480,7 @@ export class HrvstBackend {
       this.notify(owner, "summary_sold", category, { credits });
     }
     this.credit("platform", price - perPacket * summary.packets, `${label} fee`);
+    this.summarySales.push({ buyer, category, at: iso(now), packets: [...ids] });
     return { summary, priceCredits: price };
   }
 
@@ -1623,6 +1644,7 @@ export class HrvstBackend {
       chainTip: this.chainTip,
       usage: key ? sealedUsage(key, this.usage.toJSON()) : this.usage.toJSON(),
       cohortSales: this.cohortSales,
+      summarySales: this.summarySales,
       photos,
     };
   }
@@ -1644,6 +1666,7 @@ export class HrvstBackend {
     store.activity = state.activity ?? [];
     store.usage = UsageLedger.fromJSON(openedUsage(key, state.usage));
     store.cohortSales = state.cohortSales ?? [];
+    store.summarySales = state.summarySales ?? [];
     store.photos = new Map(
       (state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64") }]),
     );
@@ -1724,10 +1747,19 @@ function openedUsage(key: Uint8Array | null, usage: UsageState | StoredUsage | u
  * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
  * key is configured; without one (or before inf512-v1) they are plaintext.
  */
+/** A checklist summary sale: who bought which category, when, and the packet ids it covered. */
+export interface SummarySale {
+  buyer: string;
+  category: Category;
+  at: string;
+  packets: string[];
+}
+
 export type StoredState = Omit<Board, "activity"> & {
   activity?: Activity[];
   usage?: StoredUsage;
   cohortSales?: Array<{ buyer: string; app: string; at: string }>;
+  summarySales?: SummarySale[];
   /** Photo files by capture, base64 (sealed when a master key is configured). Files written before photos have none. */
   photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   version: 1;

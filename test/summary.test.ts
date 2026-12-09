@@ -123,3 +123,23 @@ test("summarise: a field answered only by one or two people shows its count, not
   assert.deepEqual(sum.fields.find((f) => f.key === "waitMinutes"), { key: "waitMinutes", kind: "number", answered: 5 });
   assert.equal(sum.fields.find((f) => f.key === "people")!.median, 1, "a field answered by three people still has figures");
 });
+
+test("a buyer cannot buy two summaries that differ by only a few packets (no subtracting one from the other)", () => {
+  const s = new HrvstBackend();
+  for (const b of ["cid:buyer", "cid:other"]) s.credit(b, 10_000, "top up");
+  const owners = ["cid:a", "cid:b", "cid:c"];
+  for (let i = 0; i < 6; i++) queue(s, owners[i % 3]!, { people: i + 1 });
+  const victim = queue(s, "cid:victim", { people: 40 });
+  s.buySummary({ category: "queue" }, "cid:buyer");
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"), "the same packets again teach nothing new");
+  s.decide(victim.id, "delete", undefined, "cid:victim");
+  assert.throws(() => s.buySummary({ category: "queue" }, "cid:buyer"), /differs from one you bought recently by only 1 packet/);
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:other"), "checked per buyer");
+
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.throws(() => reloaded.buySummary({ category: "queue" }, "cid:buyer"), /differs/, "the sale record survives a restart");
+  assert.doesNotThrow(() => reloaded.buySummary({ category: "queue" }, "cid:buyer", Date.now() + 31 * 24 * 60 * 60 * 1000), "older than 30 days no longer counts");
+
+  for (let i = 0; i < 5; i++) queue(s, owners[i % 3]!, { people: 2 });
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"), "5 or more packets different is allowed");
+});
