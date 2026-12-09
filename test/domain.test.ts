@@ -98,6 +98,8 @@ test("architect signal requires an owner decision first", () => {
   assert.throws(() => store.signalArchitect(packet.id));
   store.decide(packet.id, "keep");
   const signal = store.signalArchitect(packet.id);
+  assert.equal(store.signalArchitect(packet.id).id, signal.id, "asking again while it waits gives the same fault");
+  assert.equal(store.signals.filter((x) => x.packetId === packet.id).length, 1);
   assert.equal(signal.type, "fault");
   assert.match(signal.goal, /approval/);
 });

@@ -1272,7 +1272,11 @@ export class HrvstBackend {
     return this.grants.filter((g) => g.licensee === cid).map((g) => this.delivery(g.id, cid, chain));
   }
 
-  /** Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved. */
+  /**
+   * Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved.
+   * While a packet's fault is still waiting to be handed to Architect, asking again returns that same
+   * signal, so a double tap does not open two service requests.
+   */
   signalArchitect(packetId: string, actor?: string, routingNote?: string): ArchitectSignal {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
@@ -1282,6 +1286,8 @@ export class HrvstBackend {
     if (restrictedSalePlace(packet) === "military" || this.captures.get(packet.captureId)?.placeClass === "military") {
       throw new HrvstError("HRVST does not task military systems", 403);
     }
+    const pending = this.signals.find((item) => item.packetId === packet.id && !item.delivered);
+    if (pending) return pending;
     let goal = `Field observation ${packet.id} at ${packet.placeLabel}: ${packet.observation}. Prepare a service request and stop for approval before any irreversible step.`;
     if (
       routingNote &&
