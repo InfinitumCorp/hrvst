@@ -62,3 +62,11 @@ test("a network failure stops the flush with nothing marked", async () => {
   await h.flushQueue();
   assert.deepEqual(h.readQueue(), items("a", "b"));
 });
+
+test("capture templates: damaged stored entries are skipped, good ones kept", () => {
+  const code = APP.slice(APP.indexOf("  const TEMPLATE_MAX = 10;"), APP.indexOf("  function renderTemplates("));
+  const stored = JSON.stringify([null, 7, "x", { placeLabel: "no name" }, { name: "Corner shop", category: "price" }]);
+  const localStorage = { getItem: () => stored, setItem: () => {}, removeItem: () => {} };
+  const { readTemplates } = new Function("localStorage", "me", `${code}\nreturn { readTemplates };`)(localStorage, "cid:ann") as { readTemplates: () => { name: string }[] };
+  assert.deepEqual(readTemplates().map((x) => x.name), ["Corner shop"]);
+});

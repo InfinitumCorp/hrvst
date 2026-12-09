@@ -888,17 +888,14 @@
     )), t("No credit movements yet."));
   }
 
-  /*
-   * Captures made without a connection wait here, on this device only, for the person who made them.
-   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
-   */
   /** Capture templates: place, kind, category, tags and urgency, kept on this device only. */
   const TEMPLATE_MAX = 10;
   const templateKey = () => `hrvst:templates:${me}`;
   function readTemplates() {
     try {
       const list = JSON.parse(localStorage.getItem(templateKey()) || "[]");
-      return Array.isArray(list) ? list : [];
+      // A damaged or hand-edited entry is skipped rather than breaking the capture form.
+      return Array.isArray(list) ? list.filter((x) => x && typeof x === "object" && typeof x.name === "string") : [];
     } catch {
       return [];
     }
@@ -945,6 +942,10 @@
     form.note.focus();
   }
 
+  /*
+   * Captures made without a connection wait here, on this device only, for the person who made them.
+   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
+   */
   const QUEUE_MAX = 50;
   const queueKey = () => `hrvst:queue:${me}`;
   const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
