@@ -14,7 +14,7 @@ export const SUMMARY_MAX_PACKETS = 500;
 export interface FieldSummary {
   key: string;
   kind: FactKind;
-  /** How many packets answered this field (price: in the figures' currency). Figures appear only when at least SUMMARY_MIN_PACKETS did. */
+  /** How many packets answered this field (price: in the figures' currency). Figures appear only when at least SUMMARY_MIN_PACKETS did, from at least SUMMARY_MIN_PEOPLE people. */
   answered: number;
   median?: number;
   min?: number;
@@ -78,9 +78,11 @@ export function summarise(category: Category, packets: Packet[]): FactSummary {
     to: seen[seen.length - 1] ?? "",
     fields: fields.map((f) => {
       const price = category === "price" && f.key === "price" ? priceGroup(packets) : undefined;
-      const values = (price?.packets ?? packets).map((p) => p.facts?.[f.key]).filter((v) => v !== undefined);
+      const answering = (price?.packets ?? packets).filter((p) => p.facts?.[f.key] !== undefined);
+      const values = answering.map((p) => p.facts![f.key]!);
       const out: FieldSummary = { key: f.key, kind: f.kind, answered: values.length, ...(price?.currency ? { currency: price.currency } : {}) };
-      if (values.length < SUMMARY_MIN_PACKETS) return out;
+      // Figures need enough answers and enough people behind them, so no field shows one person's values.
+      if (values.length < SUMMARY_MIN_PACKETS || new Set(answering.map((p) => p.owner)).size < SUMMARY_MIN_PEOPLE) return out;
       if (f.kind === "number") {
         const nums = values as number[];
         return { ...out, median: median(nums), min: Math.min(...nums), max: Math.max(...nums) };

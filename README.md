@@ -135,7 +135,7 @@ A capture or follow-up sends the answers as `facts: { field: value }`.
 A buyer can buy figures over many listed packets instead of reading them one by one, for example the median queue at supermarkets near them this week. A summary covers one category with a checklist and takes the same search parameters as the market (`q`, `tag`, `minSeverity`, `near` and `within`, `barcode`).
 - **Offer.** `GET /v1/summaries?category=queue&...` is free. It says how many packets and people it would cover, how many answered each field, and the price, with no figures.
 - **Buying.** `POST /v1/summaries/buy?category=queue&...` returns, per field: number fields as median, min and max; yes/no fields as the share that said yes; choice fields as counts per option. Free text and barcodes are left out. Price figures are in one currency (`currency`, the most common of RUB, USD and EUR among the answers); prices in other currencies count only in the currency field.
-- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times shows only its count. The newest 500 packets count, never the buyer's own.
+- **Minimums.** A summary needs at least 5 packets from at least 3 people. A field answered fewer than 5 times, or by fewer than 3 people, shows only its count. The newest 500 packets count, never the buyer's own.
 - **Payment.** The price is 4 credits per packet. After the platform fee, each packet's owner gets an equal share per packet and an Activity line, without learning who bought.
 
 ### Purchases as CSV

@@ -110,3 +110,16 @@ test("summarise: price figures use one currency, never a median across roubles a
   const u = summarise("price", unnamed).fields.find((x) => x.key === "price")!;
   assert.deepEqual([u.currency, u.answered, u.median], [undefined, 5, 3], "no currency named: all prices, as before");
 });
+
+test("summarise: a field answered only by one or two people shows its count, not their values", () => {
+  const s = new HrvstBackend();
+  const ps = [
+    ...[3, 4, 5, 6, 7].map((n) => queue(s, "cid:solo", { people: 1, waitMinutes: n })),
+    queue(s, "cid:b", { people: 2 }),
+    queue(s, "cid:c", { people: 3 }),
+  ];
+  const sum = summarise("queue", ps);
+  assert.equal(sum.contributors, 3);
+  assert.deepEqual(sum.fields.find((f) => f.key === "waitMinutes"), { key: "waitMinutes", kind: "number", answered: 5 });
+  assert.equal(sum.fields.find((f) => f.key === "people")!.median, 1, "a field answered by three people still has figures");
+});
