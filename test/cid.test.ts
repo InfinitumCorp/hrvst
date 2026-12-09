@@ -45,3 +45,35 @@ test("people sign in with Cumulus ID and act only as themselves; services keep t
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("a rejected token is remembered briefly, an outage is not, and parallel checks ask once", async () => {
+  let t = 0;
+  let calls = 0;
+  let down = false;
+  const verify = createCidVerifier(
+    "https://id.example",
+    async (u, i) => {
+      calls++;
+      if (down) return new Response("busy", { status: 503 });
+      return fakeIssuer(u, i);
+    },
+    () => t,
+  );
+  assert.equal(await verify("nope"), null);
+  assert.equal(await verify("nope"), null);
+  assert.equal(calls, 1, "a 401 is not asked again at once");
+  t = 16_000;
+  assert.equal(await verify("nope"), null);
+  assert.equal(calls, 2, "after a short while the issuer is asked again");
+
+  down = true;
+  assert.equal(await verify("cid-token-ada"), null);
+  down = false;
+  assert.deepEqual((await verify("cid-token-ada"))?.cid, "cid:ada", "an outage is not remembered");
+  assert.equal(calls, 4);
+
+  t = 200_000;
+  const all = await Promise.all([verify("cid-token-ada"), verify("cid-token-ada"), verify("cid-token-ada")]);
+  assert.ok(all.every((p) => p?.cid === "cid:ada"));
+  assert.equal(calls, 5, "three parallel checks of one token make one call");
+});
