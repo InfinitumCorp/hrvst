@@ -143,3 +143,14 @@ test("closing the server stops its sweep and prune timers", async () => {
     globalThis.clearInterval = realClear;
   }
 });
+
+test("an oversized body to the @conjure, @scalvs and @search routes is a 413, not an internal error", async () => {
+  await withServer(async (base) => {
+    const big = JSON.stringify({ text: "x".repeat(70 * 1024) });
+    for (const path of ["/v1/conjure", "/v1/openclaw", "/v1/search"]) {
+      const res = await fetch(`${base}${path}?owner=cid:ada`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: big });
+      assert.equal(res.status, 413, path);
+      assert.deepEqual(await res.json(), { error: "body too large" }, path);
+    }
+  });
+});

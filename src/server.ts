@@ -115,6 +115,16 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
   return parsed as Record<string, unknown>;
 }
 
+/** The request as a web Request for the shared @conjure / @scalvs / @search routes; an oversized body is a 413, not a 500. */
+async function webRequest(req: IncomingMessage): Promise<Request> {
+  try {
+    return await toWebRequest(req);
+  } catch (error) {
+    if (error instanceof Error && error.message === "body too large") throw new HrvstError("body too large", 413);
+    throw error;
+  }
+}
+
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
 
@@ -352,19 +362,19 @@ export function createHrvstServer(
 
       if (resource === "conjure") {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await conjure(await toWebRequest(req), { user: owner || null });
+        const handled = await conjure(await webRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
       if (resource === "openclaw" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await openclaw(await toWebRequest(req), { user: owner || null });
+        const handled = await openclaw(await webRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
       if (resource === "search" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await search(await toWebRequest(req), { user: owner || null });
+        const handled = await search(await webRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
