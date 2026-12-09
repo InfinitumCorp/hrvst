@@ -1217,29 +1217,42 @@
       });
     });
 
+    // Posting holds the reward in escrow, so a second tap while the first post is under way is ignored
+    // rather than posting (and paying for) the mission twice.
+    let posting = false;
     $("mission-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (posting) return;
+      posting = true;
       const f = new FormData(ev.target);
       act(t("Post mission"), async () => {
-        const days = f.get("deadlineDays");
-        const questions = parseQuestions(f.get("questions"));
-        const copies = Number(f.get("copies") || 1);
-        const every = f.get("everyDays");
-        const area = f.get("missionArea") ? await roughPosition() : null;
-        await api("/v1/missions", {
-          title: f.get("title"),
-          brief: f.get("brief"),
-          rewardCredits: Number(f.get("rewardCredits")),
-          placeClass: f.get("placeClass"),
-          ...(days ? { deadlineDays: Number(days) } : {}),
-          ...(questions.length ? { questions } : {}),
-          ...(copies > 1 ? { copies } : {}),
-          ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
-          ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
-        });
-        ev.target.reset();
+        try {
+          return await postMissionFrom(ev.target, f);
+        } finally {
+          posting = false;
+        }
       });
     });
+    /** Post the mission in the form: one copy, several copies or a repeating one. */
+    async function postMissionFrom(form, f) {
+      const days = f.get("deadlineDays");
+      const questions = parseQuestions(f.get("questions"));
+      const copies = Number(f.get("copies") || 1);
+      const every = f.get("everyDays");
+      const area = f.get("missionArea") ? await roughPosition() : null;
+      await api("/v1/missions", {
+        title: f.get("title"),
+        brief: f.get("brief"),
+        rewardCredits: Number(f.get("rewardCredits")),
+        placeClass: f.get("placeClass"),
+        ...(days ? { deadlineDays: Number(days) } : {}),
+        ...(questions.length ? { questions } : {}),
+        ...(copies > 1 ? { copies } : {}),
+        ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
+        ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
+      });
+      form.reset();
+    }
 
     $("missions-near").addEventListener("change", (ev) => {
       if (!ev.target.checked) {
