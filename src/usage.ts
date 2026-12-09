@@ -55,6 +55,13 @@ export interface UsageConsent {
 export const COHORT_MIN_PEOPLE = 10;
 /** Credits a buyer pays per person in a group report; 85% of it is shared among them. */
 export const COHORT_PRICE_PER_PERSON = 10;
+/**
+ * A group's size as shown to buyers: rounded down to a multiple of 5. The price is worked out from this
+ * too, so it cannot give the exact number away.
+ */
+export const cohortShownPeople = (n: number): number => Math.floor(n / 5) * 5;
+/** What a group report on `n` pooled people costs. */
+export const cohortPrice = (n: number): number => cohortShownPeople(n) * COHORT_PRICE_PER_PERSON;
 
 /** What a buyer receives: figures about the group as a whole, never about one person. */
 export interface CohortReport {
@@ -188,7 +195,7 @@ export class UsageLedger {
     for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
     return [...apps].sort().flatMap((app) => {
       const n = this.pooledPeople(app, days, now).length;
-      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: n * COHORT_PRICE_PER_PERSON }] : [];
+      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: cohortShownPeople(n), priceCredits: cohortPrice(n) }] : [];
     });
   }
 
@@ -220,7 +227,7 @@ export class UsageLedger {
         days,
         from: new Date(now - days * DAY).toISOString(),
         to: new Date(now).toISOString(),
-        people: Math.floor(people.length / 5) * 5,
+        people: cohortShownPeople(people.length),
         medianActiveDays: median(summaries.map((s) => s.activeDays)),
         medianSessions: median(summaries.map((s) => s.sessions)),
         medianSessionMinutes: median(summaries.map((s) => s.medianSessionMinutes)),

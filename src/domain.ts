@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  COHORT_PRICE_PER_PERSON,
+  cohortPrice,
   describeUsage,
   UsageLedger,
   USAGE_MIN_EVENTS,
@@ -1462,8 +1462,8 @@ export class HrvstBackend {
   }
 
   /**
-   * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person in
-   * it; the platform keeps its 15% and the rest is split equally among those people (any remainder from
+   * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person it
+   * shows (the count rounded down to a multiple of 5, so the price never reveals the exact number); the platform keeps its 15% and the rest is split equally among those people (any remainder from
    * the split goes to the platform). Each of them sees the sale in their activity, without the buyer.
    */
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
@@ -1476,7 +1476,7 @@ export class HrvstBackend {
     const { report, people } = this.usage.cohortReport(app, days, now);
     const sellers = people.filter((cid) => cid !== buyer);
     if (sellers.length < people.length) throw new HrvstError("you are part of this group; buy a report you are not in", 409);
-    const price = people.length * COHORT_PRICE_PER_PERSON;
+    const price = cohortPrice(people.length);
     const pool = price - Math.round((price * PLATFORM_FEE_BPS) / 10_000);
     const each = Math.floor(pool / people.length);
     this.credit(buyer, -price, `group report ${app}`);
