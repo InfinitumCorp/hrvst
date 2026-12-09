@@ -85,6 +85,17 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
   };
 }
 
+/** A rate from the environment: a whole number of 0 or more (0 = off); anything else keeps the default, never "off". */
+export function rateFromEnv(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    console.error(`HRVST: ignoring rate limit "${raw}" (must be a whole number, 0 for off); using ${fallback}`);
+    return fallback;
+  }
+  return value;
+}
+
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -283,12 +294,16 @@ export function createHrvstServer(
     }
   }, 60 * 60_000);
   pruner.unref();
-  const allow = createRateLimiter(
-    Number(process.env.HRVST_RATE_READS ?? 300),
-    Number(process.env.HRVST_RATE_WRITES ?? 60),
-  );
+  const allow = createRateLimiter(rateFromEnv(process.env.HRVST_RATE_READS, 300), rateFromEnv(process.env.HRVST_RATE_WRITES, 60));
   return createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
+    // A path such as "//" is not a valid URL; parsing it outside the try would reject the
+    // handler and take the whole process down.
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      return json(res, 400, { error: "bad request path" });
+    }
     const parts = url.pathname.split("/").filter(Boolean);
     try {
       let routingNote: string | undefined;
@@ -630,6 +645,11 @@ export function createHrvstServer(
 
       throw new HrvstError("not found", 404);
     } catch (error) {
+      // A reply already under way (a streamed answer that failed part way) cannot get a new status.
+      if (res.headersSent) {
+        console.error(`HRVST ${req.method} ${url.pathname} failed after the reply started:`, error);
+        return void res.destroy();
+      }
       if (error instanceof HrvstError) return json(res, error.status, { error: error.message });
       // Never send internal details (paths, stack traces) to the caller.
       console.error(`HRVST ${req.method} ${url.pathname} failed:`, error);
