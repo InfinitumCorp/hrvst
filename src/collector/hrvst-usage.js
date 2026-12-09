@@ -28,6 +28,19 @@
   const BLOCKED = /(^|_)(email|mail|phone|tel|name|address|ip|lat|lng|lon|geo|location|gps|device|ua|agent|token|password|card|cid|user|uid|id|account|session|cookie|fingerprint|imei|mac|serial|username|firstname|lastname|fullname|nickname|login|emailaddress|phonenumber|mobile|ipaddr|ipaddress|street|city|zip|zipcode|postcode|postal|birthday|dob|passport|addr|latitude|longitude|loc|useragent|userid|pass)(?=_|$)/;
   const FLUSH_MS = 15_000;
   const FLUSH_AT = 20;
+  // Browsers refuse a keepalive request (the one sent as the page goes away) whose body is over 64 KB,
+  // so that send takes only as many events as fit; the rest wait for the next send.
+  const KEEPALIVE_BYTES = 60_000;
+
+  /** UTF-8 length of a string, without TextEncoder. */
+  function utf8Bytes(s) {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      n += c < 0x80 ? 1 : c < 0x800 || (c >= 0xd800 && c <= 0xdfff) ? 2 : 3;
+    }
+    return n;
+  }
 
   function init(options) {
     const app = String(options.app || "");
@@ -55,7 +68,13 @@
       clearTimeout(timer);
       timer = null;
       if (!token() || !queue.length) return;
-      const events = queue.splice(0, 100);
+      let n = Math.min(queue.length, 100);
+      if (keepalive) {
+        let size = utf8Bytes(JSON.stringify({ app, events: [] }));
+        n = 0;
+        while (n < queue.length && n < 100 && (size += utf8Bytes(JSON.stringify(queue[n])) + 1) <= KEEPALIVE_BYTES) n++;
+      }
+      const events = queue.splice(0, n);
       call("/events", { app, events }, keepalive).catch(() => { /* dropped: usage is best effort */ });
     }
 

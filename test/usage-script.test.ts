@@ -14,7 +14,8 @@ function load(token: string | null) {
     return { ok: true, json: async () => ({}) };
   };
   let current = token;
-  const window: Record<string, unknown> = { addEventListener: () => {} };
+  const listeners: Record<string, () => void> = {};
+  const window: Record<string, unknown> = { addEventListener: (type: string, f: () => void) => { listeners[type] = f; } };
   const document = { documentElement: { lang: "en" }, addEventListener: () => {}, visibilityState: "visible" };
   runInNewContext(SOURCE, { window, document, fetch, setTimeout: () => 1, clearTimeout: () => {} });
   const api = (window.HRVSTUsage as { init: (o: unknown) => Record<string, (...a: unknown[]) => unknown> }).init({
@@ -22,7 +23,7 @@ function load(token: string | null) {
     endpoint: "https://hrvst.example/v1/usage/",
     token: () => current,
   });
-  return { api, calls, settle: () => new Promise((r) => setImmediate(r)), setToken: (next: string | null) => { current = next; } };
+  return { api, calls, listeners, settle: () => new Promise((r) => setImmediate(r)), setToken: (next: string | null) => { current = next; } };
 }
 
 test("nothing is sent until a Cumulus ID token is present", async () => {
@@ -62,4 +63,21 @@ test("a signed-in product sends without a toggle, and identity keys are dropped"
 
 test("the collector source does not offer a product-level off switch", () => {
   assert.doesNotMatch(SOURCE, /renderToggle|type = "checkbox"|Sharing is off/);
+});
+
+test("the send as the page goes away stays under the 64 KB keepalive limit; the rest wait for the next send", async () => {
+  const { api, calls, listeners, settle, setToken } = load(null);
+  const heavy = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`k${i}`, "ж".repeat(80)]));
+  for (let i = 0; i < 100; i++) api.track!("connect", heavy);
+  setToken("t-ada");
+  listeners.pagehide!();
+  await settle();
+  const first = calls.find((c) => c.url.endsWith("/events") && c.keepalive)!;
+  const sent = (first.body as { events: unknown[] }).events.length;
+  assert.ok(Buffer.byteLength(JSON.stringify(first.body)) <= 64 * 1024, `keepalive body is ${Buffer.byteLength(JSON.stringify(first.body))} bytes`);
+  assert.ok(sent > 0 && sent < 100, `${sent} of 100 events in the keepalive send`);
+  listeners.pagehide!();
+  await settle();
+  const total = calls.filter((c) => c.url.endsWith("/events")).reduce((n, c) => n + (c.body as { events: unknown[] }).events.length, 0);
+  assert.ok(total > sent, "the events left over go in a later send");
 });
