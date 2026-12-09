@@ -167,3 +167,18 @@ test("an odd answer from the revenue Worker is a clear 502, never a crash or a p
   answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: "https://checkout.stripe.test/x", status: "paid" }), { status: 200 });
   assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/x" });
 });
+
+test("a damaged plan in the Worker's catalog is left out instead of breaking the plan card", async () => {
+  const good = PLANS[1]!;
+  const fetchImpl = async () => new Response(JSON.stringify({ plans: [null, 7, { ...good, priceCents: "9.99" }, { ...good, interval: "week" }, { ...good, features: [{}] }, good] }), { status: 200 });
+  const plans = await createRevenueClient("https://revenue.example", fetchImpl).catalog();
+  assert.deepEqual(plans, [good]);
+  assert.equal(planCard(plans, null).plans[0]!.price, "$9.99 / month");
+});
+
+test("an entitlement answer that is not a list of products reads as no plan", async () => {
+  for (const body of [{ products: "hrvst" }, { products: [null, { product: "hrvst", plan: 3, status: "active" }] }]) {
+    const fetchImpl = async () => new Response(JSON.stringify(body), { status: 200 });
+    assert.equal(await createRevenueClient("https://revenue.example", fetchImpl).entitlement("t"), null);
+  }
+});

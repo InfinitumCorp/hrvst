@@ -108,6 +108,16 @@ export interface RevenueClient {
   becomeBusiness(token: string, name?: string): Promise<unknown>;
 }
 
+function isPlan(p: unknown): p is Plan {
+  if (!p || typeof p !== "object") return false;
+  const plan = p as Record<string, unknown>;
+  return typeof plan.id === "string" && typeof plan.product === "string" && typeof plan.name === "string" &&
+    ["self_serve", "sales_assisted", "contract"].includes(plan.channel as string) &&
+    Number.isSafeInteger(plan.priceCents) && (plan.priceCents as number) >= 0 &&
+    (plan.interval === "month" || plan.interval === "year") &&
+    (plan.features === undefined || (Array.isArray(plan.features) && plan.features.every((f) => typeof f === "string")));
+}
+
 export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
   const root = base.replace(/\/+$/, "");
   async function call<T>(path: string, token: string | null, body?: Record<string, unknown>): Promise<T> {
@@ -156,11 +166,13 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     base: root,
     async catalog() {
       const c = await call<{ plans?: Plan[] }>("/v1/catalog", null);
-      return Array.isArray(c.plans) ? c.plans : [];
+      // Only well-formed plans are shown: a damaged entry from the Worker is left out instead of breaking the whole card.
+      return (Array.isArray(c.plans) ? c.plans : []).filter(isPlan);
     },
     async entitlement(token) {
       const e = await call<{ products?: Entitlement[] }>("/v1/me/entitlements", token);
-      return e.products?.find((p) => p.product === PRODUCT) ?? null;
+      const found = (Array.isArray(e.products) ? e.products : []).find((p) => p && typeof p === "object" && p.product === PRODUCT);
+      return found && typeof found.plan === "string" && typeof found.status === "string" ? found : null;
     },
     checkout: (token, planId, returnUrl, quantity) =>
       link("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),
