@@ -74,6 +74,12 @@ test("the API takes details on a capture and validates market filters", async ()
     assert.equal((await post({ ...base_, tags: "a,b,c,d,e,f" })).status, 400);
     for (const severity of [true, [3], { level: 3 }]) assert.equal((await post({ ...base_, severity })).status, 400, `severity ${JSON.stringify(severity)}`);
     assert.equal((await post({ ...base_, area: { lat: null, lon: null } })).status, 400, "no point, not the 0,0 area");
+    for (const note of [{ text: "Bin" }, ["Overflowing bin"], true]) {
+      const r = await post({ ...base_, note });
+      assert.equal(r.status, 400, `note ${JSON.stringify(note)}`);
+      assert.match((await r.json()).error, /note must be text/);
+    }
+    assert.equal((await post({ ...base_, placeLabel: { x: 1 } })).status, 400);
     for (const bad of ["near=,", "near=,37.6", "near=55.7,"]) assert.equal((await market(bad)).status, 400, bad);
 
     assert.equal((await market("category=hazard&tag=road&minSeverity=3&sort=urgent")).status, 200);

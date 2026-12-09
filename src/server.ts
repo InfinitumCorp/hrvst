@@ -228,6 +228,15 @@ function marketFilter(params: URLSearchParams): MarketFilter {
   };
 }
 
+/** A text field from a request body: text or a number as given, missing or null as "", anything else a 400. */
+function text(body: Record<string, unknown>, key: string): string {
+  const v = body[key];
+  if (v === undefined || v === null) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  throw new HrvstError(`${key} must be text`);
+}
+
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
@@ -423,7 +432,7 @@ export function createHrvstServer(
           const body = await readBody(req);
           const returnUrl = billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL);
           if (action === "checkout") {
-            const planId = String(body.planId ?? "");
+            const planId = text(body, "planId");
             if (planId === BUYER_PLAN) {
               // Passed on to the revenue Worker, so only a short name goes, never whatever JSON was sent.
               const orgName = body.orgName === undefined || body.orgName === null ? "" : body.orgName;
@@ -587,8 +596,8 @@ export function createHrvstServer(
         const body = await readBody(req);
         const { capture, created } = store.submitCapture({
           owner: ownerFor(who, body.owner),
-          note: String(body.note ?? ""),
-          placeLabel: String(body.placeLabel ?? ""),
+          note: text(body, "note"),
+          placeLabel: text(body, "placeLabel"),
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
@@ -608,7 +617,7 @@ export function createHrvstServer(
       // A later look at one of the person's own packets: what changed, and what they see now.
       if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
         const body = await readBody(req);
-        const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
+        const capture = store.followUp(id, { note: text(body, "note"), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
         return saved(201, capture);
       }
 
@@ -636,8 +645,8 @@ export function createHrvstServer(
         const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : numberFrom(body.copies);
         const input = {
           buyer: ownerFor(who, body.buyer),
-          title: String(body.title ?? ""),
-          brief: String(body.brief ?? ""),
+          title: text(body, "title"),
+          brief: text(body, "brief"),
           rewardCredits: numberFrom(body.rewardCredits),
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : numberFrom(body.deadlineDays),
@@ -665,7 +674,7 @@ export function createHrvstServer(
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
         if (action === "claim") return saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
-        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
+        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, text(body, "packetId"), actor, body.answers), actor));
         if (action === "accept") return saved(200, store.missionFor(store.acceptMission(id, actor), actor));
         if (action === "cancel") return saved(200, store.missionFor(store.cancelMission(id, actor), actor));
         if (action === "release") return saved(200, store.missionFor(store.releaseMission(id, actor), actor));
@@ -676,7 +685,7 @@ export function createHrvstServer(
       if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const scoreId = body.architectScoreId === undefined ? undefined : String(body.architectScoreId);
+        const scoreId = body.architectScoreId === undefined ? undefined : text(body, "architectScoreId");
         return saved(200, store.markDelivered(id, scoreId));
       }
 
@@ -684,8 +693,8 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(String(body.account ?? ""), numberFrom(body.credits), String(body.reason ?? ""));
-        return saved(200, { account: String(body.account).trim(), balance });
+        const balance = store.topUp(text(body, "account"), numberFrom(body.credits), text(body, "reason"));
+        return saved(200, { account: text(body, "account").trim(), balance });
       }
 
       throw new HrvstError("not found", 404);
