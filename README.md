@@ -145,7 +145,7 @@ A buyer can buy figures over many listed packets instead of reading them one by 
 
 `GET /v1/grants/export.csv` gives everything the signed-in person licensed as a spreadsheet, one row per licence. A service names the licensee with `?licensee=`. The row holds the observation, place, category, tags, urgency, times, area, follow-up thread, quality, proof and proof check. Each checklist field gets its own `fact:<field>` column. The contributor never appears.
 - **Encoding.** The file is UTF-8 with a byte-order mark, so Cyrillic opens correctly in Excel.
-- **Formula guard.** A cell starting with =, +, -, @, tab or carriage return gets a leading apostrophe, so text someone typed cannot run as a formula.
+- **Formula guard.** A cell starting with =, +, -, @, tab or carriage return gets a leading apostrophe, so text someone typed cannot run as a formula. Real numbers (a western longitude, a negative reading) stay numbers.
 - **Web app.** Purchases has "Download as CSV".
 
 ### Product barcodes

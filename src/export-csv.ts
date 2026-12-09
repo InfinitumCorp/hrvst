@@ -3,12 +3,14 @@ import type { Delivery } from "./types.ts";
 /**
  * One CSV cell. Quoted when it holds a comma, quote or line break. A cell that a spreadsheet would run as
  * a formula (starting with =, +, -, @, tab or carriage return) gets a leading apostrophe, so an
- * observation someone typed cannot execute in the buyer's spreadsheet.
+ * observation someone typed cannot execute in the buyer's spreadsheet. A real finite number (a western
+ * longitude, a negative temperature) is left as it is: it cannot hold a formula, and an apostrophe would turn
+ * it into text the spreadsheet can no longer sort or sum.
  */
 export function csvCell(value: unknown): string {
   if (value === undefined || value === null) return "";
   let text = typeof value === "string" ? value : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (!(typeof value === "number" && Number.isFinite(value)) && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

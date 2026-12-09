@@ -12,7 +12,9 @@ test("cells are quoted when needed and never run as spreadsheet formulas", () =>
   for (const risky of ["=HYPERLINK(\"x\")", "+1+1", "-2", "@SUM(A1)"]) assert.equal(csvCell(risky).replace(/^"/, "")[0], "'", risky);
   assert.equal(csvCell(undefined), "");
   assert.equal(csvCell(false), "false");
-  assert.equal(csvCell(-3), "'-3", "a negative number is a formula start too");
+  assert.equal(csvCell(-3), "-3", "a real negative number stays a number (western longitude, frost)");
+  assert.equal(csvCell(-73.98), "-73.98");
+  assert.equal(csvCell("-3"), "'-3", "the same characters typed as text are still guarded");
 });
 
 test("one row per licence, with checklist answers as fact columns", () => {
