@@ -1471,9 +1471,8 @@ export class HrvstBackend {
    * wiped too, unless someone already holds a licence to it: they paid for that copy, so it stays for them.
    * Proof hashes stay so the chain still verifies.
    */
-  private erasePacket(packet: Packet) {
+  private erasePacket(packet: Packet, licensed = this.grants.some((g) => g.packetId === packet.id)) {
     packet.status = "retired";
-    const licensed = this.grants.some((g) => g.packetId === packet.id);
     if (!licensed) {
       packet.observation = "";
       delete packet.area;
@@ -1668,10 +1667,11 @@ export class HrvstBackend {
     let packets = 0;
     let missionsCancelled = 0;
     let missionsReleased = 0;
+    // Which packets were licensed, worked out once: asking per packet walked every grant for every packet in the store.
+    const licensed = new Set(this.grants.map((g) => g.packetId));
     for (const packet of this.packets.values()) {
-      const licensed = this.grants.some((g) => g.packetId === packet.id);
-      if (packet.owner !== cid || (packet.status === "retired" && (!packet.observation || licensed))) continue;
-      this.erasePacket(packet);
+      if (packet.owner !== cid || (packet.status === "retired" && (!packet.observation || licensed.has(packet.id)))) continue;
+      this.erasePacket(packet, licensed.has(packet.id));
       packets++;
     }
     for (const capture of this.captures.values()) {

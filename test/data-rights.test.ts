@@ -144,3 +144,23 @@ test("over HTTP a person exports and erases only their own data, and must confir
     await new Promise((r) => server.close(r));
   }
 });
+
+test("erasing one account does not walk every grant for every packet in the store", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 100_000, "top up");
+  const listed = (owner: string, note: string) => {
+    const p = s.refine(s.capture({ owner, note, placeLabel: "Gate", placeClass: "street" }).id).packet!;
+    s.decide(p.id, "list", 10);
+    return p;
+  };
+  for (let i = 0; i < 300; i++) s.license(listed("cid:other", `Bin ${i} is full`).id, "cid:buyer");
+  const mine = listed("cid:me", "Lamp out on the corner");
+  s.license(mine.id, "cid:buyer");
+  let walks = 0;
+  const some = s.grants.some.bind(s.grants);
+  s.grants.some = ((...args: Parameters<typeof some>) => (walks++, some(...args))) as typeof s.grants.some;
+  assert.equal(s.eraseAccount("cid:me").packets, 1);
+  assert.equal(walks, 0, "the licensed packets are found once, not per packet");
+  assert.equal(s.packets.get(mine.id)!.status, "retired");
+  assert.ok(s.packets.get(mine.id)!.observation, "a licensed packet keeps what its buyer paid for");
+});
