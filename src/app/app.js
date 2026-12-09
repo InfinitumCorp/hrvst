@@ -599,7 +599,11 @@
     box.hidden = false;
   }
 
+  // Each market search gets a number; an answer that arrives after a newer search started is dropped,
+  // so a slow earlier search (or a refresh) cannot overwrite the list the person asked for last.
+  let marketSeq = 0;
   async function renderMarket() {
+    const seq = ++marketSeq;
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
     for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact", "barcode"]) {
@@ -622,6 +626,7 @@
     }
     const query = params.toString();
     const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
+    if (seq !== marketSeq) return;
     if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));
