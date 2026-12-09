@@ -485,6 +485,9 @@ function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): n
   return Math.round(score * 100) / 100;
 }
 
+/** A poster's own id for a mission request (POST /v1/missions `clientRef`), like a capture's clientRef. */
+export const MISSION_REF = /^[A-Za-z0-9_-]{8,64}$/;
+
 /** A payment reference on a top-up (POST /v1/credits `ref`). */
 const TOP_UP_REF = /^[A-Za-z0-9._:-]{1,120}$/;
 
@@ -1496,11 +1499,43 @@ export class HrvstBackend {
   missionFor(mission: Mission, cid?: string): Mission {
     if (cid === undefined) return mission;
     const hide = (who: string) => (who === cid ? who : ANONYMOUS);
-    const { answers, ...rest } = mission;
+    const { answers, clientRef, ...rest } = mission;
     // Answers are part of what the buyer pays for: the claimer sees their own, the buyer only after accepting.
     const seesAnswers = answers && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
-    return { ...rest, buyer: hide(mission.buyer), ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}), ...(seesAnswers ? { answers } : {}) };
+    return {
+      ...rest,
+      buyer: hide(mission.buyer),
+      ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}),
+      ...(seesAnswers ? { answers } : {}),
+      ...(clientRef && mission.buyer === cid ? { clientRef } : {}),
+    };
   }
+
+  /**
+   * The mission a buyer already posted with this clientRef (the first copy of a batch, the first occurrence
+   * of a repeating one), so a request repeated after a lost reply is answered with what was posted instead
+   * of escrowing the reward again.
+   */
+  missionPostedWith(buyer: string, clientRef: string): Mission | undefined {
+    if (this.missionRefs?.of !== this.missions) {
+      const index = new Map<string, string>();
+      for (const m of this.missions.values()) if (m.clientRef) index.set(`${m.buyer} ${m.clientRef}`, m.id);
+      this.missionRefs = { of: this.missions, index };
+    }
+    const m = this.missions.get(this.missionRefs.index.get(`${buyer} ${clientRef}`) ?? "");
+    return m && m.buyer === buyer && m.clientRef === clientRef ? m : undefined;
+  }
+
+  /** Remember the clientRef a mission was posted with (see missionPostedWith). */
+  tagMissionRef(mission: Mission, clientRef: string) {
+    if (!MISSION_REF.test(clientRef)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+    this.missionPostedWith(mission.buyer, clientRef); // builds the index if needed
+    mission.clientRef = clientRef;
+    this.missionRefs!.index.set(`${mission.buyer} ${clientRef}`, mission.id);
+  }
+
+  /** Buyer + clientRef to mission id, built once per missions map. */
+  private missionRefs?: { of: Map<string, Mission>; index: Map<string, string> };
 
   /**
    * What one person may see: their own silo, credits and grants, plus open missions and their own

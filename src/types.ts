@@ -170,6 +170,8 @@ export interface Mission {
   withinKm?: number;
   /** Set when the mission repeats: this is occurrence `index` of `size` in recurrence `id`. */
   series?: { id: string; index: number; size: number };
+  /** The poster's own id for the request that posted it (first copy / first occurrence only); a repeat with it is not posted again. Shown only to the buyer. */
+  clientRef?: string;
 }
 
 /**

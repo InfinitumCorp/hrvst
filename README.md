@@ -24,7 +24,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
 | POST | `/v1/packets/:id/signal` | queue an Architect fault |
-| POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused |
+| POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused; with `clientRef` (8 to 64 letters, digits, `-` or `_`) the same buyer sending it again gets what was posted (`200`), nothing escrowed twice |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed (not yet submitted) missions at a time, the 11th is `409` |
 | POST | `/v1/missions/:id/submit` | `{ packetId }` |
 | GET | `/v1/missions/:id/submission` | the buyer previews a submission before paying: place, quality, uses, age; the observation comes with the licence that accepting creates |

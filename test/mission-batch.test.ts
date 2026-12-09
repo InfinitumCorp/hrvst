@@ -83,3 +83,59 @@ test("POST /v1/missions with copies answers { batch, missions }; without, the mi
     await new Promise((r) => server.close(r));
   }
 });
+
+test("POST /v1/missions with clientRef: the same request again posts nothing more and answers with what was posted", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+  const buyer = `cid:retry-${Date.now()}`;
+  const balance = async () => (await (await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer svc" } })).json()).balances[buyer];
+  try {
+    await post("/v1/credits", { account: buyer, credits: 1000, reason: "top up" });
+    const body = { ...ask, buyer };
+
+    const one = await post("/v1/missions", { ...body, clientRef: "single-0001" });
+    assert.equal(one.status, 201);
+    const first = await one.json();
+    const after = await balance();
+    const again = await post("/v1/missions", { ...body, clientRef: "single-0001" });
+    assert.equal(again.status, 200, "a repeat is answered, not posted");
+    assert.equal((await again.json()).id, first.id);
+    assert.equal(after, 1000 - ask.rewardCredits);
+    assert.equal(await balance(), after, "no second reward held");
+
+    const many = await (await post("/v1/missions", { ...body, copies: 3, clientRef: "batch-0001" })).json();
+    const manyAgain = await post("/v1/missions", { ...body, copies: 3, clientRef: "batch-0001" });
+    assert.equal(manyAgain.status, 200);
+    const replay = await manyAgain.json();
+    assert.equal(replay.batch, many.batch);
+    assert.deepEqual(replay.missions.map((m: { id: string }) => m.id), many.missions.map((m: { id: string }) => m.id));
+
+    const rec = await (await post("/v1/missions", { ...body, everyDays: 7, times: 3, clientRef: "repeat-0001" })).json();
+    const recAgain = await (await post("/v1/missions", { ...body, everyDays: 7, times: 3, clientRef: "repeat-0001" })).json();
+    assert.equal(recAgain.recurrence.id, rec.recurrence.id);
+    assert.equal(recAgain.mission.id, rec.mission.id);
+
+    const other = await post("/v1/missions", { ...body, clientRef: "batch-0001" });
+    assert.equal(other.status, 200, "a ref names one request; reusing it with other fields still answers the first");
+    assert.equal((await post("/v1/missions", { ...body, clientRef: "short" })).status, 400);
+    assert.equal((await post("/v1/missions", { ...body, clientRef: { x: 1 } })).status, 400);
+    assert.equal((await post("/v1/missions", { ...body, buyer: `${buyer}-2`, clientRef: "single-0001" })).status, 400, "another buyer (no credits) is a separate request");
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("a mission's clientRef is shown to its buyer only, and survives a restart", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 100, "top up");
+  const m = s.postMission(ask);
+  s.tagMissionRef(m, "ref-abcdef01");
+  assert.equal(s.missionFor(m, "cid:buyer").clientRef, "ref-abcdef01");
+  assert.equal(s.missionFor(m, "cid:someone").clientRef, undefined);
+  assert.equal(s.snapshotFor("cid:someone").missions.find((x) => x.id === m.id)!.clientRef, undefined);
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(back.missionPostedWith("cid:buyer", "ref-abcdef01")!.id, m.id);
+  assert.equal(back.missionPostedWith("cid:other", "ref-abcdef01"), undefined);
+});

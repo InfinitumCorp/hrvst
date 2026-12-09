@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, isGtin, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
-import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
+import { coarseArea, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
 import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath } from "./settings.ts";
@@ -655,16 +655,35 @@ export function createHrvstServer(
           ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: numberFrom(body.withinKm) }),
         };
         const blank = (v: unknown) => v === undefined || v === null || v === "";
+        // With clientRef, the same request sent again (a reply lost on the way back) gets what was posted
+        // the first time, with 200, and nothing is escrowed twice.
+        const clientRef = blank(body.clientRef) ? undefined : text(body, "clientRef");
+        if (clientRef !== undefined && !MISSION_REF.test(clientRef)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+        const reply = (status: number, first: Mission) => {
+          if (first.series) {
+            return saved(status, { recurrence: store.recurrences.get(first.series.id), mission: store.missionFor(first, actor) });
+          }
+          if (first.batch) {
+            const missions = [...store.missions.values()].filter((m) => m.batch?.id === first.batch!.id).sort((a, b) => a.batch!.index - b.batch!.index);
+            return saved(status, { batch: first.batch.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+          }
+          return saved(status, store.missionFor(first, actor));
+        };
+        const earlier = clientRef === undefined ? undefined : store.missionPostedWith(input.buyer.trim(), clientRef);
+        if (earlier) return reply(200, earlier);
+        let first: Mission;
         // A repeating mission comes back as { recurrence, mission }: the first occurrence is posted now.
         if (!blank(body.everyDays) || !blank(body.times)) {
           if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
-          const { recurrence, mission } = store.postRecurring(input, numberFrom(body.everyDays), numberFrom(body.times));
-          return saved(201, { recurrence, mission: store.missionFor(mission, actor) });
+          first = store.postRecurring(input, numberFrom(body.everyDays), numberFrom(body.times)).mission;
+        } else if (copies === 1) {
+          first = store.postMission(input);
+        } else {
+          // Several copies come back as { batch, missions }; one stays the mission itself, as before.
+          first = store.postMissionBatch(input, copies)[0]!;
         }
-        // Several copies come back as { batch, missions }; one stays the mission itself, as before.
-        if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
-        const missions = store.postMissionBatch(input, copies);
-        return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+        if (clientRef !== undefined) store.tagMissionRef(first, clientRef);
+        return reply(201, first);
       }
 
       if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return saved(200, store.stopRecurring(id, actor));
