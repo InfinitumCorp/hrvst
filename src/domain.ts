@@ -1690,12 +1690,22 @@ export class HrvstBackend {
     for (const sale of this.summarySales) {
       if (sale.buyer !== buyer || sale.category !== category || Date.parse(sale.at) <= cutoff) continue;
       const before = new Set(sale.packets);
+      // The packets that differ must also come from SUMMARY_MIN_PEOPLE people: five packets added (or gone) that
+      // are all one person's would otherwise give away that person's own answers. An owner no longer known (an
+      // older sale record, a packet since erased) counts as one and the same person, so in doubt it is refused.
+      const differing = new Set<string>();
       let differ = 0;
-      for (const id of ids) if (!before.has(id)) differ++;
-      for (const id of before) if (!ids.has(id)) differ++;
+      for (const p of packets) if (!before.has(p.id)) (differ++, differing.add(p.owner));
+      sale.packets.forEach((id, k) => {
+        if (ids.has(id)) return;
+        differ++;
+        differing.add(this.packets.get(id)?.owner ?? sale.owners?.[k] ?? "\u0000unknown");
+      });
       if (differ === 0) boughtAlready = true;
       else if (differ < SUMMARY_MIN_PACKETS) {
         throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet${differ === 1 ? "" : "s"}; narrow or widen the search, or wait for more observations`, 409);
+      } else if (differing.size < SUMMARY_MIN_PEOPLE) {
+        throw new HrvstError(`the packets that differ from a summary you bought recently come from fewer than ${SUMMARY_MIN_PEOPLE} people; narrow or widen the search, or wait for more observations`, 409);
       }
     }
     if (boughtAlready) return { summary, priceCredits: 0 };
@@ -1711,7 +1721,7 @@ export class HrvstBackend {
       this.notify(owner, "summary_sold", category, { credits });
     }
     this.credit("platform", price - perPacket * summary.packets, `${label} fee`);
-    this.summarySales.push({ buyer, category, at: iso(now), packets: [...ids] });
+    this.summarySales.push({ buyer, category, at: iso(now), packets: packets.map((p) => p.id), owners: packets.map((p) => p.owner) });
     return { summary, priceCredits: price };
   }
 
@@ -2020,6 +2030,8 @@ export interface SummarySale {
   category: Category;
   at: string;
   packets: string[];
+  /** The owner of each packet in `packets` (same order), so a later summary can tell whose packets differ. */
+  owners?: string[];
 }
 
 export type StoredState = Omit<Board, "activity"> & {

@@ -148,3 +148,30 @@ test("a buyer cannot buy two summaries that differ by only a few packets (no sub
   for (let i = 0; i < 5; i++) queue(s, owners[i % 3]!, { people: 2 });
   assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"), "5 or more packets different is allowed");
 });
+
+test("five packets added by one person cannot be subtracted out of two summaries (the difference also needs 3 people)", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 10_000, "top up");
+  const owners = ["cid:a", "cid:b", "cid:c"];
+  for (let i = 0; i < 6; i++) queue(s, owners[i % 3]!, { people: i + 1 });
+  s.buySummary({ category: "queue" }, "cid:buyer");
+  const target = [1, 2, 3, 4, 5].map((n) => queue(s, "cid:target", { people: 30 + n }));
+  assert.throws(() => s.buySummary({ category: "queue" }, "cid:buyer"), /come from fewer than 3 people/);
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.throws(() => reloaded.buySummary({ category: "queue" }, "cid:buyer"), /fewer than 3 people/, "after a restart too");
+
+  // Packets that drop out are checked the same way, even once erased (their owner is kept in the sale record).
+  const t = new HrvstBackend();
+  t.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < 6; i++) queue(t, owners[i % 3]!, { people: i + 1 });
+  const gone = [1, 2, 3, 4, 5].map((n) => queue(t, "cid:target", { people: 30 + n }));
+  t.buySummary({ category: "queue" }, "cid:buyer");
+  for (const p of gone) t.decide(p.id, "delete", undefined, "cid:target");
+  assert.throws(() => t.buySummary({ category: "queue" }, "cid:buyer"), /fewer than 3 people/);
+
+  // A difference spread over three people is fine.
+  queue(s, "cid:d", { people: 2 });
+  queue(s, "cid:e", { people: 3 });
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"));
+  assert.equal(target.length, 5);
+});
