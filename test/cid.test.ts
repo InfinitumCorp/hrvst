@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { createHrvstServer } from "../src/server.ts";
-import { createCidVerifier } from "../src/cid.ts";
+import { CidUnavailableError, createCidVerifier } from "../src/cid.ts";
 
 const people: Record<string, { cid: string; username: string }> = { "cid-token-ada": { cid: "cid:ada", username: "ada" } };
 const fakeIssuer = async (url: string, init?: RequestInit) => {
@@ -67,7 +67,7 @@ test("a rejected token is remembered briefly, an outage is not, and parallel che
   assert.equal(calls, 2, "after a short while the issuer is asked again");
 
   down = true;
-  assert.equal(await verify("cid-token-ada"), null);
+  await assert.rejects(verify("cid-token-ada"), CidUnavailableError);
   down = false;
   assert.deepEqual((await verify("cid-token-ada"))?.cid, "cid:ada", "an outage is not remembered");
   assert.equal(calls, 4);
@@ -95,4 +95,50 @@ test("only text is taken for a username or email from the issuer", async () => {
     new Response(JSON.stringify({ cid: "cid:bo", username: { x: 1 }, email: ["a@b"] }), { status: 200 }),
   );
   assert.deepEqual(await verify("tok"), { cid: "cid:bo", username: undefined, email: undefined });
+});
+
+test("the unread body of a refused or failed issuer reply is cancelled, so its connection is freed", async () => {
+  for (const status of [401, 403, 404, 502]) {
+    let cancelled = false;
+    const body = new ReadableStream({ cancel() { cancelled = true; } });
+    const verify = createCidVerifier("https://id.example", async () => new Response(body, { status }));
+    await verify("tok").catch(() => {});
+    assert.equal(cancelled, true, `status ${status}`);
+  }
+});
+
+test("an issuer that cannot answer is a 503 to try again, never a 401 that signs the person out", async () => {
+  let mode: "down" | "busy" | "html" | "throw" | "missing" | "up" = "down";
+  const verify = createCidVerifier("https://id.example", async (u, i) => {
+    if (mode === "throw") throw new TypeError("fetch failed");
+    if (mode === "down") return new Response("bad gateway", { status: 502 });
+    if (mode === "busy") return new Response("slow down", { status: 429 });
+    if (mode === "missing") return new Response("not found", { status: 404 });
+    if (mode === "html") return new Response("<html>portal</html>", { status: 200 });
+    return fakeIssuer(u, i);
+  });
+  for (const m of ["down", "busy", "html", "throw", "missing"] as const) {
+    mode = m;
+    await assert.rejects(verify("cid-token-ada"), CidUnavailableError, m);
+  }
+  mode = "up";
+  assert.equal(await verify("someone"), null, "a clear 401 is still a no");
+  const server = createHrvstServer("svc", verify);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    mode = "down";
+    const res = await fetch(`${base}/v1/firm`, { headers: { authorization: "Bearer cid-token-ada" } });
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get("retry-after"), "30");
+    assert.match((await res.json()).error, /try again/);
+    mode = "up";
+    assert.equal((await fetch(`${base}/v1/firm`, { headers: { authorization: "Bearer cid-token-ada" } })).status, 200);
+    assert.equal((await fetch(`${base}/v1/firm`, { headers: { authorization: "Bearer stranger" } })).status, 401);
+    // The service token never asks the issuer, so services keep working through an outage.
+    mode = "throw";
+    assert.equal((await fetch(`${base}/v1/firm?owner=cid:x`, { headers: { authorization: "Bearer svc" } })).status, 200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

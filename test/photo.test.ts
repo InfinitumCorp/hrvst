@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { crc32 } from "node:zlib";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "../src/photo.ts";
@@ -24,6 +25,8 @@ const sof = (w: number, h: number) => {
   b.set([1, 0x11, 0], 6);
   return seg(0xc0, b);
 };
+/** A Huffman table: class and id, 16 code counts (one code of length 1) and its one value. */
+const dht = seg(0xc4, Buffer.from([0x00, 1, ...new Array(15).fill(0), 0x00]));
 /** Structurally a JPEG (no real pixels), with metadata of every kind planted in it. */
 function jpeg({ w = 640, h = 480, trailing = "" } = {}) {
   return Buffer.concat([
@@ -35,7 +38,7 @@ function jpeg({ w = 640, h = 480, trailing = "" } = {}) {
     seg(0xfe, "taken at home"),
     seg(0xdb, Buffer.alloc(65, 1)),
     sof(w, h),
-    seg(0xc4, Buffer.alloc(20, 2)),
+    dht,
     seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
     Buffer.from([0x12, 0xff, 0x00, 0x34, 0xff, 0xd0, 0x56]), // entropy data: a stuffed byte and a restart marker
     Buffer.from([0xff, 0xd9]),
@@ -206,7 +209,7 @@ test("JPEG: a JFIF or JFXX thumbnail is cut and a plain JFIF header is kept", ()
     seg(0xee, "NotAdobe hidden text"),
     seg(0xdb, Buffer.alloc(65, 1)),
     sof(320, 200),
-    seg(0xc4, Buffer.alloc(20, 2)),
+    dht,
     seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
     Buffer.from([0x12, 0x34]),
     Buffer.from([0xff, 0xd9]),
@@ -233,7 +236,7 @@ test("JPEG: data under reserved extension markers (0xF0-0xFD) is cut", () => {
     seg(0xfd, "HIDDEN-IN-JPG13"),
     seg(0xdb, Buffer.alloc(65, 1)),
     sof(100, 50),
-    seg(0xc4, Buffer.alloc(20, 2)),
+    dht,
     seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
     Buffer.from([0x12, 0x34]),
     Buffer.from([0xff, 0xd9]),
@@ -242,6 +245,97 @@ test("JPEG: data under reserved extension markers (0xF0-0xFD) is cut", () => {
   assert.ok(!out.bytes.toString("latin1").includes("HIDDEN"));
   assert.ok(out.removed.includes("other metadata"));
   assert.equal(out.height, 50);
+});
+
+test("JPEG: data under reserved markers (0x02-0xBF, 0xC8) is cut", () => {
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0x02, "HIDDEN-RES02 GPS 55.75"),
+    seg(0xbf, "HIDDEN-RESBF"),
+    seg(0xc8, "HIDDEN-JPG"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(100, 50),
+    dht,
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  assert.ok(!out.bytes.toString("latin1").includes("HIDDEN"));
+  assert.ok(out.removed.includes("other metadata"));
+  assert.equal(out.width, 100);
+});
+
+test("JPEG: data under DNL, DHP and EXP (0xDC, 0xDE, 0xDF) is cut; a restart interval of the wrong size is refused", () => {
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xde, "HIDDEN-DHP GPS 55.75"),
+    seg(0xdf, "HIDDEN-EXP"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(100, 50),
+    dht,
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    seg(0xdc, Buffer.concat([Buffer.from([0, 50]), Buffer.from("HIDDEN-DNL")])),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  assert.ok(!out.bytes.toString("latin1").includes("HIDDEN"));
+  assert.ok(out.removed.includes("other metadata"));
+  assert.equal(out.height, 50);
+
+  const withDri = (dri: Buffer) => Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xdd, dri),
+    sof(100, 50),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  assert.equal(stripPhoto(withDri(Buffer.from([0, 8]))).width, 100);
+  assert.throws(() => stripPhoto(withDri(Buffer.from("\0\x08HIDDEN-DRI", "latin1"))), /damaged/);
+});
+
+test("PNG: CRCs are written afresh; oversized, repeated or late ancillary chunks are cut; a bad palette is refused", () => {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(20, 0);
+  ihdr.writeUInt32BE(10, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  /** A chunk whose CRC field carries 4 chosen bytes instead of the real CRC. */
+  const hiding = (type: string, data: Buffer | string, crc: string) =>
+    Buffer.concat([chunk(type, data).subarray(0, -4), Buffer.from(crc, "latin1")]);
+  const pngOf = (...middle: Buffer[]) => Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    ...middle,
+    chunk("IEND", ""),
+  ]);
+  const src = pngOf(
+    chunk("gAMA", Buffer.concat([Buffer.from([0, 1, 0x86, 0xa0]), Buffer.from("HIDDEN-GAMA")])),
+    chunk("sRGB", Buffer.from([0])),
+    chunk("sRGB", Buffer.from("H")), // a second copy
+    hiding("IDAT", Buffer.from([1, 2]), "HID1"),
+    hiding("IDAT", Buffer.from([3, 4]), "HID2"),
+    chunk("pHYs", Buffer.alloc(9)), // after the image data: viewers ignore it
+  );
+  const out = stripPhoto(src);
+  const text = out.bytes.toString("latin1");
+  for (const gone of ["HIDDEN", "HID1", "HID2", "gAMA", "pHYs"]) assert.ok(!text.includes(gone), gone);
+  assert.equal(text.split("sRGB").length - 1, 1, "one sRGB stays");
+  assert.ok(out.removed.includes("other metadata"));
+  // Every kept chunk carries its real CRC-32.
+  for (let i = 8; i < out.bytes.length;) {
+    const length = out.bytes.readUInt32BE(i);
+    const want = crc32(out.bytes.subarray(i + 4, i + 8 + length)) >>> 0;
+    assert.equal(out.bytes.readUInt32BE(i + 8 + length), want, out.bytes.toString("latin1", i + 4, i + 8));
+    i += 12 + length;
+  }
+  assert.deepEqual(stripPhoto(out.bytes).removed, [], "stripping twice finds nothing more");
+  assert.ok(stripPhoto(out.bytes).bytes.equals(out.bytes), "stripping twice changes nothing");
+
+  assert.throws(() => stripPhoto(pngOf(chunk("IHDR", ihdr), chunk("IDAT", Buffer.from([1])))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(chunk("PLTE", "HIDDEN-PLTE"), chunk("IDAT", Buffer.from([1])))), /damaged/);
+  assert.equal(stripPhoto(pngOf(chunk("PLTE", Buffer.alloc(6)), chunk("IDAT", Buffer.from([1])))).width, 20);
 });
 
 test("erasing an account keeps the photo of a packet a buyer licensed, even after the packet expired", () => {
@@ -258,4 +352,37 @@ test("erasing an account keeps the photo of a packet a buyer licensed, even afte
   s.eraseAccount("cid:a");
   assert.deepEqual(s.photoOfGrant(grant.id, "cid:buyer").bytes, photo.bytes, "the buyer still has the photo they paid for");
   assert.equal(cap.note, "", "the owner's own capture is still erased");
+});
+
+test("JPEG: frame, scan and table segments longer than what they hold are refused", () => {
+  const sos = seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0]));
+  const make = (parts: { dqt?: Buffer; frame?: Buffer; huff?: Buffer; scan?: Buffer }) => Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    parts.dqt ?? seg(0xdb, Buffer.alloc(65, 1)),
+    parts.frame ?? sof(100, 50),
+    parts.huff ?? dht,
+    parts.scan ?? sos,
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const plain = stripPhoto(make({}));
+  assert.equal(plain.width, 100);
+  assert.equal(plain.height, 50);
+  // Two quantization tables (8-bit and 16-bit) and two Huffman tables in one segment each are fine.
+  const twoDqt = seg(0xdb, Buffer.concat([Buffer.from([0x00]), Buffer.alloc(64, 1), Buffer.from([0x11]), Buffer.alloc(128, 1)]));
+  const twoDht = seg(0xc4, Buffer.from([0x00, 1, ...new Array(15).fill(0), 0x00, 0x10, 0, 2, ...new Array(14).fill(0), 0x01, 0x02]));
+  assert.equal(stripPhoto(make({ dqt: twoDqt, huff: twoDht })).width, 100);
+
+  const hidden = Buffer.from("HIDDEN GPS 55.75", "latin1");
+  const sofBody = sof(100, 50).subarray(4);
+  for (const parts of [
+    { dqt: seg(0xdb, Buffer.concat([Buffer.alloc(65, 1), hidden])) },
+    { dqt: seg(0xdb, Buffer.concat([Buffer.from([0x20]), Buffer.alloc(64, 1)])) },
+    { huff: seg(0xc4, Buffer.concat([dht.subarray(4), hidden])) },
+    { huff: seg(0xc4, Buffer.from([0x00, 1, 0])) },
+    { frame: seg(0xc0, Buffer.concat([sofBody, hidden])) },
+    { scan: seg(0xda, Buffer.concat([Buffer.from([1, 1, 0, 0, 0x3f, 0]), hidden])) },
+  ]) {
+    assert.throws(() => stripPhoto(make(parts)), /damaged/, JSON.stringify(Object.keys(parts)));
+  }
 });

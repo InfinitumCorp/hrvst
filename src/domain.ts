@@ -1219,9 +1219,9 @@ export class HrvstBackend {
       throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
     }
     // The packet may have crossed its expiry without the sweep running yet: a plain answer would
-    // deliver (and charge for) an observation past its sale window. Retire it here, like license().
+    // deliver (and charge for) an observation past its sale window. Refused without retiring it here:
+    // a refused call is not saved, and the sweep retires it and tells the owner it expired.
     if (new Date(packet.expiresAt).getTime() < Date.now()) {
-      packet.status = "retired";
       throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
     }
     // The same packet sent again (to the next round of a repeating mission, or to another of the buyer's
@@ -1261,8 +1261,8 @@ export class HrvstBackend {
     if (this.grants.some((g) => g.packetId === packet.id && g.licensee === licensee)) {
       throw new HrvstError("licensee already holds this packet", 409);
     }
+    // Past its sale window before the sweep ran: refused, and left for the sweep to retire (and tell the owner).
     if (new Date(packet.expiresAt).getTime() < Date.now()) {
-      packet.status = "retired";
       throw new HrvstError("packet has expired", 409);
     }
     const price = packet.priceCredits;
@@ -2018,12 +2018,6 @@ function openedUsage(key: Uint8Array | null, usage: UsageState | StoredUsage | u
   return { consents: usage.consents, events };
 }
 
-/** Files written before the activity feed have no `activity`; they load with an empty one. */
-/**
- * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
- * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
- * key is configured; without one (or before inf512-v1) they are plaintext.
- */
 /** A checklist summary sale: who bought which category, when, and the packet ids it covered. */
 export interface SummarySale {
   buyer: string;
@@ -2034,7 +2028,13 @@ export interface SummarySale {
   owners?: string[];
 }
 
+/**
+ * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
+ * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
+ * key is configured; without one (or before inf512-v1) they are plaintext.
+ */
 export type StoredState = Omit<Board, "activity"> & {
+  /** Files written before the activity feed have no `activity`; they load with an empty one. */
   activity?: Activity[];
   usage?: StoredUsage;
   cohortSales?: Array<{ buyer: string; app: string; at: string; report?: CohortReport }>;

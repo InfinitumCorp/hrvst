@@ -110,7 +110,7 @@ function privateIPv4(h) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (!m) return false;
   const [a, b] = [Number(m[1]), Number(m[2])];
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 0 && Number(m[3]) === 0) || a >= 224;
 }
 
 /**
@@ -128,11 +128,14 @@ export function isPublicUrl(raw) {
   if (u.protocol !== "https:" && u.protocol !== "http:") return false;
   if (u.username || u.password) return false;
   if (u.port && u.port !== "80" && u.port !== "443") return false;
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // "localhost." (a trailing dot) resolves like "localhost", so dots are stripped before the checks.
+  const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (!host || PRIVATE_HOST.test(host) || privateIPv4(host)) return false;
   if (host.includes(":")) {
-    // IPv6 literal: only public unicast (2000::/3), and never IPv4-mapped.
+    // IPv6 literal: only public unicast (2000::/3), and never IPv4-mapped. 6to4 (2002::/16) and
+    // Teredo (2001:0::/32) carry an IPv4 address inside, such as a private one, so they are refused too.
     if (!/^[23][0-9a-f]{0,3}:/.test(host) || host.includes("::ffff:")) return false;
+    if (/^2002:/.test(host) || /^2001:(0{1,4})?:/.test(host)) return false;
   }
   if (/^\d+$/.test(host) || /^0x/i.test(host)) return false; // decimal or hex IPv4 forms
   return true;
@@ -332,8 +335,20 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
     if (robotsCache.has(origin)) return robotsCache.get(origin);
     let rules = { allow: [], disallow: [] };
     try {
-      const r = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "follow" }, 2_500, signal);
-      if (r.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
+      // Redirects are followed by hand, each hop checked like a page URL: a robots.txt that redirects to
+      // an internal address must not make the crawler call it.
+      let at = `${origin}/robots.txt`;
+      let r = null;
+      for (let hop = 0; hop < 5 && isPublicUrl(at); hop++) {
+        const got = await timed(doFetch, at, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal);
+        const next = got.status >= 300 && got.status < 400 ? got.headers.get("location") : null;
+        if (!next) { r = got; break; }
+        await got.body?.cancel?.().catch(() => {});
+        at = new URL(next, at).toString();
+      }
+      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
+      // An unread body (404, 5xx, wrong type) is cancelled so its connection is freed now, not at garbage collection.
+      else await r?.body?.cancel?.().catch(() => {});
     } catch {}
     if (robotsCache.size > 500) robotsCache.clear();
     robotsCache.set(origin, rules);
@@ -378,7 +393,7 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
         current = new URL(next, current).toString();
         continue;
       }
-      if (!res.ok) return null;
+      if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
       const type = res.headers.get("content-type") || "";
       if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
       const raw = await readCapped(res);

@@ -70,7 +70,11 @@
         credentials: "omit",
         keepalive: !!keepalive,
       });
-      if (!res.ok) throw new Error(`HRVST ${res.status}`);
+      if (!res.ok) {
+        // Free the connection now rather than at garbage collection; the reply text is not used.
+        try { res.body?.cancel().catch(() => {}); } catch { /* already read or locked */ }
+        throw new Error(`HRVST ${res.status}`);
+      }
       return res.json();
     }
 

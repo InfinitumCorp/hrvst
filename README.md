@@ -214,7 +214,7 @@ In the web app, the import sits under the capture form. Choose a CSV or JSON fil
 A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
 - **Metadata is stripped twice.**
   - The web app redraws the picture on the device, at most 1600 pixels a side, so the camera's metadata never leaves the phone.
-  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, embedded thumbnails, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image.
+  - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, embedded thumbnails, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image. PNG chunk checksums are written afresh, and a display chunk (gamma, colour, density) of the wrong size, a second copy or one after the image data is removed too, so none of them can carry hidden data.
   - The capture's `photo` lists what was removed, along with the size and a SHA-256 of the stored file.
 - **The person confirms what is in it.** HRVST cannot see faces, number plates or screens, so the owner must confirm there are none (`confirmClear`). Restricted places take no photo at all.
 - **It travels with the packet.** The photo adds 0.02 quality, the listing shows `hasPhoto`, and the market filters with `withPhoto=1`.
@@ -261,11 +261,11 @@ Every product sold by Infinitum collects usage into the signed-in person's Infin
 
 The commercial marketplace is separate. A person still chooses to list, license, or package a summary into a market packet. The privacy filter still runs on anything that can be listed or sold. A restricted place (`private_residence`, `school`, `hospital`, `military`, `home_interior`) can be refined into a private packet only when the owner opts in; that observation is never listed, licensed, or paid through a mission. HRVST does not task military systems. `HRVST_BILLING=off` still hides billing on a MIL or defense deployment of the commercial product.
 
-**What is kept.** An event name, the minute it happened, and at most 8 small properties:
-- Keys made of identity or location words are dropped: email, phone, name, address, IP, coordinates, device, user or session ID, and the like.
+**What is kept.** An event name (one with five or more digits in a row is dropped, so an order or phone number cannot ride in it), the minute it happened, and at most 8 small properties:
+- Keys made of identity or location words are dropped: email, phone, name, address, IP, coordinates, device, user or session ID, SIM, tax, social-security or bank account numbers, and the like.
 - Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
 - No IP address or browser string is stored.
-- Raw events are kept for 30 days, at most 5,000 per person, then pruned hourly. Collection covers at most 100 apps per person; a batch for a 101st app is refused (`409`).
+- Raw events are kept for 30 days, at most 5,000 per person (past that, the oldest events of the app holding the most go first, so a busy app cannot push out a quieter one), then pruned hourly. Collection covers at most 100 apps per person; a batch for a 101st app is refused (`409`).
 - The first batch from a signed-in product creates the collection record. `POST /v1/usage/events` does not answer `403` for lack of a toggled consent.
 - Sold Infinitum products are accepted, including VEIL, VEIL VPN, the VEIL browser, AETHER, E(O)N and Infinitum Defense. There is no deny-list on this path.
 
@@ -408,4 +408,4 @@ Everything below is optional; a feature whose variables are unset stays off.
 
 Keys stay in the server's environment; never commit them.
 
-A Cumulus ID token the issuer rejects is remembered as rejected for 15 seconds, so a bad token cannot make every request call the issuer. Issuer outages are not remembered.
+A Cumulus ID token the issuer rejects is remembered as rejected for 15 seconds, so a bad token cannot make every request call the issuer. Issuer outages are not remembered. When the issuer cannot answer (unreachable, timed out, busy, a 5xx, a 404/405 from a mirror set up wrong, or a reply that is not JSON) the call is `503` with `Retry-After: 30`, never `401`, so a product does not sign people out over an issuer blip.

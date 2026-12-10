@@ -44,7 +44,33 @@ const BLOCKED_WORDS = new Set([
   // Words people often write joined up, and the rest of a postal address.
   "username", "firstname", "lastname", "fullname", "nickname", "login", "emailaddress", "phonenumber", "mobile",
   "ipaddr", "ipaddress", "street", "city", "zip", "zipcode", "postcode", "postal", "birthday", "dob", "passport",
+  // Network, phone-line and national or bank identifiers.
+  "ipv4", "ipv6", "imsi", "msisdn", "iccid", "idfa", "gaid", "ssn", "snils", "inn", "iban", "nationalid",
 ]);
+
+/**
+ * Bring a person's events (in time order) down to the cap. The oldest events of whichever app holds the
+ * most go first, one at a time, so one busy app cannot push a quieter app's events out of the person's
+ * file (and below the minimum a summary needs). With a single app this is "drop the oldest".
+ */
+function trimToCap(events: UsageEvent[], cap: number): UsageEvent[] {
+  const counts = new Map<string, number>();
+  for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+  const drop = new Map<string, number>();
+  for (let excess = events.length - cap; excess > 0; excess--) {
+    let top = "";
+    let most = -1;
+    for (const [app, n] of counts) if (n > most) [top, most] = [app, n];
+    counts.set(top, most - 1);
+    drop.set(top, (drop.get(top) ?? 0) + 1);
+  }
+  return events.filter((e) => {
+    const left = drop.get(e.app);
+    if (!left) return true;
+    drop.set(e.app, left - 1);
+    return false;
+  });
+}
 
 export interface UsageConsent {
   app: string;
@@ -137,7 +163,8 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (kept >= MAX_PROPS) break;
     if (!PROP_KEY.test(key)) continue;
-    if (key.split("_").some((word) => BLOCKED_WORDS.has(word))) continue;
+    // A number on the end of a word ("email2", "phone1") is ignored, so it cannot carry an identity key past the list.
+    if (key.split("_").some((word) => BLOCKED_WORDS.has(word) || BLOCKED_WORDS.has(word.replace(/\d+$/, "")))) continue;
     if (typeof value === "boolean") out[key] = value;
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
     else if (typeof value === "string") {
@@ -274,6 +301,9 @@ export class UsageLedger {
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      // Like a property's text: five or more digits in a row (an order, account or phone number written
+      // into the name, "order:123456789") could single a person out in a packaged packet, so it is dropped.
+      if (/\d{5,}/.test(item.name)) continue;
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
       const props = cleanProps(item.props);
@@ -285,8 +315,8 @@ export class UsageLedger {
     // Keep events in time order: a batch sent late from an offline device carries older times, and
     // the overview's first and last times and the cap (which drops the oldest) rely on the order.
     if (outOfOrder) events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
-    if (events.length) this.eventsBy.set(cid, events);
+    const kept = events.length > USAGE_EVENTS_PER_PERSON ? trimToCap(events, USAGE_EVENTS_PER_PERSON) : events;
+    if (kept.length) this.eventsBy.set(cid, kept);
     return { accepted, dropped: batch.length - accepted };
   }
 

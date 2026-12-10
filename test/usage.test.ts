@@ -32,6 +32,15 @@ test("the first batch creates the collection record, and deleting stored events 
   assert.equal(u.hasConsent("cid:ada", "veil"), true, "the next send collects again; there is no off switch");
 });
 
+test("an event name holding five or more digits in a row is dropped, like a property's text", () => {
+  const u = new UsageLedger();
+  assert.deepEqual(
+    u.record("cid:ada", "shop", [{ name: "order:123456789" }, { name: "call-89161234567" }, { name: "page.view" }, { name: "step_2024" }]),
+    { accepted: 2, dropped: 2 },
+  );
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["page.view", "step_2024"]);
+});
+
 test("properties that could identify or locate someone are dropped", () => {
   assert.deepEqual(
     cleanProps({
@@ -53,9 +62,14 @@ test("properties that could identify or locate someone are dropped", () => {
     { screen: "inbox", count: 3.142, dark_mode: true },
   );
   assert.equal(cleanProps({ email: "x" }), undefined);
-  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile"]) {
+  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile", "ipv4", "client_ipv6", "imsi", "msisdn", "ssn", "iban", "inn", "snils"]) {
     assert.equal(cleanProps({ [key]: "x" }), undefined, key);
   }
+  // A number on the end of a word ("email2", "phone1") does not let an identity key through.
+  for (const key of ["email2", "phone1", "name2", "user1", "address_2", "home_city2", "card01"]) {
+    assert.equal(cleanProps({ [key]: "x" }), undefined, key);
+  }
+  assert.deepEqual(cleanProps({ step2: "done", page3: 1 }), { step2: "done", page3: 1 });
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(cleanProps(many)!).length, 8);
@@ -76,6 +90,26 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.throws(() => u.record("cid:ada", "cumulus-notes", "x", now), /list/);
   for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now);
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+});
+
+test("at the event cap a busy app's oldest events go first, not a quieter app's", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  // A quiet app's 30 events, older than everything else.
+  u.record("cid:ada", "quiet-notes", Array.from({ length: 30 }, (_, i) => ({ name: "open", at: new Date(now - 3 * DAY + i * MIN).toISOString() })), now);
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "busy-game", Array(USAGE_BATCH).fill({ name: "tap" }), now);
+  assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+  assert.equal(u.events("cid:ada", "quiet-notes").length, 30);
+  assert.equal(u.events("cid:ada", "busy-game").length, USAGE_EVENTS_PER_PERSON - 30);
+  // Still in time order, and with one app it is plain "drop the oldest".
+  const ats = u.events("cid:ada").map((e) => e.at);
+  assert.deepEqual(ats, [...ats].sort());
+  // Two big apps share the cap: the bigger one gives way until they are level.
+  const v = new UsageLedger();
+  for (let i = 0; i < 30; i++) v.record("cid:bo", "app-a", Array(USAGE_BATCH).fill({ name: "a" }), now);
+  for (let i = 0; i < 40; i++) v.record("cid:bo", "app-b", Array(USAGE_BATCH).fill({ name: "b" }), now);
+  assert.equal(v.events("cid:bo", "app-a").length, USAGE_EVENTS_PER_PERSON / 2);
+  assert.equal(v.events("cid:bo", "app-b").length, USAGE_EVENTS_PER_PERSON / 2);
 });
 
 test("old events are pruned after 30 days", () => {

@@ -46,8 +46,10 @@ export function webAppConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WebAp
 
 export function createWebApp(config: WebAppConfig = webAppConfigFromEnv()) {
   const page = readFileSync(new URL("index.html", DIR), "utf8")
-    .replace("{{CID_CLIENT}}", escapeAttr(config.cidClient))
-    .replace("{{CID_ISSUER}}", escapeAttr(config.cidIssuer));
+    // A function replacement, so a "$&", "$'" or "$`" in a configured value is inserted as text, not expanded
+    // into the matched placeholder or the rest of the page.
+    .replace("{{CID_CLIENT}}", () => escapeAttr(config.cidClient))
+    .replace("{{CID_ISSUER}}", () => escapeAttr(config.cidIssuer));
   const files = new Map(Object.keys(ASSETS).map((name) => [
     name,
     readFileSync(name === "hrvst-usage.js" ? new URL("./collector/hrvst-usage.js", import.meta.url) : new URL(name, DIR)),

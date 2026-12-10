@@ -28,3 +28,56 @@ test("@search is off until a search engine is configured", async () => {
   assert.deepEqual(get, { connected: false, engines: [], answers: false });
   assert.equal((await fetch(`${base}/v1/search?owner=cid_1`, { method: "POST", headers: H, body: JSON.stringify({ query: "q" }) })).status, 503);
 });
+
+test("crawler: a robots.txt redirect to an internal address is not followed, and localhost. is refused", async () => {
+  const { createCrawler, isPublicUrl } = await import("../src/search/search.mjs");
+  assert.equal(isPublicUrl("http://localhost./"), false);
+  assert.equal(isPublicUrl("http://foo.internal../x"), false);
+  assert.equal(isPublicUrl("https://example.com./"), true);
+  // 6to4 and Teredo addresses wrap an IPv4 address (here 127.0.0.1); 198.18/15 and 192.0.0/24 are reserved.
+  assert.equal(isPublicUrl("http://[2002:7f00:1::]/"), false);
+  assert.equal(isPublicUrl("http://[2001:0:0:1::5]/"), false);
+  assert.equal(isPublicUrl("http://[2001::5]/"), false);
+  assert.equal(isPublicUrl("http://198.18.0.1/"), false);
+  assert.equal(isPublicUrl("http://192.0.0.170/"), false);
+  assert.equal(isPublicUrl("http://[2001:4860::1]/"), true);
+  assert.equal(isPublicUrl("http://198.20.0.1/"), true);
+  const asked: string[] = [];
+  const fake = (async (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    asked.push(u);
+    // A real fetch would follow on its own; every call must leave redirects to the crawler to check.
+    assert.equal(init?.redirect, "manual");
+    if (u === "https://example.com/robots.txt") return new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } });
+    return new Response("<html><title>t</title><body>hello</body></html>", { status: 200, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  const page = await createCrawler({ fetch: fake })("https://example.com/page");
+  assert.equal(page?.title, "t");
+  assert.deepEqual(asked, ["https://example.com/robots.txt", "https://example.com/page"]);
+});
+
+test("crawler: unread bodies of a failed robots.txt and a failed page are cancelled", async () => {
+  const { createCrawler } = await import("../src/search/search.mjs");
+  const cancelled: string[] = [];
+  const body = (name: string) => new ReadableStream({ cancel() { cancelled.push(name); } });
+  const fake = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.endsWith("/robots.txt")) return new Response(body("robots"), { status: 404 });
+    return new Response(body("page"), { status: 500, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  assert.equal(await createCrawler({ fetch: fake })("https://example.com/x"), null);
+  assert.deepEqual(cancelled, ["robots", "page"]);
+});
+
+test("crawler: a robots.txt redirect to a public address is followed and its rules apply", async () => {
+  const { createCrawler } = await import("../src/search/search.mjs");
+  const fake = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u === "https://example.com/robots.txt") return new Response(null, { status: 301, headers: { location: "https://www.example.com/robots.txt" } });
+    if (u === "https://www.example.com/robots.txt") return new Response("User-agent: *\nDisallow: /private", { status: 200, headers: { "content-type": "text/plain" } });
+    return new Response("<html><title>t</title></html>", { status: 200, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  const crawl = createCrawler({ fetch: fake });
+  assert.equal(await crawl("https://example.com/private/x"), null);
+  assert.equal((await crawl("https://example.com/open"))?.title, "t");
+});

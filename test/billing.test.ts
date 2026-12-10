@@ -141,6 +141,11 @@ test("the return address after checkout is an http(s) URL, on HRVST_RETURN_URL's
   for (const bad of ["javascript:alert(1)", "ftp://hrvst.example/", "hrvst.example/account", "", undefined]) {
     assert.throws(() => billingReturnUrl(bad, undefined), /returnUrl is required/, String(bad));
   }
+  // The canonical form goes on, so Stripe and the Worker read the same address this check approved.
+  assert.equal(billingReturnUrl("https://hrvst.example\\@evil.example/", "https://hrvst.example/"), "https://hrvst.example/@evil.example/");
+  assert.equal(billingReturnUrl("https://hrvst.ex\nample/a\tb", "https://hrvst.example/"), "https://hrvst.example/ab");
+  assert.equal(billingReturnUrl(" https://HRVST.example/a ", "https://hrvst.example/"), "https://hrvst.example/a");
+  assert.throws(() => billingReturnUrl("https://hrvst.example/" + "a".repeat(2100), "https://hrvst.example/"), /at most 2048/);
 });
 
 test("an odd answer from the revenue Worker is a clear 502, never a crash or a page without an address", async () => {
@@ -166,6 +171,9 @@ test("an odd answer from the revenue Worker is a clear 502, never a crash or a p
   }
   answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: "https://checkout.stripe.test/x", status: "paid" }), { status: 200 });
   assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/x" });
+  // The canonical form goes on, so the browser opens the same address that was checked.
+  answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: " https://checkout.stripe.test\\pay/a\tb\n" }), { status: 200 });
+  assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/pay/ab" });
 });
 
 test("a damaged plan in the Worker's catalog is left out instead of breaking the plan card", async () => {

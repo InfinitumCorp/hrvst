@@ -203,15 +203,46 @@ async function fileSha256(file: string): Promise<string | null> {
   }
 }
 
+async function discardBody(response: GeoFetchResponse): Promise<void> {
+  await response.body?.cancel().catch(() => undefined);
+}
+
+/** Reads the sha256sum asset, stopping past MAX_SUM_BYTES instead of buffering any size. */
+async function readSumText(response: GeoFetchResponse): Promise<string> {
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let seen = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    seen += value.byteLength;
+    if (seen > MAX_SUM_BYTES) {
+      await reader.cancel().catch(() => undefined);
+      throw new GeoFetchError("sha256sum asset is unexpectedly large");
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 async function request(url: string, fetchImpl: GeoFetch): Promise<GeoFetchResponse> {
   assertHttpsUrl(url);
   let last: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       const response = await fetchImpl(url, { redirect: "follow" });
-      if (!response.url) throw new GeoFetchError(`download for ${url} did not report a final URL`);
-      assertHttpsUrl(response.url);
+      try {
+        if (!response.url) throw new GeoFetchError(`download for ${url} did not report a final URL`);
+        assertHttpsUrl(response.url);
+      } catch (error) {
+        await discardBody(response);
+        throw error;
+      }
       if (response.ok) return response;
+      // A failed reply's unread body held its connection until garbage collection.
+      await discardBody(response);
       last = new GeoFetchError(`download failed (${response.status}) for ${url}`);
       if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) break;
     } catch (error) {
@@ -227,25 +258,28 @@ async function downloadHashed(url: string, dest: string, fetchImpl: GeoFetch): P
   if (!response.body) throw new GeoFetchError(`empty download for ${url}`);
   const hash = createHash("sha256");
   const file = createWriteStream(dest, { mode: 0o644 });
+  // A write or open error (disk full, no permission) can fire at any time; without a listener
+  // from the start it crashed the process and left the .partial file behind.
+  const failed = new Promise<never>((_, reject) => file.once("error", reject));
+  failed.catch(() => undefined);
+  const reader = response.body.getReader();
   let seen = 0;
   try {
-    const reader = response.body.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), failed]);
       if (done) break;
       if (!value) continue;
       seen += value.byteLength;
       if (seen > MAX_DAT_BYTES) throw new GeoFetchError(`download exceeded ${MAX_DAT_BYTES} bytes for ${url}`);
       const chunk = Buffer.from(value);
       hash.update(chunk);
-      if (!file.write(chunk)) await new Promise<void>((resolve) => file.once("drain", () => resolve()));
+      if (!file.write(chunk)) await Promise.race([new Promise<void>((resolve) => file.once("drain", () => resolve())), failed]);
     }
-    await new Promise<void>((resolve, reject) => {
-      file.once("error", reject);
-      file.end(() => resolve());
-    });
+    await Promise.race([new Promise<void>((resolve, reject) => file.end((err?: Error | null) => (err ? reject(err) : resolve()))), failed]);
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     file.destroy();
+    await new Promise<void>((resolve) => (file.closed ? resolve() : file.once("close", () => resolve())));
     await unlink(dest).catch(() => undefined);
     throw error;
   }
@@ -264,7 +298,7 @@ export async function fetchLockedDatasets(options: {
   for (const dataset of options.lock.datasets) {
     parseDataset(dataset);
     const sumResponse = await request(dataset.sha256Url, fetchImpl);
-    const official = parseSha256Sum(await sumResponse.text(), dataset.asset);
+    const official = parseSha256Sum(await readSumText(sumResponse), dataset.asset);
     if (!sameHash(dataset.sha256, official)) {
       throw new GeoFetchError(
         `checksum mismatch for ${dataset.filename}: official sha256sum ${official} does not match lockfile ${dataset.sha256}`,
