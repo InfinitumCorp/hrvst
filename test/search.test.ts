@@ -112,3 +112,26 @@ test("helpers: surrogate-half entities are dropped, home.arpa and localdomain na
     { title: "", url: "https://b.ru/", snippet: "h" },
   ]);
 });
+
+test("routes: past 10,000 people the rate map drops idle people first, so a busy person keeps their limit", async () => {
+  const { createSearchRoutes } = await import("../src/search/search.mjs");
+  const realNow = Date.now;
+  let now = 1_000_000;
+  Date.now = () => now;
+  try {
+    const handle = createSearchRoutes({ search: { engines: ["x"], answers: false, ask: async () => ({ answer: "", sources: [] }) } as any, perMinute: 1 });
+    const ask = (user: string) =>
+      handle(new Request("http://h/api/search", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query: "q" }) }), { user }).then((r) => r!.status);
+    for (let i = 0; i < 10_000; i++) assert.equal(await ask(`idle${i}`), 200);
+    now += 61_000;
+    assert.equal(await ask("busy"), 200);
+    assert.equal(await ask("busy"), 429);
+    // The map now passes 10,000 people; the idle ones are dropped, the busy one is kept.
+    assert.equal(await ask("newcomer"), 200);
+    assert.equal(await ask("busy"), 429);
+    now += 61_000;
+    assert.equal(await ask("busy"), 200);
+  } finally {
+    Date.now = realNow;
+  }
+});

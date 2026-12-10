@@ -633,8 +633,17 @@ export function createSearchRoutes({ search = null, prefix = "/api/search", perM
     const times = (recent.get(user) || []).filter((t) => now - t < 60_000);
     if (times.length >= perMinute) { recent.set(user, times); return true; }
     times.push(now);
+    // Kept in order of each person's latest search, so the front of the map is the least recent.
+    recent.delete(user);
     recent.set(user, times);
-    if (recent.size > 10_000) recent.clear();
+    if (recent.size > 10_000) {
+      // Drop people with no search in the last minute, then (only if still too many) the least
+      // recent ones; clearing the whole map would hand every busy person a fresh allowance.
+      for (const [key, list] of recent) {
+        if (recent.size <= 10_000 && now - list[list.length - 1] < 60_000) break;
+        recent.delete(key);
+      }
+    }
     return false;
   };
   return async function handle(request, { user, context: extraContext } = {}) {
