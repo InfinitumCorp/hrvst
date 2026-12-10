@@ -256,6 +256,52 @@ test("fetch rejects cleanly when the download cannot be written", async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("fetch frees failed replies and stops reading an oversized sha256sum", async () => {
+  const dir = tempDir();
+  const body = Buffer.from("x");
+  const lock: GeoLockfile = { version: 1, datasets: [pinnedDataset("geoip", sha256(body))] };
+  const cancels: string[] = [];
+  const stream = (label: string, chunk: Uint8Array, endless: boolean) =>
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(chunk);
+        if (!endless) controller.close();
+      },
+      cancel() {
+        cancels.push(label);
+      },
+    });
+
+  const notFound: GeoFetch = async (url) => ({
+    ...responseFor(url, "", null),
+    ok: false,
+    status: 404,
+    body: stream("404", new Uint8Array(8), false),
+  });
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl: notFound }), /download failed \(404\)/);
+  assert.deepEqual(cancels, ["404"]);
+
+  cancels.length = 0;
+  const refused: GeoFetch = async (url) => ({
+    ...responseFor(url, "", null, "https://evil.example/sum"),
+    body: stream("refused", new Uint8Array(8), false),
+  });
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl: refused }), /refusing download host/);
+  assert.deepEqual(cancels, ["refused"]);
+
+  cancels.length = 0;
+  const huge: GeoFetch = async (url) => ({
+    ...responseFor(url, "", null),
+    async text() {
+      throw new Error("the sha256sum must be read through its capped stream");
+    },
+    body: stream("huge", new Uint8Array(1024).fill(0x61), true),
+  });
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl: huge }), /sha256sum asset is unexpectedly large/);
+  assert.deepEqual(cancels, ["huge"]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("synthetic dat fixtures resolve country and site category", () => {
   assert.deepEqual(cidr(Buffer.from([127, 0, 0, 0]), 8), Buffer.from([0x12, 0x08, 0x0a, 0x04, 0x7f, 0x00, 0x00, 0x00, 0x10, 0x08]));
   const index = geoIndexFromBuffers(sampleGeoIp(), sampleGeoSite());
