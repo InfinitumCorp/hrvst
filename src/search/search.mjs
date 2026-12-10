@@ -128,7 +128,8 @@ export function isPublicUrl(raw) {
   if (u.protocol !== "https:" && u.protocol !== "http:") return false;
   if (u.username || u.password) return false;
   if (u.port && u.port !== "80" && u.port !== "443") return false;
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // "localhost." (a trailing dot) resolves like "localhost", so dots are stripped before the checks.
+  const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (!host || PRIVATE_HOST.test(host) || privateIPv4(host)) return false;
   if (host.includes(":")) {
     // IPv6 literal: only public unicast (2000::/3), and never IPv4-mapped.
@@ -332,8 +333,18 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
     if (robotsCache.has(origin)) return robotsCache.get(origin);
     let rules = { allow: [], disallow: [] };
     try {
-      const r = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "follow" }, 2_500, signal);
-      if (r.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
+      // Redirects are followed by hand, each hop checked like a page URL: a robots.txt that redirects to
+      // an internal address must not make the crawler call it.
+      let at = `${origin}/robots.txt`;
+      let r = null;
+      for (let hop = 0; hop < 5 && isPublicUrl(at); hop++) {
+        const got = await timed(doFetch, at, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal);
+        const next = got.status >= 300 && got.status < 400 ? got.headers.get("location") : null;
+        if (!next) { r = got; break; }
+        await got.body?.cancel?.().catch(() => {});
+        at = new URL(next, at).toString();
+      }
+      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
     } catch {}
     if (robotsCache.size > 500) robotsCache.clear();
     robotsCache.set(origin, rules);
