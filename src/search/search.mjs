@@ -518,11 +518,14 @@ function buildPrompt(query, sources, context) {
   ];
 }
 
-/** Keeps only citations that point at real sources, and lists the ones used. */
+/**
+ * Keeps only citations that point at real sources, and lists the ones used. The answer is cut to its
+ * length limit first, so a citation past the cut is not listed as used when it is not in the text.
+ */
 export function checkCitations(answer, count) {
-  const text = String(answer).replace(/\[(\d{1,2})\]/g, (all, n) => (Number(n) >= 1 && Number(n) <= count ? all : ""));
+  const text = String(answer).replace(/\[(\d{1,2})\]/g, (all, n) => (Number(n) >= 1 && Number(n) <= count ? all : "")).slice(0, MAX_ANSWER).trim();
   const used = [...new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
-  return { text: text.slice(0, MAX_ANSWER).trim(), used };
+  return { text, used };
 }
 
 /* ---------------- the search client ---------------- */

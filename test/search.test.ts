@@ -81,3 +81,13 @@ test("crawler: a robots.txt redirect to a public address is followed and its rul
   assert.equal(await crawl("https://example.com/private/x"), null);
   assert.equal((await crawl("https://example.com/open"))?.title, "t");
 });
+
+test("checkCitations lists only the citations left in the answer after it is cut to length", async () => {
+  const { checkCitations } = await import("../src/search/search.mjs");
+  assert.deepEqual(checkCitations("A [1] and B [2], not [7].", 3), { text: "A [1] and B [2], not .", used: [1, 2] });
+  // A source cited only past the 12,000-character limit is not in the text, so it is not listed as used.
+  const long = checkCitations(`Start [1]. ${"x".repeat(12_000)} End [2].`, 2);
+  assert.equal(long.text.length <= 12_000, true);
+  assert.equal(long.text.includes("[2]"), false);
+  assert.deepEqual(long.used, [1]);
+});
