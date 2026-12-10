@@ -1610,12 +1610,20 @@ export class HrvstBackend {
     owner: string;
     exportedAt: string;
     usage: { consents: ReturnType<UsageLedger["consents"]>; events: UsageEvent[] };
+    /** Group reports and checklist summaries this person bought in the last 30 days. Never who is in them. */
+    reportsBought: Array<{ app: string; at: string; report?: CohortReport }>;
+    summariesBought: Array<{ category: Category; at: string; packets: string[] }>;
     photos: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   } {
     return {
       owner: cid,
       exportedAt: iso(),
       ...this.snapshotFor(cid),
+      // The board shows the latest 50 lines; the download holds every one kept.
+      activity: this.activity.filter((a) => a.account === cid).reverse(),
+      reportsBought: this.cohortSales.filter((s) => s.buyer === cid).map(({ app, at, report }) => ({ app, at, ...(report ? { report } : {}) })),
+      // Without `owners`: whose packets a summary covered is not the buyer's to know.
+      summariesBought: this.summarySales.filter((s) => s.buyer === cid).map(({ category, at, packets }) => ({ category, at, packets: [...packets] })),
       usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
       photos: [...this.captures.values()]
         .filter((c) => c.owner === cid && c.photo && this.photos.has(c.id))

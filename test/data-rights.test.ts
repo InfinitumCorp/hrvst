@@ -175,3 +175,23 @@ test("refining the same capture twice gives back the one packet, never a second 
   s.decide(first.id, "delete", undefined, "cid:a");
   assert.throws(() => s.refine(cap.id, false, "cid:a"), /deleted/);
 });
+
+test("the download holds every activity line kept, not only the 50 the board shows, and what the person bought", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < 60; i++) {
+    const p = s.refine(s.capture({ owner: "cid:me", note: `Bin ${i} is full`, placeLabel: "Gate", placeClass: "street" }).id).packet!;
+    s.decide(p.id, "list", 10);
+    s.license(p.id, "cid:buyer");
+  }
+  assert.equal(s.snapshotFor("cid:me").activity.length, 50);
+  assert.equal(s.exportFor("cid:me").activity.length, 60);
+
+  s.summarySales.push({ buyer: "cid:buyer", category: "queue", at: new Date().toISOString(), packets: ["pkt_a"], owners: ["cid:secret"] });
+  s.cohortSales.push({ buyer: "cid:buyer", app: "cumulus-notes", at: new Date().toISOString() });
+  const bought = s.exportFor("cid:buyer");
+  assert.deepEqual(bought.summariesBought.map((x) => x.packets), [["pkt_a"]]);
+  assert.deepEqual(bought.reportsBought.map((x) => x.app), ["cumulus-notes"]);
+  assert.equal(JSON.stringify(bought).includes("cid:secret"), false, "whose packets a summary covered is not given out");
+  assert.deepEqual(s.exportFor("cid:me").summariesBought, []);
+});
