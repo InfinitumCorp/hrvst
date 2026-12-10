@@ -43,6 +43,7 @@ import {
   type ProofCheck,
   type SubmissionPreview,
   type FactValue,
+  type BooksReport,
 } from "./types.ts";
 import { CHECKLISTS } from "./checklists.ts";
 import { getMasterKey, openValue, SealCache } from "./atrest.ts";
@@ -580,6 +581,32 @@ export class HrvstBackend {
 
   balance(account: string): number {
     return this.balances.get(account) ?? 0;
+  }
+
+  /**
+   * Do the money books hold? Every balance must equal the sum of that account's credit lines and not be
+   * below zero, and escrow must hold exactly the rewards of missions still to be decided. At most 20
+   * problems are listed.
+   */
+  checkBooks(): BooksReport {
+    const sums = new Map<string, number>();
+    for (const e of this.ledger) sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+    const problems: string[] = [];
+    let credits = 0;
+    for (const account of new Set([...this.balances.keys(), ...sums.keys()])) {
+      const balance = this.balance(account);
+      const sum = sums.get(account) ?? 0;
+      credits += balance;
+      if (balance !== sum) problems.push(`${account}: balance ${balance}, but its credit lines add up to ${sum}`);
+      else if (balance < 0) problems.push(`${account}: balance ${balance} is below zero`);
+    }
+    let held = 0;
+    for (const m of this.missions.values()) {
+      if (m.escrowed && (m.status === "open" || m.status === "claimed" || m.status === "submitted")) held += m.rewardCredits;
+    }
+    const escrow = this.balance(ESCROW);
+    if (escrow !== held) problems.push(`escrow holds ${escrow}, but missions still to be decided add up to ${held}`);
+    return { ok: problems.length === 0, accounts: this.balances.size, credits, escrow, held, problems: problems.slice(0, 20) };
   }
 
   /** One account's credit lines, oldest first. */
@@ -2159,6 +2186,9 @@ export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);
+    const books = store.checkBooks();
+    // No account names in the log; GET /v1/books lists them for a service.
+    if (!books.ok) console.warn("HRVST credit books do not balance; the data file may have been edited (a service can see the details at GET /v1/books)");
     return store;
   }
   const store = new HrvstBackend();

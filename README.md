@@ -23,6 +23,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/packets/:id/license` | `{ licensee }` |
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
+| GET | `/v1/books` | service only: do the money books hold? `{ ok, accounts, credits, escrow, held, problems }`: every balance must match its credit lines, and escrow the rewards still to be decided. The server also warns at startup if they do not |
 | POST | `/v1/packets/:id/signal` | queue an Architect fault |
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused; with `clientRef` (8 to 64 letters, digits, `-` or `_`) the same buyer sending it again gets what was posted (`200`), nothing escrowed twice |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed (not yet submitted) missions at a time, the 11th is `409` |

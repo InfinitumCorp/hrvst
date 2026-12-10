@@ -535,6 +535,10 @@ export function createHrvstServer(
       // The checklist fields per category, for clients that build their own forms.
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
+      if (resource === "books" && !id && req.method === "GET") {
+        serviceOnly(who);
+        return json(res, 200, store.checkBooks());
+      }
       // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
       if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
         const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
