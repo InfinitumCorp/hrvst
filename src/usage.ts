@@ -44,6 +44,8 @@ const BLOCKED_WORDS = new Set([
   // Words people often write joined up, and the rest of a postal address.
   "username", "firstname", "lastname", "fullname", "nickname", "login", "emailaddress", "phonenumber", "mobile",
   "ipaddr", "ipaddress", "street", "city", "zip", "zipcode", "postcode", "postal", "birthday", "dob", "passport",
+  // Network, phone-line and national or bank identifiers.
+  "ipv4", "ipv6", "imsi", "msisdn", "iccid", "idfa", "gaid", "ssn", "snils", "inn", "iban", "nationalid",
 ]);
 
 /**

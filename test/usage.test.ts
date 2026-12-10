@@ -62,7 +62,7 @@ test("properties that could identify or locate someone are dropped", () => {
     { screen: "inbox", count: 3.142, dark_mode: true },
   );
   assert.equal(cleanProps({ email: "x" }), undefined);
-  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile"]) {
+  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile", "ipv4", "client_ipv6", "imsi", "msisdn", "ssn", "iban", "inn", "snils"]) {
     assert.equal(cleanProps({ [key]: "x" }), undefined, key);
   }
   assert.equal(cleanProps("nope"), undefined);
