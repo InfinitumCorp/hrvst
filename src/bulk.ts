@@ -10,7 +10,8 @@ export type ImportRow = Partial<Record<(typeof IMPORT_COLUMNS)[number], string>>
 
 /**
  * Parse CSV text (RFC 4180: commas, double-quoted fields, "" for a quote, CRLF or LF) into rows keyed
- * by the header line. Column names are matched without regard to case, spaces or underscores, so
+ * by the header line. A header line separated by semicolons (Excel where the comma is the decimal sign,
+ * as in Russia) or tabs (cells pasted from a spreadsheet) sets that separator instead. Column names are matched without regard to case, spaces or underscores, so
  * "Place class" and "place_class" both mean placeClass. Blank lines are skipped.
  */
 export function parseCsv(text: string): ImportRow[] {
@@ -20,6 +21,9 @@ export function parseCsv(text: string): ImportRow[] {
   let quoted = false;
   let i = 0;
   const src = text.replace(/^﻿/, "");
+  // No column name holds a separator, so the header line says which one the file uses.
+  const headerLine = /[^\r\n]*\S[^\r\n]*/.exec(src)?.[0] ?? "";
+  const separator = headerLine.includes(",") ? "," : headerLine.includes(";") ? ";" : headerLine.includes("\t") ? "\t" : ",";
   const endRecord = () => {
     record.push(field);
     field = "";
@@ -36,7 +40,7 @@ export function parseCsv(text: string): ImportRow[] {
       continue;
     }
     if (ch === '"' && field === "") { quoted = true; i++; continue; }
-    if (ch === ",") { record.push(field); field = ""; i++; continue; }
+    if (ch === separator) { record.push(field); field = ""; i++; continue; }
     if (ch === "\r" && src[i + 1] === "\n") { endRecord(); i += 2; continue; }
     if (ch === "\n" || ch === "\r") { endRecord(); i++; continue; }
     field += ch;

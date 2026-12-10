@@ -198,7 +198,7 @@ A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped 
 ## Bulk import
 
 `POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
-- `csv`: a header line, then one capture per line. The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
+- `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
 - `rows`: an array of objects with the same fields.
 
 How it behaves:
