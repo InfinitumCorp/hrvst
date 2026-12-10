@@ -69,21 +69,35 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 });
 
 /**
- * @param {{ url: string, key: string, fetch?: typeof fetch, timeoutMs?: number, pollMs?: number }} options
+ * @param {{ url: string, key: string, fetch?: typeof fetch, timeoutMs?: number, pollMs?: number, requestTimeoutMs?: number }} options
+ *   timeoutMs bounds waiting for a forecast; requestTimeoutMs bounds each single call to the service.
  */
-export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, timeoutMs = 300_000, pollMs = 1500 } = {}) {
+export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, timeoutMs = 300_000, pollMs = 1500, requestTimeoutMs = 60_000 } = {}) {
   if (!url) throw new Error("createConjure: url is required (CONJURE_URL)");
   if (!key) throw new Error("createConjure: key is required (CONJURE_PRODUCT_KEY)");
   const base = String(url).replace(/\/+$/, "");
 
   async function call(method, path, body, signal) {
-    const res = await fetchImpl(`${base}${path}`, {
-      method,
-      headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal,
-    });
-    const text = await res.text();
+    // A plain timer, covering the reply's body too: a service that stalls must not hang the product's request.
+    const timer = new AbortController();
+    const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), requestTimeoutMs);
+    let res;
+    let text;
+    try {
+      res = await fetchImpl(`${base}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer.signal]) : timer.signal,
+      });
+      text = await res.text();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      // Unreachable or too slow is the service's failure (a 502 from the routes), not a crash of the product's server.
+      throw new ConjureApiError("Couldn't reach Conjure.", 502);
+    } finally {
+      clearTimeout(clock);
+    }
     let data;
     try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
     if (!res.ok) throw new ConjureApiError(data?.error || `Conjure API ${res.status}`, res.status, data);

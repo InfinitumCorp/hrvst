@@ -47,3 +47,28 @@ test("a note with @conjure starts a forecast the owner can follow", async () => 
   assert.match(live.text, /70% likely that it converts/);
   assert.equal((await fetch(`${base}/v1/conjure/${r.ticket}?owner=cid_2`, { headers: H })).status, 404);
 });
+
+test("@conjure: a service that is down or stalls is a 502 saying so, not a hang or an internal error", async () => {
+  const { createConjure, createConjureRoutes } = await import("../src/conjure/conjure.mjs");
+  const stalled = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"id":');
+  });
+  await new Promise<void>((r) => stalled.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(stalled.address() as AddressInfo).port}`;
+  const ask = (client: ReturnType<typeof createConjure>) =>
+    createConjureRoutes({ conjure: client, secret: "s", prefix: "/c" })(
+      new Request("http://x/c", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "@conjure will it rain?" }) }),
+      { user: "cid:a" },
+    );
+  try {
+    const slow = await ask(createConjure({ url, key: "k", requestTimeoutMs: 200 }));
+    assert.equal(slow!.status, 502);
+    assert.deepEqual(await slow!.json(), { error: "Couldn't reach Conjure." });
+    const down = await ask(createConjure({ url, key: "k", fetch: (async () => { throw new TypeError("fetch failed"); }) as typeof fetch }));
+    assert.equal(down!.status, 502);
+  } finally {
+    stalled.closeAllConnections();
+    stalled.close();
+  }
+});
