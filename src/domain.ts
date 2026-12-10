@@ -1990,9 +1990,24 @@ export class HrvstBackend {
       }),
     );
     store.chainTip = state.chainTip;
+    store.filterPlaceLabels();
     // Files written before deleting reached the signals may still hold the words of deleted observations.
     store.eraseSignals(new Set(store.signals.map((s) => s.packetId).filter((id) => store.captures.get(store.packets.get(id)?.captureId ?? "")?.status === "deleted")));
     return store;
+  }
+
+  /**
+   * Packets made before place names went through the privacy filter may still show a phone number or a
+   * profile link to every buyer, so refined captures and their packets are filtered again on load. The
+   * proof does not cover the place name, so the chain still verifies.
+   */
+  private filterPlaceLabels() {
+    for (const record of [...this.captures.values(), ...this.packets.values()]) {
+      // A capture not yet refined keeps what its owner typed; refine() filters it.
+      if ("note" in record && record.status !== "refined") continue;
+      const place = privacyFilter(record.placeLabel, { plates: false });
+      if (place.redactions.length) record.placeLabel = place.text.slice(0, LIMITS.label);
+    }
   }
 
   /**
