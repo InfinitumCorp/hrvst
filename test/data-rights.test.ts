@@ -251,3 +251,29 @@ test("erasing a buyer drops the answers on a submission they never paid for", ()
   assert.equal(mission.status, "cancelled");
   assert.equal(mission.answers, undefined);
 });
+
+test("deleting an unsold packet also takes its place name off activity lines, in older files too", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const { packet: sold } = packetFor(store, "cid:field", "Cracked kerb by the bakery.");
+  store.decide(sold.id, "list");
+  const grant = store.license(sold.id, "cid:buyer");
+  store.askFollowUp(grant.id);
+  const later = store.followUp(sold.id, { note: "Still cracked.", status: "same" });
+  const packet = store.refine(later.id).packet!;
+  store.decide(packet.id, "list"); // the buyer is told a follow-up is on the market
+  store.remindMe(packet.id, 1);
+  store.sweep(Date.now() + 2 * 86_400_000);
+  const titles = (s: HrvstBackend, id: string) => s.activity.filter((a) => a.packetId === id).map((a) => `${a.kind}:${a.title}`).sort();
+  assert.deepEqual(titles(store, packet.id), ["follow_up_listed:Corner of 4th", "look_again:Corner of 4th"]);
+  // As a file written before this: deleted, with the place still on the lines.
+  const before = store.activity.map((a) => ({ ...a }));
+  store.decide(packet.id, "delete");
+  const wiped = ["follow_up_listed:deleted", "look_again:deleted"];
+  assert.deepEqual(titles(store, packet.id), wiped);
+  const old = HrvstBackend.fromJSON(JSON.parse(JSON.stringify({ ...store.toJSON(), activity: before })));
+  assert.deepEqual(titles(old, packet.id), wiped);
+  // A packet someone bought keeps its place, so its lines do too.
+  store.decide(sold.id, "delete");
+  assert.deepEqual(titles(store, sold.id), ["follow_up_asked:Corner of 4th", "sold:Corner of 4th"]);
+});

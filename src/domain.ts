@@ -144,6 +144,9 @@ function restrictedSalePlace(packet: { permittedUses: string[] }): string | null
   return mark ? mark.slice("restricted:".length) : null;
 }
 
+/** Activity lines whose title is a packet's place name (the others carry a mission title, a category or an app). */
+const PLACE_TITLED = new Set<ActivityKind>(["sold", "packet_expired", "look_again", "follow_up_asked", "follow_up_listed"]);
+
 export class HrvstError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) {
@@ -1648,6 +1651,7 @@ export class HrvstBackend {
       delete packet.area;
       delete packet.photo;
       delete packet.facts;
+      this.erasePlaceTitles(new Set([packet.id]));
     }
     delete packet.remindAt;
     this.eraseSignals(new Set([packet.id]));
@@ -1664,6 +1668,12 @@ export class HrvstBackend {
     if (!packetIds.size) return;
     this.signals = this.signals.filter((s) => s.delivered || !packetIds.has(s.packetId));
     for (const s of this.signals) if (packetIds.has(s.packetId)) s.goal = "";
+  }
+
+  /** Activity lines that repeat a deleted packet's place name lose it too, in anyone's feed. */
+  private erasePlaceTitles(packetIds: Set<string>) {
+    if (!packetIds.size) return;
+    for (const a of this.activity) if (a.packetId && packetIds.has(a.packetId) && PLACE_TITLED.has(a.kind)) a.title = "deleted";
   }
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
@@ -2044,6 +2054,8 @@ export class HrvstBackend {
     store.filterPlaceLabels();
     // Files written before deleting reached the signals may still hold the words of deleted observations.
     store.eraseSignals(new Set(store.signals.map((s) => s.packetId).filter((id) => store.captures.get(store.packets.get(id)?.captureId ?? "")?.status === "deleted")));
+    // The same for activity lines: older files kept the place name there after the packet was deleted.
+    store.erasePlaceTitles(new Set([...store.packets.values()].filter((p) => !p.observation && p.placeLabel === "deleted").map((p) => p.id)));
     return store;
   }
 
