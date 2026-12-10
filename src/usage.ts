@@ -46,6 +46,30 @@ const BLOCKED_WORDS = new Set([
   "ipaddr", "ipaddress", "street", "city", "zip", "zipcode", "postcode", "postal", "birthday", "dob", "passport",
 ]);
 
+/**
+ * Bring a person's events (in time order) down to the cap. The oldest events of whichever app holds the
+ * most go first, one at a time, so one busy app cannot push a quieter app's events out of the person's
+ * file (and below the minimum a summary needs). With a single app this is "drop the oldest".
+ */
+function trimToCap(events: UsageEvent[], cap: number): UsageEvent[] {
+  const counts = new Map<string, number>();
+  for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+  const drop = new Map<string, number>();
+  for (let excess = events.length - cap; excess > 0; excess--) {
+    let top = "";
+    let most = -1;
+    for (const [app, n] of counts) if (n > most) [top, most] = [app, n];
+    counts.set(top, most - 1);
+    drop.set(top, (drop.get(top) ?? 0) + 1);
+  }
+  return events.filter((e) => {
+    const left = drop.get(e.app);
+    if (!left) return true;
+    drop.set(e.app, left - 1);
+    return false;
+  });
+}
+
 export interface UsageConsent {
   app: string;
   grantedAt: string;
@@ -285,8 +309,8 @@ export class UsageLedger {
     // Keep events in time order: a batch sent late from an offline device carries older times, and
     // the overview's first and last times and the cap (which drops the oldest) rely on the order.
     if (outOfOrder) events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-    if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
-    if (events.length) this.eventsBy.set(cid, events);
+    const kept = events.length > USAGE_EVENTS_PER_PERSON ? trimToCap(events, USAGE_EVENTS_PER_PERSON) : events;
+    if (kept.length) this.eventsBy.set(cid, kept);
     return { accepted, dropped: batch.length - accepted };
   }
 

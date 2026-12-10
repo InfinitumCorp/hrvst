@@ -78,6 +78,26 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
 });
 
+test("at the event cap a busy app's oldest events go first, not a quieter app's", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  // A quiet app's 30 events, older than everything else.
+  u.record("cid:ada", "quiet-notes", Array.from({ length: 30 }, (_, i) => ({ name: "open", at: new Date(now - 3 * DAY + i * MIN).toISOString() })), now);
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "busy-game", Array(USAGE_BATCH).fill({ name: "tap" }), now);
+  assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
+  assert.equal(u.events("cid:ada", "quiet-notes").length, 30);
+  assert.equal(u.events("cid:ada", "busy-game").length, USAGE_EVENTS_PER_PERSON - 30);
+  // Still in time order, and with one app it is plain "drop the oldest".
+  const ats = u.events("cid:ada").map((e) => e.at);
+  assert.deepEqual(ats, [...ats].sort());
+  // Two big apps share the cap: the bigger one gives way until they are level.
+  const v = new UsageLedger();
+  for (let i = 0; i < 30; i++) v.record("cid:bo", "app-a", Array(USAGE_BATCH).fill({ name: "a" }), now);
+  for (let i = 0; i < 40; i++) v.record("cid:bo", "app-b", Array(USAGE_BATCH).fill({ name: "b" }), now);
+  assert.equal(v.events("cid:bo", "app-a").length, USAGE_EVENTS_PER_PERSON / 2);
+  assert.equal(v.events("cid:bo", "app-b").length, USAGE_EVENTS_PER_PERSON / 2);
+});
+
 test("old events are pruned after 30 days", () => {
   const u = new UsageLedger();
   const now = Date.now();
