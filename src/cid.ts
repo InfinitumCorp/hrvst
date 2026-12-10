@@ -72,6 +72,8 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
       throw new CidUnavailableError();
     }
     if (!res.ok) {
+      // The reply's body is not read: cancel it so the connection is freed now, not at garbage collection.
+      await res.body?.cancel().catch(() => {});
       // A clear "no" is remembered briefly so a bad token cannot make every request call the issuer;
       // an issuer outage (5xx, busy) is not, so people get back in as soon as it recovers.
       if (res.status === 401 || res.status === 403) remember(token, null, REJECT_MS);

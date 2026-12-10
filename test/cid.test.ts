@@ -97,6 +97,16 @@ test("only text is taken for a username or email from the issuer", async () => {
   assert.deepEqual(await verify("tok"), { cid: "cid:bo", username: undefined, email: undefined });
 });
 
+test("the unread body of a refused or failed issuer reply is cancelled, so its connection is freed", async () => {
+  for (const status of [401, 403, 404, 502]) {
+    let cancelled = false;
+    const body = new ReadableStream({ cancel() { cancelled = true; } });
+    const verify = createCidVerifier("https://id.example", async () => new Response(body, { status }));
+    await verify("tok").catch(() => {});
+    assert.equal(cancelled, true, `status ${status}`);
+  }
+});
+
 test("an issuer that cannot answer is a 503 to try again, never a 401 that signs the person out", async () => {
   let mode: "down" | "busy" | "html" | "throw" | "missing" | "up" = "down";
   const verify = createCidVerifier("https://id.example", async (u, i) => {
