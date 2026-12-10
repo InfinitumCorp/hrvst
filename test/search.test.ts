@@ -34,6 +34,14 @@ test("crawler: a robots.txt redirect to an internal address is not followed, and
   assert.equal(isPublicUrl("http://localhost./"), false);
   assert.equal(isPublicUrl("http://foo.internal../x"), false);
   assert.equal(isPublicUrl("https://example.com./"), true);
+  // 6to4 and Teredo addresses wrap an IPv4 address (here 127.0.0.1); 198.18/15 and 192.0.0/24 are reserved.
+  assert.equal(isPublicUrl("http://[2002:7f00:1::]/"), false);
+  assert.equal(isPublicUrl("http://[2001:0:0:1::5]/"), false);
+  assert.equal(isPublicUrl("http://[2001::5]/"), false);
+  assert.equal(isPublicUrl("http://198.18.0.1/"), false);
+  assert.equal(isPublicUrl("http://192.0.0.170/"), false);
+  assert.equal(isPublicUrl("http://[2001:4860::1]/"), true);
+  assert.equal(isPublicUrl("http://198.20.0.1/"), true);
   const asked: string[] = [];
   const fake = (async (url: string | URL | Request, init?: RequestInit) => {
     const u = String(url);
