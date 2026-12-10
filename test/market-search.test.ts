@@ -43,3 +43,26 @@ test("over HTTP, blank filters are ignored and bad ones are a 400", async () => 
     await new Promise((r) => server.close(r));
   }
 });
+
+test("over HTTP, limit and offset give one page and say how many there are in all", async () => {
+  const { getBackend } = await import("../src/domain.ts");
+  for (const price of [11, 12, 13]) listed(getBackend(), `Broken bench by the north gate, slat missing, price ${price}.`, "North Gate", price);
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const get = (q: string) => fetch(`${base}/v1/market?sort=cheapest&q=north+gate${q}`, { headers: { authorization: "Bearer svc" } });
+  const prices = async (q: string) => ((await (await get(q)).json()) as Array<{ priceCredits: number }>).map((l) => l.priceCredits);
+  try {
+    const whole = await get("");
+    assert.equal(whole.headers.get("x-total-count"), null);
+    assert.deepEqual(await prices(""), [11, 12, 13]);
+    assert.deepEqual(await prices("&limit=2"), [11, 12]);
+    assert.deepEqual(await prices("&limit=2&offset=2"), [13]);
+    assert.deepEqual(await prices("&offset=1"), [12, 13]);
+    assert.deepEqual(await prices("&offset=9"), []);
+    assert.equal((await get("&limit=1")).headers.get("x-total-count"), "3");
+    for (const bad of ["&limit=0", "&limit=501", "&limit=1.5", "&offset=-1", "&offset=x"]) assert.equal((await get(bad)).status, 400, bad);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

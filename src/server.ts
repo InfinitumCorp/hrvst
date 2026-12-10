@@ -237,6 +237,26 @@ function marketFilter(params: URLSearchParams): MarketFilter {
   };
 }
 
+/**
+ * limit (1 to 500) and offset for a long list. Without them the whole list goes out, as before; with
+ * either, x-total-count says how many there are in all.
+ */
+function page<T>(res: ServerResponse, params: URLSearchParams, all: T[]): T[] {
+  const whole = (name: string, min: number, max: number) => {
+    const raw = params.get(name);
+    if (raw === null || raw.trim() === "") return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < min || value > max) throw new HrvstError(`${name} must be a whole number from ${min} to ${max}`);
+    return value;
+  };
+  const limit = whole("limit", 1, 500);
+  const offset = whole("offset", 0, 1_000_000);
+  if (limit === undefined && offset === undefined) return all;
+  res.setHeader("x-total-count", String(all.length));
+  const from = offset ?? 0;
+  return all.slice(from, limit === undefined ? undefined : from + limit);
+}
+
 /** A text field from a request body: text or a number as given, missing or null as "", anything else a 400. */
 function text(body: Record<string, unknown>, key: string): string {
   const v = body[key];
@@ -482,7 +502,7 @@ export function createHrvstServer(
       if (resource === "board" && req.method === "GET") return json(res, 200, actor ? store.snapshotFor(actor) : store.snapshot());
 
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
-      if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      if (resource === "market" && req.method === "GET" && !id) return json(res, 200, page(res, url.searchParams, store.market(marketFilter(url.searchParams))));
       // Checklist summaries over a market search (same query parameters; category required).
       if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
       if (resource === "summaries" && id === "buy" && req.method === "POST") {
