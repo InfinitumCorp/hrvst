@@ -133,7 +133,9 @@ async function webRequest(req: IncomingMessage): Promise<Request> {
 /**
  * Where checkout or the billing portal sends the person back: the one asked for, else HRVST_RETURN_URL.
  * It must be an http(s) URL, and once HRVST_RETURN_URL is set, on that same origin, so a checkout link
- * cannot be made to land somewhere else after payment.
+ * cannot be made to land somewhere else after payment. The parsed, canonical form is passed on (at most
+ * 2048 characters), never the raw text: a backslash, tab or newline that this check reads one way could be
+ * read another way by Stripe or the revenue Worker.
  */
 export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
   const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : String(asked);
@@ -153,7 +155,8 @@ export function billingReturnUrl(asked: unknown, configured: string | undefined)
     }
     if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
   }
-  return raw;
+  if (url.href.length > 2048) throw new HrvstError("returnUrl must be at most 2048 characters");
+  return url.href;
 }
 
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
