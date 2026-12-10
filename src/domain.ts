@@ -202,14 +202,16 @@ function iso(ms = Date.now()): string {
 /** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
 export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
-  let text = raw;
+  // Full-width digits (an East Asian keyboard) become ordinary ones, or no number rule would see them.
+  // Phone keyboards also turn a hyphen into a dash, so the phone and ID rules accept those (\u2010-\u2015, \u2212).
+  let text = raw.replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
     [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
     // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
-    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
@@ -219,16 +221,19 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // would otherwise take a piece of the number.
     [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
-    [/(?:\+7|(?<!\d)8)[\s-]*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, "[phone]", "phone"],
-    [/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}\b/g, "[phone]", "phone"],
+    [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
+    [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],
     // A Russian mobile without the 8 or +7, grouped 3-3-2-2 and starting with 9 (912-345-67-89).
-    [/(?<![\d-])(?:\(9\d{2}\)\s?|9\d{2}[\s-])\d{3}[\s-]\d{2}[\s-]\d{2}(?![\d-])/g, "[phone]", "phone"],
+    [/(?<![\d\u2010-\u2015\u2212-])(?:\(9\d{2}\)\s?|9\d{2}[\s\u2010-\u2015\u2212-])\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
+    // A Russian landline without the 8 or +7: (495) 123-45-67 or 495 123-45-67. Without brackets the last
+    // two groups need their dashes, so a row of prices is not taken for one.
+    [/(?<![\d\u2010-\u2015\u2212-])(?:\([348]\d{2}\)\s?\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}|[348]\d{2}[\s\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{2})(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
     // Any other number written in international form (+44 20 7946 0958, +375 29 123-45-67): a plus,
     // then 8 to 15 digits in groups.
-    [/(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
-    [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
+    [/(?<![\w+])\+\d{1,3}(?:[\s.\u2010-\u2015\u2212-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
+    [/\b\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{4}\b/g, "[id]", "national-id"],
     // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
-    [/(?<![\d-])\d{3}-\d{3}-\d{3}[\s-]\d{2}(?![\d-])/g, "[id]", "national-id"],
+    [/(?<![\d\u2010-\u2015\u2212-])\d{3}[\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{3}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[id]", "national-id"],
     [/(?<![\d-])\d{2}\s?\d{2}\s(?:№\s?)?\d{6}(?![\d-])/g, "[id]", "national-id"],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.

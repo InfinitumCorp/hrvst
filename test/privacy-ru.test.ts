@@ -91,3 +91,28 @@ test("a Russian mobile written without 8 or +7 is removed", () => {
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("phone and ID numbers typed with dashes or full-width digits are removed", () => {
+  for (const phone of [
+    "+7 912 345\u201367\u201389", "8\u2011912\u2011345\u201167\u201189", "912\u2013345\u201367\u201389", "+44 20\u20137946\u20130958",
+    "(555) 123\u20134567", "\uFF18\uFF19\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19",
+  ]) {
+    assert.equal(privacyFilter(`Тел. ${phone}, Иван.`).text, "Тел. [phone], Иван.", phone);
+  }
+  assert.equal(privacyFilter("СНИЛС 112\u2013233\u2013445 95").text, "СНИЛС [id]");
+  assert.equal(privacyFilter("SSN 123\u201345\u20136789").text, "SSN [id]");
+  assert.equal(privacyFilter("Открыто 10\u201318, этажи 2\u20135").text, "Открыто 10\u201318, этажи 2\u20135");
+});
+
+test("a Russian landline written without 8 or +7 is removed", () => {
+  for (const phone of ["(495) 123-45-67", "(812)123 45 67", "495-123-45-67", "495 123-45-67", "343 123\u201345\u201367"]) {
+    assert.equal(privacyFilter(`Тел. ${phone}, Иван.`).text, "Тел. [phone], Иван.", phone);
+  }
+  for (const note of ["Места 400 120 30 40", "Артикул 123-456-78-90"]) assert.equal(privacyFilter(note).text, note, note);
+});
+
+test("profile links on regional and mobile addresses are removed", () => {
+  for (const link of ["https://ru-ru.facebook.com/john.doe", "mobile.twitter.com/jdoe", "vk.ru/ivan_petrov", "https://m.vk.ru/id12345"]) {
+    assert.equal(privacyFilter(`Пишите ${link} вечером.`).text, "Пишите [handle] вечером.", link);
+  }
+});
