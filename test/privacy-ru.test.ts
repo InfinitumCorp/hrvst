@@ -67,3 +67,27 @@ test("Cyrillic email addresses and @handles are removed; a lone @ stays", () => 
   assert.deepEqual(privacyFilter("Mail ivan.petrov@yandex.ru"), { text: "Mail [email]", redactions: ["email"] });
   for (const note of ["Meet @ the gate at 10:00", "Apples @5 each", "Bench @ 3rd street"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
 });
+
+test("links to a person's profile or chat are removed; a bare site name stays", () => {
+  for (const link of [
+    "t.me/ivan_petrov", "https://t.me/+AbCdEf123", "https://vk.com/id123456", "instagram.com/anna.smirnova/",
+    "https://www.facebook.com/john.doe.12", "linkedin.com/in/john-doe", "wa.me/79123456789", "ok.ru/profile/5551234", "tiktok.com/@anna_k",
+  ]) {
+    const out = privacyFilter(`Пишите ${link} вечером.`);
+    assert.equal(out.text, "Пишите [handle] вечером.", link);
+    assert.deepEqual(out.redactions, ["handle"], link);
+  }
+  assert.equal(privacyFilter("Write to t.me/anna_k.").text, "Write to [handle].", "the full stop stays");
+  for (const note of ["vk.com is down here", "The netflix.com/help poster is torn", "Sign says visit t.me for news"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});
+
+test("a Russian mobile written without 8 or +7 is removed", () => {
+  for (const phone of ["912-345-67-89", "912 345 67 89", "(912) 345-67-89", "(912)345 67 89"]) {
+    assert.equal(privacyFilter(`Тел. ${phone}, Иван.`).text, "Тел. [phone], Иван.", phone);
+  }
+  for (const note of ["Price 950 100 20 30 rubles".replace("950 100 20 30", "950, 100, 20, 30"), "Rooms 912-345 and 67-89"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});
