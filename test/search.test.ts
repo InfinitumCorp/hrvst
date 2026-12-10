@@ -131,3 +131,24 @@ test("crawler: a page that sends its headers and then stalls does not hang the s
   const page = await createCrawler({ fetch: fake, robots: false, timeoutMs: 100 })("https://example.com/slow");
   assert.equal(page?.title, "slow", "what arrived in time is used");
 });
+
+test("search: an engine or answer model that sends headers and then stalls on the body times out", async () => {
+  const { searxngEngine, openAiChat } = await import("../src/search/search.mjs");
+  const { createServer } = await import("node:http");
+  const stalled = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"results":[');
+  });
+  await new Promise<void>((r) => stalled.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(stalled.address() as AddressInfo).port}`;
+  try {
+    const started = Date.now();
+    await assert.rejects(searxngEngine({ url, timeoutMs: 200 }).search("q", {}));
+    // The answer model's unreadable body counts as an empty answer, as a damaged one already did.
+    assert.equal(await openAiChat({ baseUrl: url, timeoutMs: 200 })([{ role: "user", content: "q" }]), "");
+    assert.ok(Date.now() - started < 5_000);
+  } finally {
+    stalled.closeAllConnections();
+    stalled.close();
+  }
+});
