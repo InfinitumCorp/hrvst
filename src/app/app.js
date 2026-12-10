@@ -951,7 +951,7 @@
   function renderTemplates() {
     const list = readTemplates();
     $("templates").hidden = !list.length;
-    $("template-pick").replaceChildren(h("option", { value: "" }, "—"), ...list.map((x, i) => h("option", { value: String(i) }, x.name)));
+    $("template-pick").replaceChildren(h("option", { value: "" }, "—"), ...list.map((x) => h("option", { value: x.name }, x.name)));
   }
   function saveTemplate() {
     const form = $("capture-form").elements;
@@ -969,8 +969,9 @@
     renderTemplates();
     return tpl.name;
   }
-  function useTemplate(index) {
-    const tpl = readTemplates()[Number(index)];
+  /** By name, not position: another tab may have saved or deleted templates since the list was drawn. */
+  function useTemplate(name) {
+    const tpl = readTemplates().find((x) => x.name === name);
     if (!tpl) return;
     const form = $("capture-form").elements;
     form.placeLabel.value = tpl.placeLabel || "";
@@ -989,7 +990,10 @@
   const QUEUE_MAX = 50;
   const queueKey = () => `hrvst:queue:${me}`;
   const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
+  /** Queues the browser would not store (storage full or blocked), by key: kept while the tab is open. */
+  const unstored = new Map();
   function readQueue() {
+    if (unstored.has(queueKey())) return unstored.get(queueKey());
     try {
       const q = JSON.parse(localStorage.getItem(queueKey()) || "[]");
       // A damaged or hand-edited entry is skipped rather than breaking the list and every later send.
@@ -1002,8 +1006,10 @@
     try {
       if (q.length) localStorage.setItem(queueKey(), JSON.stringify(q));
       else localStorage.removeItem(queueKey());
+      unstored.delete(queueKey());
     } catch {
-      // Storage may be full or blocked; the list on screen still shows what is waiting.
+      // Storage may be full or blocked: held in memory, so it is still listed and still sent.
+      unstored.set(queueKey(), q);
     }
     renderQueue(q);
   }
@@ -1039,6 +1045,9 @@
     try {
       for (const item of readQueue()) {
         if (item.error) continue;
+        // Discarded or erased while an earlier one was being sent, or someone else signed in since:
+        // it is no longer in this person's queue and must not go out.
+        if (!readQueue().some((x) => x.body.clientRef === item.body.clientRef)) continue;
         try {
           await api("/v1/captures", item.body);
           sent++;
@@ -1192,7 +1201,7 @@
     $("template-delete").addEventListener("click", () => {
       const pick = $("template-pick").value;
       if (pick === "") return status(t("Pick a template to delete."), true);
-      writeTemplates(readTemplates().filter((_, i) => String(i) !== pick));
+      writeTemplates(readTemplates().filter((x) => x.name !== pick));
       renderTemplates();
     });
     $("market-filter").elements.category.addEventListener("change", showMarketFacts);
@@ -1234,6 +1243,9 @@
     // Posting holds the reward in escrow, so a second tap while the first post is under way is ignored
     // rather than posting (and paying for) the mission twice.
     let posting = false;
+    // The last post that got no answer: sent again unchanged, it keeps its clientRef, so the server hands
+    // back the mission it already made instead of holding a second reward.
+    let unanswered = null;
     $("mission-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (posting) return;
@@ -1254,7 +1266,7 @@
       const copies = Number(f.get("copies") || 1);
       const every = f.get("everyDays");
       const area = f.get("missionArea") ? await roughPosition() : null;
-      await api("/v1/missions", {
+      const mission = {
         title: f.get("title"),
         brief: f.get("brief"),
         rewardCredits: Number(f.get("rewardCredits")),
@@ -1263,8 +1275,13 @@
         ...(questions.length ? { questions } : {}),
         ...(copies > 1 ? { copies } : {}),
         ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
-        ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
-      });
+        ...(area ? { withinKm: Number(f.get("withinKm")) } : {}),
+      };
+      // The position is left out of the comparison: it can drift between two tries.
+      const same = JSON.stringify(mission);
+      if (!unanswered || unanswered.same !== same) unanswered = { same, clientRef: newRef() };
+      await api("/v1/missions", { ...mission, ...(area ? { area } : {}), clientRef: unanswered.clientRef });
+      unanswered = null;
       form.reset();
     }
 
@@ -1275,6 +1292,8 @@
         return;
       }
       roughPosition().then((here) => {
+        // Unticked while the position was being found.
+        if (!ev.target.checked) return;
         missionHere = here;
         renderMissions();
       }).catch((e) => {
