@@ -98,15 +98,16 @@ test("only text is taken for a username or email from the issuer", async () => {
 });
 
 test("an issuer that cannot answer is a 503 to try again, never a 401 that signs the person out", async () => {
-  let mode: "down" | "busy" | "html" | "throw" | "up" = "down";
+  let mode: "down" | "busy" | "html" | "throw" | "missing" | "up" = "down";
   const verify = createCidVerifier("https://id.example", async (u, i) => {
     if (mode === "throw") throw new TypeError("fetch failed");
     if (mode === "down") return new Response("bad gateway", { status: 502 });
     if (mode === "busy") return new Response("slow down", { status: 429 });
+    if (mode === "missing") return new Response("not found", { status: 404 });
     if (mode === "html") return new Response("<html>portal</html>", { status: 200 });
     return fakeIssuer(u, i);
   });
-  for (const m of ["down", "busy", "html", "throw"] as const) {
+  for (const m of ["down", "busy", "html", "throw", "missing"] as const) {
     mode = m;
     await assert.rejects(verify("cid-token-ada"), CidUnavailableError, m);
   }

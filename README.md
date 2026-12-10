@@ -408,4 +408,4 @@ Everything below is optional; a feature whose variables are unset stays off.
 
 Keys stay in the server's environment; never commit them.
 
-A Cumulus ID token the issuer rejects is remembered as rejected for 15 seconds, so a bad token cannot make every request call the issuer. Issuer outages are not remembered.
+A Cumulus ID token the issuer rejects is remembered as rejected for 15 seconds, so a bad token cannot make every request call the issuer. Issuer outages are not remembered. When the issuer cannot answer (unreachable, timed out, busy, a 5xx, a 404/405 from a mirror set up wrong, or a reply that is not JSON) the call is `503` with `Retry-After: 30`, never `401`, so a product does not sign people out over an issuer blip.

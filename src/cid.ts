@@ -75,7 +75,8 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
       // A clear "no" is remembered briefly so a bad token cannot make every request call the issuer;
       // an issuer outage (5xx, busy) is not, so people get back in as soon as it recovers.
       if (res.status === 401 || res.status === 403) remember(token, null, REJECT_MS);
-      if (res.status >= 500 || res.status === 408 || res.status === 429) throw new CidUnavailableError();
+      // A 404/405 means the address has no userinfo endpoint (a mirror set up wrong, a proxy page), not that the token is bad.
+      if (res.status >= 500 || res.status === 404 || res.status === 405 || res.status === 408 || res.status === 429) throw new CidUnavailableError();
       return null;
     }
     let body: Partial<CidProfile> | null;
