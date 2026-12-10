@@ -223,6 +223,39 @@ test("fetch writes verified datasets and reuses a matching file", async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("fetch rejects cleanly when the download cannot be written", async () => {
+  const dir = tempDir();
+  const geoip = Buffer.from("geoip-bytes");
+  const lock: GeoLockfile = {
+    version: 1,
+    datasets: [pinnedDataset("geoip", sha256(geoip)), pinnedDataset("geosite", sha256(geoip))],
+  };
+  // A directory where the .partial file should go makes the write stream fail to open.
+  mkdirSync(path.join(dir, "geoip.dat.partial"));
+  let cancelled = false;
+  const fetchImpl: GeoFetch = async (url) => {
+    const dataset = lock.datasets.find((item) => item.sha256Url === url || item.url === url);
+    assert.ok(dataset);
+    if (url === dataset.sha256Url) return responseFor(url, `${dataset.sha256}  ${dataset.asset}\n`, null);
+    const response = responseFor(url, "", null);
+    response.body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return response;
+  };
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl }), (error: NodeJS.ErrnoException) => {
+    return typeof error.code === "string";
+  });
+  assert.equal(cancelled, true);
+  assert.equal(existsSync(path.join(dir, "geoip.dat")), false);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("synthetic dat fixtures resolve country and site category", () => {
   assert.deepEqual(cidr(Buffer.from([127, 0, 0, 0]), 8), Buffer.from([0x12, 0x08, 0x0a, 0x04, 0x7f, 0x00, 0x00, 0x00, 0x10, 0x08]));
   const index = geoIndexFromBuffers(sampleGeoIp(), sampleGeoSite());

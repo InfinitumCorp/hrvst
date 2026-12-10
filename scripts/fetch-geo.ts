@@ -227,25 +227,28 @@ async function downloadHashed(url: string, dest: string, fetchImpl: GeoFetch): P
   if (!response.body) throw new GeoFetchError(`empty download for ${url}`);
   const hash = createHash("sha256");
   const file = createWriteStream(dest, { mode: 0o644 });
+  // A write or open error (disk full, no permission) can fire at any time; without a listener
+  // from the start it crashed the process and left the .partial file behind.
+  const failed = new Promise<never>((_, reject) => file.once("error", reject));
+  failed.catch(() => undefined);
+  const reader = response.body.getReader();
   let seen = 0;
   try {
-    const reader = response.body.getReader();
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await Promise.race([reader.read(), failed]);
       if (done) break;
       if (!value) continue;
       seen += value.byteLength;
       if (seen > MAX_DAT_BYTES) throw new GeoFetchError(`download exceeded ${MAX_DAT_BYTES} bytes for ${url}`);
       const chunk = Buffer.from(value);
       hash.update(chunk);
-      if (!file.write(chunk)) await new Promise<void>((resolve) => file.once("drain", () => resolve()));
+      if (!file.write(chunk)) await Promise.race([new Promise<void>((resolve) => file.once("drain", () => resolve())), failed]);
     }
-    await new Promise<void>((resolve, reject) => {
-      file.once("error", reject);
-      file.end(() => resolve());
-    });
+    await Promise.race([new Promise<void>((resolve, reject) => file.end((err?: Error | null) => (err ? reject(err) : resolve()))), failed]);
   } catch (error) {
+    await reader.cancel().catch(() => undefined);
     file.destroy();
+    await new Promise<void>((resolve) => (file.closed ? resolve() : file.once("close", () => resolve())));
     await unlink(dest).catch(() => undefined);
     throw error;
   }
