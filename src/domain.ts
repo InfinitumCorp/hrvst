@@ -2018,12 +2018,6 @@ function openedUsage(key: Uint8Array | null, usage: UsageState | StoredUsage | u
   return { consents: usage.consents, events };
 }
 
-/** Files written before the activity feed have no `activity`; they load with an empty one. */
-/**
- * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
- * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
- * key is configured; without one (or before inf512-v1) they are plaintext.
- */
 /** A checklist summary sale: who bought which category, when, and the packet ids it covered. */
 export interface SummarySale {
   buyer: string;
@@ -2034,7 +2028,13 @@ export interface SummarySale {
   owners?: string[];
 }
 
+/**
+ * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
+ * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
+ * key is configured; without one (or before inf512-v1) they are plaintext.
+ */
 export type StoredState = Omit<Board, "activity"> & {
+  /** Files written before the activity feed have no `activity`; they load with an empty one. */
   activity?: Activity[];
   usage?: StoredUsage;
   cohortSales?: Array<{ buyer: string; app: string; at: string; report?: CohortReport }>;
