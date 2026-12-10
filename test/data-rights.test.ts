@@ -17,6 +17,8 @@ test("deleting a packet wipes the words but keeps the proof", () => {
   store.decide(packet.id, "delete");
   assert.equal(packet.status, "retired");
   assert.equal(packet.observation, "");
+  assert.equal(packet.placeLabel, "deleted");
+  assert.equal(packet.tags, undefined);
   assert.equal(packet.proof, proof);
   assert.equal(cap.note, "");
   assert.equal(cap.placeLabel, "deleted");

@@ -1586,6 +1586,9 @@ export class HrvstBackend {
     packet.status = "retired";
     if (!licensed) {
       packet.observation = "";
+      // The place and tags are the owner's own words too.
+      packet.placeLabel = "deleted";
+      delete packet.tags;
       delete packet.area;
       delete packet.photo;
       delete packet.facts;
