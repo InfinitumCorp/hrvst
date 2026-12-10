@@ -37,7 +37,7 @@ const MAX_PROP_TEXT = 80;
  * This filter applies to collected events and to anything later packaged for sale. It is not a
  * product deny-list. Sold Infinitum products are collected.
  */
-const BLOCKED_WORDS = new Set([
+export const BLOCKED_WORDS = new Set([
   "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
   "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
   "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
