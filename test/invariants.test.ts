@@ -32,6 +32,15 @@ function checkInvariants(store: HrvstBackend, where: string) {
   assert.equal(store.balance(ESCROW), held, `${where}: escrow ${store.balance(ESCROW)} != held ${held}`);
   // No account below zero (credit() enforces it per step; this catches drift after sweeps).
   for (const [who, v] of store.balances) assert.ok(v >= 0, `${where}: ${who} went negative`);
+  // Saving and loading changes nothing.
+  const saved = JSON.stringify(store.toJSON());
+  assert.deepEqual(JSON.parse(JSON.stringify(HrvstBackend.fromJSON(JSON.parse(saved)).toJSON())), JSON.parse(saved), `${where}: a reload changed the data`);
+  // Nothing a person can read names anyone else.
+  const people = [...store.balances.keys()].filter((who) => who.startsWith("cid:"));
+  for (const me of people) {
+    const seen = JSON.stringify([store.snapshotFor(me), store.exportFor(me), store.purchasesFor(me), store.market()]);
+    for (const other of people) if (other !== me) assert.ok(!seen.includes(other), `${where}: ${me} can see ${other}`);
+  }
 }
 
 test("a random-but-seeded run keeps credits, escrow and the proof chain intact", () => {
