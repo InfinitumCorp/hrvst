@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { crc32 } from "node:zlib";
+import { crc32, deflateSync } from "node:zlib";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "../src/photo.ts";
@@ -64,7 +64,7 @@ function png({ w = 32, h = 16 } = {}) {
     chunk("eXIf", "MM\0*GPS 55.75"),
     chunk("tIME", Buffer.alloc(7)),
     chunk("sRGB", Buffer.from([0])),
-    chunk("IDAT", Buffer.from([1, 2, 3, 4])),
+    chunk("IDAT", deflateSync(Buffer.alloc(h * (1 + w * 4)))), // 8-bit RGBA rows, each with its filter byte
     chunk("IEND", ""),
     Buffer.from("hidden after the end", "latin1"),
   ]);
@@ -310,12 +310,15 @@ test("PNG: CRCs are written afresh; oversized, repeated or late ancillary chunks
     ...middle,
     chunk("IEND", ""),
   ]);
+  // 20 x 10 8-bit RGBA: ten rows of a filter byte and 80 bytes, as one zlib stream split over two IDATs.
+  const pixels = deflateSync(Buffer.alloc(10 * 81, 1));
+  const idat = chunk("IDAT", pixels);
   const src = pngOf(
     chunk("gAMA", Buffer.concat([Buffer.from([0, 1, 0x86, 0xa0]), Buffer.from("HIDDEN-GAMA")])),
     chunk("sRGB", Buffer.from([0])),
     chunk("sRGB", Buffer.from("H")), // a second copy
-    hiding("IDAT", Buffer.from([1, 2]), "HID1"),
-    hiding("IDAT", Buffer.from([3, 4]), "HID2"),
+    hiding("IDAT", pixels.subarray(0, 5), "HID1"),
+    hiding("IDAT", pixels.subarray(5), "HID2"),
     chunk("pHYs", Buffer.alloc(9)), // after the image data: viewers ignore it
   );
   const out = stripPhoto(src);
@@ -335,7 +338,47 @@ test("PNG: CRCs are written afresh; oversized, repeated or late ancillary chunks
 
   assert.throws(() => stripPhoto(pngOf(chunk("IHDR", ihdr), chunk("IDAT", Buffer.from([1])))), /damaged/);
   assert.throws(() => stripPhoto(pngOf(chunk("PLTE", "HIDDEN-PLTE"), chunk("IDAT", Buffer.from([1])))), /damaged/);
-  assert.equal(stripPhoto(pngOf(chunk("PLTE", Buffer.alloc(6)), chunk("IDAT", Buffer.from([1])))).width, 20);
+  assert.equal(stripPhoto(pngOf(chunk("PLTE", Buffer.alloc(6)), idat)).width, 20);
+});
+
+test("PNG: the image data must be one zlib stream holding exactly the header's rows; anything after it is refused", () => {
+  const ihdrOf = (w: number, h: number, depth: number, colour: number, interlace = 0) => {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(w, 0);
+    ihdr.writeUInt32BE(h, 4);
+    ihdr.set([depth, colour, 0, 0, interlace], 8);
+    return ihdr;
+  };
+  const pngOf = (ihdr: Buffer, ...middle: Buffer[]) => Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    ...middle,
+    chunk("IEND", ""),
+  ]);
+  const rgba = ihdrOf(20, 10, 8, 6);
+  const rows = Buffer.alloc(10 * 81, 1);
+  assert.equal(stripPhoto(pngOf(rgba, chunk("IDAT", deflateSync(rows)))).width, 20);
+  // Bytes after the end of the zlib stream: viewers never read them.
+  const tail = Buffer.concat([deflateSync(rows), Buffer.from("HIDDEN-AFTER-STREAM", "latin1")]);
+  assert.throws(() => stripPhoto(pngOf(rgba, chunk("IDAT", tail))), /damaged/);
+  // More rows than the header has: viewers stop at the last row.
+  assert.throws(() => stripPhoto(pngOf(rgba, chunk("IDAT", deflateSync(Buffer.concat([rows, Buffer.from("HIDDEN-ROWS", "latin1")]))))), /damaged/);
+  // Too few rows, a stream cut short, not zlib at all, or no image data.
+  assert.throws(() => stripPhoto(pngOf(rgba, chunk("IDAT", deflateSync(rows.subarray(0, 800))))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(rgba, chunk("IDAT", deflateSync(rows).subarray(0, 8)))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(rgba, chunk("IDAT", Buffer.from([1, 2, 3, 4])))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(rgba, chunk("sRGB", Buffer.from([0])))), /damaged/);
+  // A colour type and bit depth PNG does not have, or an unknown compression, filter or interlace method.
+  assert.throws(() => stripPhoto(pngOf(ihdrOf(20, 10, 4, 6), chunk("IDAT", deflateSync(Buffer.alloc(10 * 41))))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(ihdrOf(20, 10, 8, 5), chunk("IDAT", deflateSync(rows)))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(ihdrOf(20, 10, 8, 6, 2), chunk("IDAT", deflateSync(rows)))), /damaged/);
+  // Row sizes follow the bit depth: 1-bit greyscale 20 wide is a filter byte and 3 bytes a row.
+  assert.equal(stripPhoto(pngOf(ihdrOf(20, 10, 1, 0), chunk("IDAT", deflateSync(Buffer.alloc(10 * 4))))).height, 10);
+  // Adam7 interlacing, 3 x 3 8-bit greyscale (each row is a filter byte plus its pixels):
+  // Passes: (0,0,8,8) 1x1, (4,0,8,8) none, (0,4,4,8) none, (2,0,4,4) 1x1, (0,2,2,4) 2x1, (1,0,2,2) 1x2, (0,1,1,2) 3x1.
+  const interlaced = (1 * 2) + (1 * 2) + (1 * 3) + (2 * 2) + (1 * 4);
+  assert.equal(stripPhoto(pngOf(ihdrOf(3, 3, 8, 0, 1), chunk("IDAT", deflateSync(Buffer.alloc(interlaced))))).width, 3);
+  assert.throws(() => stripPhoto(pngOf(ihdrOf(3, 3, 8, 0, 1), chunk("IDAT", deflateSync(Buffer.alloc(3 * 4))))), /damaged/);
 });
 
 test("erasing an account keeps the photo of a packet a buyer licensed, even after the packet expired", () => {

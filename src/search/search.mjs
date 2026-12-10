@@ -82,7 +82,8 @@ export function decodeEntities(s) {
   return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
     if (e[0] === "#") {
       const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "";
+      // Surrogate halves (U+D800 to U+DFFF) are not characters; one alone would be a broken string.
+      return Number.isFinite(n) && n > 0 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "";
     }
     return ENTITIES[e.toLowerCase()] ?? all;
   });
@@ -104,7 +105,7 @@ function canonical(raw) {
 
 /* ---------------- safe page fetching (no internal network) ---------------- */
 
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|.*\.home|.*\.intranet|metadata\.google\.internal)$/i;
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.localdomain|ip6-localhost|ip6-loopback|.*\.internal|.*\.lan|.*\.home|.*\.home\.arpa|.*\.intranet|metadata\.google\.internal)$/i;
 
 function privateIPv4(h) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
@@ -518,11 +519,14 @@ function buildPrompt(query, sources, context) {
   ];
 }
 
-/** Keeps only citations that point at real sources, and lists the ones used. */
+/**
+ * Keeps only citations that point at real sources, and lists the ones used. The answer is cut to its
+ * length limit first, so a citation past the cut is not listed as used when it is not in the text.
+ */
 export function checkCitations(answer, count) {
-  const text = String(answer).replace(/\[(\d{1,2})\]/g, (all, n) => (Number(n) >= 1 && Number(n) <= count ? all : ""));
+  const text = String(answer).replace(/\[(\d{1,2})\]/g, (all, n) => (Number(n) >= 1 && Number(n) <= count ? all : "")).slice(0, MAX_ANSWER).trim();
   const used = [...new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
-  return { text: text.slice(0, MAX_ANSWER).trim(), used };
+  return { text, used };
 }
 
 /* ---------------- the search client ---------------- */
@@ -629,8 +633,17 @@ export function createSearchRoutes({ search = null, prefix = "/api/search", perM
     const times = (recent.get(user) || []).filter((t) => now - t < 60_000);
     if (times.length >= perMinute) { recent.set(user, times); return true; }
     times.push(now);
+    // Kept in order of each person's latest search, so the front of the map is the least recent.
+    recent.delete(user);
     recent.set(user, times);
-    if (recent.size > 10_000) recent.clear();
+    if (recent.size > 10_000) {
+      // Drop people with no search in the last minute, then (only if still too many) the least
+      // recent ones; clearing the whole map would hand every busy person a fresh allowance.
+      for (const [key, list] of recent) {
+        if (recent.size <= 10_000 && now - list[list.length - 1] < 60_000) break;
+        recent.delete(key);
+      }
+    }
     return false;
   };
   return async function handle(request, { user, context: extraContext } = {}) {
