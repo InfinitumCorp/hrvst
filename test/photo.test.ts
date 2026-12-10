@@ -263,6 +263,36 @@ test("JPEG: data under reserved markers (0x02-0xBF, 0xC8) is cut", () => {
   assert.equal(out.width, 100);
 });
 
+test("JPEG: data under DNL, DHP and EXP (0xDC, 0xDE, 0xDF) is cut; a restart interval of the wrong size is refused", () => {
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xde, "HIDDEN-DHP GPS 55.75"),
+    seg(0xdf, "HIDDEN-EXP"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(100, 50),
+    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    seg(0xdc, Buffer.concat([Buffer.from([0, 50]), Buffer.from("HIDDEN-DNL")])),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  assert.ok(!out.bytes.toString("latin1").includes("HIDDEN"));
+  assert.ok(out.removed.includes("other metadata"));
+  assert.equal(out.height, 50);
+
+  const withDri = (dri: Buffer) => Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xdd, dri),
+    sof(100, 50),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  assert.equal(stripPhoto(withDri(Buffer.from([0, 8]))).width, 100);
+  assert.throws(() => stripPhoto(withDri(Buffer.from("\0\x08HIDDEN-DRI", "latin1"))), /damaged/);
+});
+
 test("erasing an account keeps the photo of a packet a buyer licensed, even after the packet expired", () => {
   const s = new HrvstBackend();
   s.credit("cid:buyer", 500, "top up");
