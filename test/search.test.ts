@@ -56,6 +56,19 @@ test("crawler: a robots.txt redirect to an internal address is not followed, and
   assert.deepEqual(asked, ["https://example.com/robots.txt", "https://example.com/page"]);
 });
 
+test("crawler: unread bodies of a failed robots.txt and a failed page are cancelled", async () => {
+  const { createCrawler } = await import("../src/search/search.mjs");
+  const cancelled: string[] = [];
+  const body = (name: string) => new ReadableStream({ cancel() { cancelled.push(name); } });
+  const fake = (async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.endsWith("/robots.txt")) return new Response(body("robots"), { status: 404 });
+    return new Response(body("page"), { status: 500, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  assert.equal(await createCrawler({ fetch: fake })("https://example.com/x"), null);
+  assert.deepEqual(cancelled, ["robots", "page"]);
+});
+
 test("crawler: a robots.txt redirect to a public address is followed and its rules apply", async () => {
   const { createCrawler } = await import("../src/search/search.mjs");
   const fake = (async (url: string | URL | Request) => {

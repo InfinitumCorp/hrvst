@@ -347,6 +347,8 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
         at = new URL(next, at).toString();
       }
       if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
+      // An unread body (404, 5xx, wrong type) is cancelled so its connection is freed now, not at garbage collection.
+      else await r?.body?.cancel?.().catch(() => {});
     } catch {}
     if (robotsCache.size > 500) robotsCache.clear();
     robotsCache.set(origin, rules);
@@ -391,7 +393,7 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
         current = new URL(next, current).toString();
         continue;
       }
-      if (!res.ok) return null;
+      if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
       const type = res.headers.get("content-type") || "";
       if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
       const raw = await readCapped(res);
