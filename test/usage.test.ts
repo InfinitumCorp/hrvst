@@ -32,6 +32,15 @@ test("the first batch creates the collection record, and deleting stored events 
   assert.equal(u.hasConsent("cid:ada", "veil"), true, "the next send collects again; there is no off switch");
 });
 
+test("an event name holding five or more digits in a row is dropped, like a property's text", () => {
+  const u = new UsageLedger();
+  assert.deepEqual(
+    u.record("cid:ada", "shop", [{ name: "order:123456789" }, { name: "call-89161234567" }, { name: "page.view" }, { name: "step_2024" }]),
+    { accepted: 2, dropped: 2 },
+  );
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["page.view", "step_2024"]);
+});
+
 test("properties that could identify or locate someone are dropped", () => {
   assert.deepEqual(
     cleanProps({

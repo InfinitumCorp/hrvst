@@ -298,6 +298,9 @@ export class UsageLedger {
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      // Like a property's text: five or more digits in a row (an order, account or phone number written
+      // into the name, "order:123456789") could single a person out in a packaged packet, so it is dropped.
+      if (/\d{5,}/.test(item.name)) continue;
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
       const props = cleanProps(item.props);

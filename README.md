@@ -261,7 +261,7 @@ Every product sold by Infinitum collects usage into the signed-in person's Infin
 
 The commercial marketplace is separate. A person still chooses to list, license, or package a summary into a market packet. The privacy filter still runs on anything that can be listed or sold. A restricted place (`private_residence`, `school`, `hospital`, `military`, `home_interior`) can be refined into a private packet only when the owner opts in; that observation is never listed, licensed, or paid through a mission. HRVST does not task military systems. `HRVST_BILLING=off` still hides billing on a MIL or defense deployment of the commercial product.
 
-**What is kept.** An event name, the minute it happened, and at most 8 small properties:
+**What is kept.** An event name (one with five or more digits in a row is dropped, so an order or phone number cannot ride in it), the minute it happened, and at most 8 small properties:
 - Keys made of identity or location words are dropped: email, phone, name, address, IP, coordinates, device, user or session ID, and the like.
 - Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
 - No IP address or browser string is stored.
