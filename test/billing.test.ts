@@ -70,6 +70,8 @@ test("the plan card lists HRVST plans only and marks the current one", () => {
 test("billing turns off for MIL and defense deployments", () => {
   assert.equal(billingEnabled({}), true);
   assert.equal(billingEnabled({ HRVST_BILLING: "off" }), false);
+  assert.equal(billingEnabled({ HRVST_BILLING: " OFF \r\n" }), false);
+  assert.equal(billingEnabled({ HRVST_BILLING: "on" }), true);
 });
 
 test("a person sees the plan card, with their Cumulus ID token sent to the revenue Worker", async () => {
