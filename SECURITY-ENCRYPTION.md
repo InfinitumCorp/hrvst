@@ -23,6 +23,9 @@ document touches disk:
 - Each value gets its own fresh 32-byte salt → its own HKDF subkey → its own random 96-bit
   GCM nonce. The record id is bound into the info string and the AAD, so a sealed blob cannot
   be swapped between records.
+- A value is sealed when it changes. An unchanged value is written again as the same envelope
+  (kept in memory between saves, and taken from the file at start), so a save costs one
+  encryption per changed record, not per stored record. A different key seals everything afresh.
 - On disk a sealed value reads `"inf5:" + base64(envelope)`. In memory everything stays
   plaintext: the proof chain, market listings, exports, erasure and privacy filter are untouched.
 - On disk, non-sensitive structure stays plaintext **by design**: place labels, place classes,

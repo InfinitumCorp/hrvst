@@ -45,7 +45,7 @@ import {
   type FactValue,
 } from "./types.ts";
 import { CHECKLISTS } from "./checklists.ts";
-import { getMasterKey, openValue, sealValue } from "./atrest.ts";
+import { getMasterKey, openValue, SealCache } from "./atrest.ts";
 import {
   SUMMARY_MAX_PACKETS,
   SUMMARY_MIN_PACKETS,
@@ -512,6 +512,8 @@ export class HrvstBackend {
   photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
   private chainTip: string | null = null;
+  /** Sealed values from the last save; see SealCache. */
+  private seals = new SealCache();
 
   constructor() {
     this.credit("platform", 0, "open");
@@ -1896,26 +1898,31 @@ export class HrvstBackend {
    */
   toJSON(): StoredState {
     const key = getMasterKey();
+    const seals = this.seals;
+    seals.begin(key);
     const photos = [...this.photos].map(([captureId, p]) => ({
       captureId,
       type: p.type,
-      data: sealValue(key, "photo", captureId, p.bytes.toString("base64")),
+      data: seals.seal("photo", captureId, p.bytes, () => p.bytes.toString("base64")),
     }));
     // Sealed COPIES: snapshot() hands out the live records, and sealing must never
     // mutate them — the store stays plaintext in memory across any number of saves.
     const board = this.snapshot();
-    return {
+    const state: StoredState = {
       version: 1,
       ...board,
-      captures: board.captures.map((c) => ({ ...c, note: sealValue(key, "capture-note", c.id, c.note) })),
-      packets: board.packets.map((p) => ({ ...p, observation: sealValue(key, "packet-observation", p.id, p.observation) })),
-      missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(key, m.id, m.answers) } : m)),
+      captures: board.captures.map((c) => ({ ...c, note: seals.seal("capture-note", c.id, c.note) })),
+      packets: board.packets.map((p) => ({ ...p, observation: seals.seal("packet-observation", p.id, p.observation) })),
+      // Without a key too: answers are always written as one envelope string (plain text when unsealed).
+      missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(seals, m.id, m.answers) } : m)),
       chainTip: this.chainTip,
-      usage: key ? sealedUsage(key, this.usage.toJSON()) : this.usage.toJSON(),
+      usage: key ? sealedUsage(seals, this.usage.toJSON()) : this.usage.toJSON(),
       cohortSales: this.cohortSales,
       summarySales: this.summarySales,
       photos,
     };
+    seals.end();
+    return state;
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
@@ -1925,19 +1932,28 @@ export class HrvstBackend {
     store.balances = new Map(Object.entries(state.balances));
     // Values without the "inf5:" marker are legacy plaintext from before inf512-v1; they
     // load unchanged and are sealed on the next save (migration on read).
-    store.captures = new Map(state.captures.map((c) => [c.id, { ...c, note: openValue(key, "capture-note", c.id, c.note) }]));
-    store.packets = new Map(state.packets.map((p) => [p.id, { ...p, observation: openValue(key, "packet-observation", p.id, p.observation) }]));
-    store.missions = new Map(state.missions.map((m) => [m.id, openedMission(key, m)]));
+    const open = (purpose: string, id: string, stored: string) => {
+      const text = openValue(key, purpose, id, stored);
+      store.seals.remember(key, purpose, id, text, stored);
+      return text;
+    };
+    store.captures = new Map(state.captures.map((c) => [c.id, { ...c, note: open("capture-note", c.id, c.note) }]));
+    store.packets = new Map(state.packets.map((p) => [p.id, { ...p, observation: open("packet-observation", p.id, p.observation) }]));
+    store.missions = new Map(state.missions.map((m) => [m.id, openedMission(open, m)]));
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
     store.signals = state.signals;
     store.activity = state.activity ?? [];
-    store.usage = UsageLedger.fromJSON(openedUsage(key, state.usage));
+    store.usage = UsageLedger.fromJSON(openedUsage(open, state.usage));
     store.cohortSales = state.cohortSales ?? [];
     store.summarySales = state.summarySales ?? [];
     store.photos = new Map(
-      (state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64") }]),
+      (state.photos ?? []).map((p) => {
+        const bytes = Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64");
+        store.seals.remember(key, "photo", p.captureId, bytes, p.data);
+        return [p.captureId, { type: p.type, bytes }];
+      }),
     );
     store.chainTip = state.chainTip;
     return store;
@@ -1993,35 +2009,38 @@ export class HrvstBackend {
  * Mission answers, usage events and photo bytes are stored as one sealed string each: the
  * whole blob goes into a single GCM envelope bound to the mission's, person's or capture's id.
  */
-function sealedAnswers(key: Uint8Array | null, missionId: string, answers: Record<string, Answer>): Record<string, Answer> {
-  return { __inf5: sealValue(key, "mission-answers", missionId, JSON.stringify(answers)) } as unknown as Record<string, Answer>;
+function sealedAnswers(seals: SealCache, missionId: string, answers: Record<string, Answer>): Record<string, Answer> {
+  return { __inf5: seals.seal("mission-answers", missionId, JSON.stringify(answers)) } as unknown as Record<string, Answer>;
 }
 
-function openedMission(key: Uint8Array | null, m: Mission): Mission {
+/** Reads one stored value back to text. */
+type Open = (purpose: string, id: string, stored: string) => string;
+
+function openedMission(open: Open, m: Mission): Mission {
   if (!m.answers) return m;
   const raw = (m.answers as { __inf5?: string }).__inf5;
   // No marker: answers written before inf512-v1, already plain objects.
   if (!raw) return m;
-  return { ...m, answers: JSON.parse(openValue(key, "mission-answers", m.id, raw)) as Record<string, Answer> };
+  return { ...m, answers: JSON.parse(open("mission-answers", m.id, raw)) as Record<string, Answer> };
 }
 
 /** On disk a person's usage events hold either a sealed envelope or, before inf512-v1, the plain array. */
 export type StoredUsage = { consents: UsageState["consents"]; events: Record<string, string | UsageEvent[]> };
 
-function sealedUsage(key: Uint8Array, usage: UsageState): StoredUsage {
+function sealedUsage(seals: SealCache, usage: UsageState): StoredUsage {
   // Each person's events are their own envelope; consents are not sensitive (app ids + times).
   return {
     consents: usage.consents,
-    events: Object.fromEntries(Object.entries(usage.events).map(([cid, events]) => [cid, sealValue(key, "usage-events", cid, JSON.stringify(events))])),
+    events: Object.fromEntries(Object.entries(usage.events).map(([cid, events]) => [cid, seals.seal("usage-events", cid, JSON.stringify(events))])),
   };
 }
 
-function openedUsage(key: Uint8Array | null, usage: UsageState | StoredUsage | undefined): UsageState | undefined {
+function openedUsage(open: Open, usage: UsageState | StoredUsage | undefined): UsageState | undefined {
   if (!usage) return usage;
   const events: Record<string, UsageEvent[]> = {};
   for (const [cid, value] of Object.entries(usage.events)) {
     // A plain array is legacy data from before inf512-v1; a string is a sealed envelope.
-    events[cid] = typeof value === "string" ? (JSON.parse(openValue(key, "usage-events", cid, value)) as UsageEvent[]) : value;
+    events[cid] = typeof value === "string" ? (JSON.parse(open("usage-events", cid, value)) as UsageEvent[]) : value;
   }
   return { consents: usage.consents, events };
 }
