@@ -304,6 +304,17 @@ function bounded(value: string, max: number, what: string): string {
   return text;
 }
 
+/**
+ * Text, or a number written out; missing or null is "". Anything else is refused: String() would keep an object as
+ * "[object Object]", and one carrying its own "toString" key would throw instead of being a 400.
+ */
+export function textFrom(value: unknown, what: string): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  throw new HrvstError(`${what} must be text`);
+}
+
 function creditsIn(value: number, what: string): number {
   if (!Number.isFinite(value) || value < 1) throw new HrvstError(`${what} must be at least 1 credit`);
   if (value > LIMITS.credits) throw new HrvstError(`${what} cannot exceed ${LIMITS.credits} credits`);
@@ -370,13 +381,13 @@ export function questionsFrom(input: unknown): Question[] {
   if (input.length > 10) throw new HrvstError("at most 10 questions");
   return input.map((raw, i) => {
     const q = (raw ?? {}) as Record<string, unknown>;
-    const text = bounded(String(q.text ?? ""), LIMITS.title + 80, "question").trim();
+    const text = bounded(textFrom(q.text, "question"), LIMITS.title + 80, "question").trim();
     if (!text) throw new HrvstError(`question ${i + 1} has no text`);
-    const kind = String(q.kind ?? "text") as QuestionKind;
+    const kind = (textFrom(q.kind, "kind") || "text") as QuestionKind;
     if (!QUESTION_KINDS.includes(kind)) throw new HrvstError(`question ${i + 1}: kind must be yesno, number, choice or text`);
     const question: Question = { id: `q${i + 1}`, text, kind, required: q.required !== false };
     if (kind === "choice") {
-      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => String(o).trim()).filter(Boolean))] : [];
+      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => textFrom(o, "option").trim()).filter(Boolean))] : [];
       if (options.length < 2 || options.length > 8) throw new HrvstError(`question ${i + 1}: a choice needs 2 to 8 options`);
       for (const o of options) bounded(o, 60, "option");
       question.options = options;
@@ -410,10 +421,11 @@ export function answersFor(questions: Question[], input: unknown): Record<string
       if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
       out[q.id] = n;
     } else if (q.kind === "choice") {
-      if (!q.options!.includes(String(value))) throw new HrvstError(`${q.id}: pick one of the options`);
-      out[q.id] = String(value);
+      const picked = textFrom(value, q.id);
+      if (!q.options!.includes(picked)) throw new HrvstError(`${q.id}: pick one of the options`);
+      out[q.id] = picked;
     } else {
-      const text = bounded(String(value), 300, "answer");
+      const text = bounded(textFrom(value, q.id), 300, "answer");
       out[q.id] = privacyFilter(text).text;
     }
   }
@@ -432,7 +444,7 @@ export function details(input: Details): Details {
   }
   if (input.tags !== undefined) {
     if (!Array.isArray(input.tags) || input.tags.length > 5) throw new HrvstError("at most 5 tags");
-    const tags = [...new Set(input.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+    const tags = [...new Set(input.tags.map((t) => textFrom(t, "a tag").trim().toLowerCase()).filter(Boolean))];
     for (const tag of tags) {
       if (!TAG.test(tag)) throw new HrvstError("a tag is up to 24 letters, digits or hyphens");
       if (/\d{5,}/.test(tag)) throw new HrvstError("a tag cannot hold a long number");

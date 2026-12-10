@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, textFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
@@ -138,7 +138,7 @@ async function webRequest(req: IncomingMessage): Promise<Request> {
  * read another way by Stripe or the revenue Worker.
  */
 export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
-  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : String(asked);
+  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : textFrom(asked, "returnUrl");
   let url: URL;
   try {
     url = new URL(raw);
@@ -259,20 +259,16 @@ function page<T>(res: ServerResponse, params: URLSearchParams, all: T[]): T[] {
 
 /** A text field from a request body: text or a number as given, missing or null as "", anything else a 400. */
 function text(body: Record<string, unknown>, key: string): string {
-  const v = body[key];
-  if (v === undefined || v === null) return "";
-  if (typeof v === "string") return v;
-  if (typeof v === "number" && Number.isFinite(v)) return String(v);
-  throw new HrvstError(`${key} must be text`);
+  return textFrom(body[key], key);
 }
 
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
-  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
+  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = text(body, "category") as Category;
   if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
-    out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
+    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
@@ -570,8 +566,8 @@ export function createHrvstServer(
             if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
             const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
             return {
-              note: String(r.note ?? ""),
-              placeLabel: String(r.placeLabel ?? ""),
+              note: text(r, "note"),
+              placeLabel: text(r, "placeLabel"),
               placeClass: place(r.placeClass ?? "street"),
               mediaKind: "note" as const,
               ...captureDetails({ ...r, tags }),
