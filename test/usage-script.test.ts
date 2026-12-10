@@ -61,6 +61,25 @@ test("a signed-in product sends without a toggle, and identity keys are dropped"
   assert.ok(calls.some((c) => c.url.endsWith("/consents")));
 });
 
+test("the collector drops the identity keys the server drops, a number on the end included", async () => {
+  const { cleanProps } = await import("../src/usage.ts");
+  const keys = ["email2", "phone1", "name2", "user1", "address_2", "home_city2", "card01", "imsi", "msisdn", "iccid", "idfa", "gaid", "ssn", "snils", "inn", "iban", "nationalid", "ipv4", "ipv6", "sim_iccid", "bank_iban2"];
+  for (const key of keys) assert.equal(cleanProps({ [key]: true }), undefined, `server keeps ${key}`);
+  const { api, calls, settle } = load("t-ada");
+  await settle();
+  for (const key of keys) api.track!("connect", { [key]: true, protocol: "wireguard" });
+  for (let i = keys.length; i < 40; i++) api.track!("connect");
+  await settle();
+  const events = calls.filter((c) => c.url.endsWith("/events")).flatMap((c) => (c.body as { events: Array<{ props?: Record<string, unknown> }> }).events);
+  for (let i = 0; i < keys.length; i++) assert.deepEqual(events[i]!.props, { protocol: "wireguard" }, keys[i]);
+  // Words that only start like a blocked one are kept.
+  const kept = load("t-ada");
+  for (let i = 0; i < 20; i++) kept.api.track!("connect", { innings: 1, ipsum: 2, mailbox_full: true });
+  await kept.settle();
+  const keptBody = kept.calls.find((c) => c.url.endsWith("/events"))!.body as { events: Array<{ props?: Record<string, unknown> }> };
+  assert.deepEqual(keptBody.events[0]!.props, { innings: 1, ipsum: 2, mailbox_full: true });
+});
+
 test("the collector source does not offer a product-level off switch", () => {
   assert.doesNotMatch(SOURCE, /renderToggle|type = "checkbox"|Sharing is off/);
 });
