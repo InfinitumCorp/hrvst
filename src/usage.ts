@@ -309,7 +309,12 @@ export class UsageLedger {
 
   overview(cid: string): UsageOverview {
     const byApp = new Map<string, UsageEvent[]>();
-    for (const e of this.events(cid)) byApp.set(e.app, [...(byApp.get(e.app) ?? []), e]);
+    // Appended in place: copying the list for every event made a person's overview quadratic in their events.
+    for (const e of this.events(cid)) {
+      const list = byApp.get(e.app);
+      if (list) list.push(e);
+      else byApp.set(e.app, [e]);
+    }
     for (const c of this.consents(cid)) if (!byApp.has(c.app)) byApp.set(c.app, []);
     return {
       consents: this.consents(cid),
