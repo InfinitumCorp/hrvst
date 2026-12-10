@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -391,6 +391,16 @@ test("saved geo-routing preference defaults off and the CLI flag persists it", (
   const bad = run(["--geo-routing=maybe"]);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /on or off/);
+  writeFileSync(file, "{");
+  const broken = run([]);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /not valid JSON/);
+  assert.doesNotMatch(broken.stderr, /\n\s+at /);
+  // A failed save (the destination is a directory) leaves no .partial file behind.
+  const blocked = path.join(dir, "blocked");
+  mkdirSync(blocked);
+  assert.throws(() => saveSettings({ geoRouting: true }, blocked));
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".partial")), []);
   rmSync(dir, { recursive: true, force: true });
 });
 
