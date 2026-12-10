@@ -155,15 +155,33 @@ export function isPublicUrl(raw) {
  */
 
 /**
- * Replaces each run from an `opening` match to the next ">" with `as`; with the default, every tag, like
- * /<[^>]*>/g. One that is never closed is left as it is.
+ * Where the tag open at `from` ends: the next ">" that is not inside a quoted attribute value, or -1.
+ * A quote that is never closed hides nothing. That can happen at most once per kind of quote (there is
+ * no other one after it), so this stays linear.
+ */
+function tagEnd(s, from) {
+  const next = />|=\s*(["'])/g;
+  next.lastIndex = from;
+  for (let m = next.exec(s); m; m = next.exec(s)) {
+    if (!m[1]) return m.index;
+    const quote = s.indexOf(m[1], next.lastIndex);
+    if (quote < 0) return s.indexOf(">", next.lastIndex);
+    next.lastIndex = quote + 1;
+  }
+  return -1;
+}
+
+/**
+ * Replaces each tag starting with an `opening` match with `as`; with the default, every tag. A "<" not
+ * followed by a letter is not a tag with attributes and runs to the next ">". One that is never closed is
+ * left as it is.
  */
 function replaceTags(s, as, opening = /</g) {
   const find = new RegExp(opening.source, "gi");
   let out = "";
   let done = 0;
   for (let m = find.exec(s); m; m = find.exec(s)) {
-    const close = s.indexOf(">", find.lastIndex);
+    const close = /^<\/?[a-z]/i.test(s.slice(m.index, m.index + 3)) ? tagEnd(s, find.lastIndex) : s.indexOf(">", find.lastIndex);
     if (close < 0) break;
     out += s.slice(done, m.index) + as;
     done = find.lastIndex = close + 1;

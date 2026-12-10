@@ -185,3 +185,15 @@ test("a meta description keeps the other kind of quote inside it", async () => {
   assert.equal(extractText(`<meta name="description" content="Moscow's best queue guide">`).description, "Moscow's best queue guide");
   assert.equal(extractText(`<meta content='The "big" shop' name='description'>`).description, 'The "big" shop');
 });
+
+test("a > inside a quoted attribute does not spill the rest of the tag into the page text", async () => {
+  const { extractText } = await import("../src/search/search.mjs");
+  assert.equal(extractText(`<meta property="og:title" content="Home > Shop"><div data-a='x>y' title = "p>q">Hello</div>`).text, "Hello");
+  // A quote that is never closed hides nothing.
+  assert.equal(extractText(`<a title="broken>Still here</a>`).text, "Still here");
+  for (const piece of ['<a x="', "<a x='", '<a b="c" ', '<a =""']) {
+    const started = Date.now();
+    extractText(piece.repeat(Math.ceil(200_000 / piece.length)));
+    assert.ok(Date.now() - started < 2000, `${piece} repeated is slow`);
+  }
+});
