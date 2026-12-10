@@ -6,12 +6,12 @@ import { runInNewContext } from "node:vm";
 const SOURCE = readFileSync(new URL("../src/collector/hrvst-usage.js", import.meta.url), "utf8");
 
 /** Load the collector with a fake page. `token` may start empty and be set later. */
-function load(token: string | null) {
+function load(token: string | null, status = 200, cancelled: string[] = []) {
   const calls: Array<{ url: string; body: unknown; keepalive: boolean }> = [];
   const fetch = async (url: string, init: { body?: string; keepalive?: boolean }) => {
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ url, body, keepalive: !!init.keepalive });
-    return { ok: true, json: async () => ({}) };
+    return { ok: status < 400, status, json: async () => ({}), body: { cancel: async () => { cancelled.push(url); } } };
   };
   let current = token;
   const listeners: Record<string, () => void> = {};
@@ -104,4 +104,16 @@ test("a token() that throws (the sign-in script not loaded yet) never breaks the
   await new Promise((r) => setImmediate(r));
   assert.equal(api.isEnabled!(), true);
   assert.ok(calls.some((u) => u.endsWith("/consents")));
+});
+
+test("a refused reply (401, 5xx) has its unread body cancelled, so the connection is freed at once", async () => {
+  const cancelled: string[] = [];
+  const { api, calls, settle } = load("t-ada", 503, cancelled);
+  await settle();
+  for (let i = 0; i < 20; i++) api.track!("connect");
+  await settle();
+  assert.ok(calls.some((c) => c.url.endsWith("/consents")));
+  assert.ok(calls.some((c) => c.url.endsWith("/events")));
+  assert.ok(cancelled.some((u) => u.endsWith("/consents")), "the refused consents reply body is cancelled");
+  assert.ok(cancelled.some((u) => u.endsWith("/events")), "the refused events reply body is cancelled");
 });
