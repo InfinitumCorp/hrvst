@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createHash } from "node:crypto";
+import { crc32 } from "node:zlib";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "../src/photo.ts";
@@ -291,6 +292,48 @@ test("JPEG: data under DNL, DHP and EXP (0xDC, 0xDE, 0xDF) is cut; a restart int
   ]);
   assert.equal(stripPhoto(withDri(Buffer.from([0, 8]))).width, 100);
   assert.throws(() => stripPhoto(withDri(Buffer.from("\0\x08HIDDEN-DRI", "latin1"))), /damaged/);
+});
+
+test("PNG: CRCs are written afresh; oversized, repeated or late ancillary chunks are cut; a bad palette is refused", () => {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(20, 0);
+  ihdr.writeUInt32BE(10, 4);
+  ihdr.set([8, 6, 0, 0, 0], 8);
+  /** A chunk whose CRC field carries 4 chosen bytes instead of the real CRC. */
+  const hiding = (type: string, data: Buffer | string, crc: string) =>
+    Buffer.concat([chunk(type, data).subarray(0, -4), Buffer.from(crc, "latin1")]);
+  const pngOf = (...middle: Buffer[]) => Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr),
+    ...middle,
+    chunk("IEND", ""),
+  ]);
+  const src = pngOf(
+    chunk("gAMA", Buffer.concat([Buffer.from([0, 1, 0x86, 0xa0]), Buffer.from("HIDDEN-GAMA")])),
+    chunk("sRGB", Buffer.from([0])),
+    chunk("sRGB", Buffer.from("H")), // a second copy
+    hiding("IDAT", Buffer.from([1, 2]), "HID1"),
+    hiding("IDAT", Buffer.from([3, 4]), "HID2"),
+    chunk("pHYs", Buffer.alloc(9)), // after the image data: viewers ignore it
+  );
+  const out = stripPhoto(src);
+  const text = out.bytes.toString("latin1");
+  for (const gone of ["HIDDEN", "HID1", "HID2", "gAMA", "pHYs"]) assert.ok(!text.includes(gone), gone);
+  assert.equal(text.split("sRGB").length - 1, 1, "one sRGB stays");
+  assert.ok(out.removed.includes("other metadata"));
+  // Every kept chunk carries its real CRC-32.
+  for (let i = 8; i < out.bytes.length;) {
+    const length = out.bytes.readUInt32BE(i);
+    const want = crc32(out.bytes.subarray(i + 4, i + 8 + length)) >>> 0;
+    assert.equal(out.bytes.readUInt32BE(i + 8 + length), want, out.bytes.toString("latin1", i + 4, i + 8));
+    i += 12 + length;
+  }
+  assert.deepEqual(stripPhoto(out.bytes).removed, [], "stripping twice finds nothing more");
+  assert.ok(stripPhoto(out.bytes).bytes.equals(out.bytes), "stripping twice changes nothing");
+
+  assert.throws(() => stripPhoto(pngOf(chunk("IHDR", ihdr), chunk("IDAT", Buffer.from([1])))), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(chunk("PLTE", "HIDDEN-PLTE"), chunk("IDAT", Buffer.from([1])))), /damaged/);
+  assert.equal(stripPhoto(pngOf(chunk("PLTE", Buffer.alloc(6)), chunk("IDAT", Buffer.from([1])))).width, 20);
 });
 
 test("erasing an account keeps the photo of a packet a buyer licensed, even after the packet expired", () => {
