@@ -337,3 +337,24 @@ test("a save seals only what changed: unchanged values keep their envelope, chan
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a fault signal's goal, which repeats the observation, is sealed on disk too", () => {
+  withKey(TEST_KEY_HEX, () => {
+    const dir = mkdtempSync(join(tmpdir(), "hrvst-signal-"));
+    const file = join(dir, "hrvst.json");
+    try {
+      const first = openBackend(file, false);
+      const cap = first.capture({ owner: "cid:ada", note: "Broken glass on the cycle lane.", placeLabel: "Underpass", placeClass: "street" });
+      const packet = first.refine(cap.id).packet!;
+      first.decide(packet.id, "keep");
+      const goal = first.signalArchitect(packet.id).goal;
+      first.save();
+      const raw = readFileSync(file, "utf8");
+      assert.ok(!raw.includes("Broken glass"));
+      assert.match((JSON.parse(raw) as StoredState).signals[0]!.goal, /^inf5:/);
+      assert.equal(openBackend(file).signals[0]!.goal, goal);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

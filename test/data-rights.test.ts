@@ -195,3 +195,57 @@ test("the download holds every activity line kept, not only the 50 the board sho
   assert.equal(JSON.stringify(bought).includes("cid:secret"), false, "whose packets a summary covered is not given out");
   assert.deepEqual(s.exportFor("cid:me").summariesBought, []);
 });
+
+test("deleting or erasing takes the words out of fault signals too", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const waiting = packetFor(store, "cid:field", "Cracked kerb by the bakery.").packet;
+  const sent = packetFor(store, "cid:field", "Lamp out over the crossing.").packet;
+  const sold = packetFor(store, "cid:ada", "Loose drain cover by the school gate.").packet;
+  const other = packetFor(store, "cid:other", "Bin overflowing at the stop.").packet;
+  for (const p of [waiting, sent, sold, other]) store.decide(p.id, "keep");
+  store.signalArchitect(waiting.id);
+  const delivered = store.markDelivered(store.signalArchitect(sent.id).id, "run-1");
+  store.decide(sold.id, "list", 10);
+  store.license(sold.id, "cid:buyer");
+  store.markDelivered(store.signalArchitect(sold.id).id);
+  store.signalArchitect(other.id);
+
+  store.decide(waiting.id, "delete");
+  store.decide(sent.id, "delete");
+  assert.equal(store.signals.some((s) => s.packetId === waiting.id), false, "a fault still waiting is dropped");
+  assert.deepEqual(store.signals.find((s) => s.id === delivered.id), { ...delivered, goal: "", delivered: true, architectScoreId: "run-1" });
+
+  // A sold packet retired before the erase is still the person's: its signal loses the words as well.
+  store.decide(sold.id, "delete");
+  store.eraseAccount("cid:ada");
+  const kept = JSON.stringify(store.signals);
+  for (const words of ["Cracked kerb", "Lamp out", "Loose drain"]) assert.ok(!kept.includes(words), words);
+  assert.ok(kept.includes("Bin overflowing"), "someone else's signal is untouched");
+});
+
+test("a data file that kept the words of a deleted observation in a signal drops them on load", () => {
+  const store = new HrvstBackend();
+  const { packet } = packetFor(store, "cid:field", "Cracked kerb by the bakery.");
+  store.decide(packet.id, "keep");
+  const signal = { ...store.signalArchitect(packet.id) };
+  store.decide(packet.id, "delete");
+  const state = store.toJSON();
+  state.signals = [signal];
+  assert.equal(HrvstBackend.fromJSON(state).signals.length, 0);
+  state.signals = [{ ...signal, delivered: true }];
+  assert.equal(HrvstBackend.fromJSON(state).signals[0]!.goal, "");
+});
+
+test("erasing a buyer drops the answers on a submission they never paid for", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Queue", brief: "", rewardCredits: 30, placeClass: "street", questions: [{ text: "How long?", kind: "text" }] });
+  store.claimMission(mission.id, "cid:field");
+  const { packet } = packetFor(store, "cid:field", "Queue out of the door.");
+  store.decide(packet.id, "keep");
+  store.submitMission(mission.id, packet.id, "cid:field", { q1: "About twenty minutes" });
+  store.eraseAccount("cid:buyer");
+  assert.equal(mission.status, "cancelled");
+  assert.equal(mission.answers, undefined);
+});

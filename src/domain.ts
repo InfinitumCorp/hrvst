@@ -1591,8 +1591,20 @@ export class HrvstBackend {
       delete packet.facts;
     }
     delete packet.remindAt;
+    this.eraseSignals(new Set([packet.id]));
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
+  }
+
+  /**
+   * A fault signal's goal repeats the observation and the place, so it goes with them: a fault still
+   * waiting is dropped (Architect must not be sent words their owner deleted), and one already handed
+   * over keeps its record without the words.
+   */
+  private eraseSignals(packetIds: Set<string>) {
+    if (!packetIds.size) return;
+    this.signals = this.signals.filter((s) => s.delivered || !packetIds.has(s.packetId));
+    for (const s of this.signals) if (packetIds.has(s.packetId)) s.goal = "";
   }
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
@@ -1820,8 +1832,10 @@ export class HrvstBackend {
     // Captures behind a licensed packet keep their photo: the buyer paid for it (a packet retired at expiry
     // is skipped below, so its capture is only reached by the capture loop).
     const soldCaptures = new Set<string>();
+    const theirs = new Set<string>();
     for (const packet of this.packets.values()) {
       if (packet.owner !== cid) continue;
+      theirs.add(packet.id);
       if (licensed.has(packet.id)) soldCaptures.add(packet.captureId);
       if (packet.status === "retired" && (!packet.observation || licensed.has(packet.id))) continue;
       this.erasePacket(packet, licensed.has(packet.id));
@@ -1832,6 +1846,8 @@ export class HrvstBackend {
       this.eraseCapture(capture, soldCaptures.has(capture.id));
       captures++;
     }
+    // Every packet of theirs, including those skipped above because a buyer holds them.
+    this.eraseSignals(theirs);
     for (const recurrence of this.recurrences.values()) {
       if (recurrence.buyer === cid && recurrence.status === "active") this.endRecurrence(recurrence, "erased");
     }
@@ -1848,6 +1864,8 @@ export class HrvstBackend {
         }
         if (mission.claimer) this.notify(mission.claimer, "claim_cancelled", mission.title, { missionId: mission.id });
         mission.status = "cancelled";
+        // Answers nobody paid for are not kept on a mission that can no longer be accepted.
+        delete mission.answers;
         missionsCancelled++;
       } else if (mission.claimer === cid && (mission.status === "claimed" || mission.status === "submitted")) {
         // Their work (submitted or not) goes back; the buyer must not pay for an emptied packet.
@@ -1918,6 +1936,7 @@ export class HrvstBackend {
       ...board,
       captures: board.captures.map((c) => ({ ...c, note: seals.seal("capture-note", c.id, c.note) })),
       packets: board.packets.map((p) => ({ ...p, observation: seals.seal("packet-observation", p.id, p.observation) })),
+      signals: board.signals.map((s) => ({ ...s, goal: seals.seal("signal-goal", s.id, s.goal) })),
       // Without a key too: answers are always written as one envelope string (plain text when unsealed).
       missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(seals, m.id, m.answers) } : m)),
       chainTip: this.chainTip,
@@ -1948,7 +1967,7 @@ export class HrvstBackend {
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
-    store.signals = state.signals;
+    store.signals = state.signals.map((s) => ({ ...s, goal: open("signal-goal", s.id, s.goal) }));
     store.activity = state.activity ?? [];
     store.usage = UsageLedger.fromJSON(openedUsage(open, state.usage));
     store.cohortSales = state.cohortSales ?? [];
@@ -1961,6 +1980,8 @@ export class HrvstBackend {
       }),
     );
     store.chainTip = state.chainTip;
+    // Files written before deleting reached the signals may still hold the words of deleted observations.
+    store.eraseSignals(new Set(store.signals.map((s) => s.packetId).filter((id) => store.captures.get(store.packets.get(id)?.captureId ?? "")?.status === "deleted")));
     return store;
   }
 
@@ -2061,7 +2082,7 @@ export interface SummarySale {
 }
 
 /**
- * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
+ * The on-disk shape. `note`, `observation`, signal `goal`, mission `answers`, photo `data` and usage
  * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
  * key is configured; without one (or before inf512-v1) they are plaintext.
  */

@@ -16,6 +16,7 @@ document touches disk:
 |---|---|
 | Capture note (the raw observation text) | `inf512-v1\|hrvst\|capture-note\|<capture id>` |
 | Packet observation | `inf512-v1\|hrvst\|packet-observation\|<packet id>` |
+| Fault signal goal (it repeats the observation and place) | `inf512-v1\|hrvst\|signal-goal\|<signal id>` |
 | Mission answers (the contributor's paid answers) | `inf512-v1\|hrvst\|mission-answers\|<mission id>` |
 | Photo bytes | `inf512-v1\|hrvst\|photo\|<capture id>` |
 | Usage events per person | `inf512-v1\|hrvst\|usage-events\|<cumulus id>` |
@@ -33,7 +34,8 @@ document touches disk:
   metadata, checklist answers (`facts`, already through the privacy filter; barcodes included),
   the coarse area (snapped to about 1 km), `observedAt`, follow-up links, and missions' titles,
   briefs and questions. These are what makes the market searchable; sealing them would break search.
-  What is sealed: capture notes, packet observations, photos, mission answers and usage events.
+  What is sealed: capture notes, packet observations, fault signal goals, photos, mission answers
+  and usage events.
 
 ## Master key
 
