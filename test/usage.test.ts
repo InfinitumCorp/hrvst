@@ -65,6 +65,11 @@ test("properties that could identify or locate someone are dropped", () => {
   for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile", "ipv4", "client_ipv6", "imsi", "msisdn", "ssn", "iban", "inn", "snils"]) {
     assert.equal(cleanProps({ [key]: "x" }), undefined, key);
   }
+  // A number on the end of a word ("email2", "phone1") does not let an identity key through.
+  for (const key of ["email2", "phone1", "name2", "user1", "address_2", "home_city2", "card01"]) {
+    assert.equal(cleanProps({ [key]: "x" }), undefined, key);
+  }
+  assert.deepEqual(cleanProps({ step2: "done", page3: 1 }), { step2: "done", page3: 1 });
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(cleanProps(many)!).length, 8);

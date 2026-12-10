@@ -163,7 +163,8 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (kept >= MAX_PROPS) break;
     if (!PROP_KEY.test(key)) continue;
-    if (key.split("_").some((word) => BLOCKED_WORDS.has(word))) continue;
+    // A number on the end of a word ("email2", "phone1") is ignored, so it cannot carry an identity key past the list.
+    if (key.split("_").some((word) => BLOCKED_WORDS.has(word) || BLOCKED_WORDS.has(word.replace(/\d+$/, "")))) continue;
     if (typeof value === "boolean") out[key] = value;
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
     else if (typeof value === "string") {
