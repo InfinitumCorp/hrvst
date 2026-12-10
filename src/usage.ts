@@ -19,6 +19,8 @@ import { HrvstError, privacyFilter } from "./domain.ts";
 export const USAGE_RETENTION_DAYS = 30;
 export const USAGE_EVENTS_PER_PERSON = 5_000;
 export const USAGE_BATCH = 100;
+/** A person's collection records (one per app); any app id is accepted, so this keeps the store bounded. */
+export const USAGE_APPS_PER_PERSON = 100;
 /** A summary needs at least this many events before it can become a packet. */
 export const USAGE_MIN_EVENTS = 20;
 
@@ -39,6 +41,9 @@ const BLOCKED_WORDS = new Set([
   "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
   "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
   "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+  // Words people often write joined up, and the rest of a postal address.
+  "username", "firstname", "lastname", "fullname", "nickname", "login", "emailaddress", "phonenumber", "mobile",
+  "ipaddr", "ipaddress", "street", "city", "zip", "zipcode", "postcode", "postal", "birthday", "dob", "passport",
 ]);
 
 export interface UsageConsent {
@@ -52,6 +57,13 @@ export interface UsageConsent {
 export const COHORT_MIN_PEOPLE = 10;
 /** Credits a buyer pays per person in a group report; 85% of it is shared among them. */
 export const COHORT_PRICE_PER_PERSON = 10;
+/**
+ * A group's size as shown to buyers: rounded down to a multiple of 5. The price is worked out from this
+ * too, so it cannot give the exact number away.
+ */
+export const cohortShownPeople = (n: number): number => Math.floor(n / 5) * 5;
+/** What a group report on `n` pooled people costs. */
+export const cohortPrice = (n: number): number => cohortShownPeople(n) * COHORT_PRICE_PER_PERSON;
 
 /** What a buyer receives: figures about the group as a whole, never about one person. */
 export interface CohortReport {
@@ -64,7 +76,11 @@ export interface CohortReport {
   medianActiveDays: number;
   medianSessions: number;
   medianSessionMinutes: number;
-  /** Share of the group (0 to 1, two decimals) that used each action; only actions COHORT_MIN_PEOPLE or more used. */
+  /**
+   * Share of the group (0 to 1, one decimal) that used each action; only actions COHORT_MIN_PEOPLE or more used.
+   * One decimal, not two: with the same exact head count behind every share, finer shares would give that
+   * count away (10 of 12 people is 0.83, 10 of 13 is 0.77) even though `people` is rounded.
+   */
   actions: Array<{ name: string; share: number }>;
 }
 
@@ -152,6 +168,7 @@ export class UsageLedger {
     const mine = this.consentsBy.get(cid) ?? new Map<string, UsageConsent>();
     const existing = mine.get(app);
     if (existing) return existing;
+    if (mine.size >= USAGE_APPS_PER_PERSON) throw new HrvstError(`usage is collected for at most ${USAGE_APPS_PER_PERSON} apps per person`, 409);
     const consent = { app, grantedAt: new Date(now).toISOString() };
     mine.set(app, consent);
     this.consentsBy.set(cid, mine);
@@ -185,7 +202,7 @@ export class UsageLedger {
     for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
     return [...apps].sort().flatMap((app) => {
       const n = this.pooledPeople(app, days, now).length;
-      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: n * COHORT_PRICE_PER_PERSON }] : [];
+      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: cohortShownPeople(n), priceCredits: cohortPrice(n) }] : [];
     });
   }
 
@@ -217,7 +234,7 @@ export class UsageLedger {
         days,
         from: new Date(now - days * DAY).toISOString(),
         to: new Date(now).toISOString(),
-        people: Math.floor(people.length / 5) * 5,
+        people: cohortShownPeople(people.length),
         medianActiveDays: median(summaries.map((s) => s.activeDays)),
         medianSessions: median(summaries.map((s) => s.sessions)),
         medianSessionMinutes: median(summaries.map((s) => s.medianSessionMinutes)),
@@ -225,7 +242,7 @@ export class UsageLedger {
           .filter(([, n]) => n >= COHORT_MIN_PEOPLE)
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .slice(0, 12)
-          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 100) / 100 })),
+          .map(([name, n]) => ({ name, share: Math.round((n / people.length) * 10) / 10 })),
       },
     };
   }
@@ -247,20 +264,27 @@ export class UsageLedger {
    */
   record(cid: string, app: string, batch: unknown, now = Date.now()): { accepted: number; dropped: number } {
     checkApp(app);
-    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
+    // A batch that is refused creates no collection record.
     if (!Array.isArray(batch)) throw new HrvstError("events must be a list");
     if (batch.length > USAGE_BATCH) throw new HrvstError(`at most ${USAGE_BATCH} events per batch`);
+    if (!this.hasConsent(cid, app)) this.grant(cid, app, now);
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
+    let outOfOrder = false;
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
       const props = cleanProps(item.props);
-      events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
+      const stamp = minute(when);
+      if (events.length && stamp < events[events.length - 1]!.at) outOfOrder = true;
+      events.push({ app, name: item.name, at: stamp, ...(props ? { props } : {}) });
       accepted++;
     }
+    // Keep events in time order: a batch sent late from an offline device carries older times, and
+    // the overview's first and last times and the cap (which drops the oldest) rely on the order.
+    if (outOfOrder) events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     if (events.length > USAGE_EVENTS_PER_PERSON) events.splice(0, events.length - USAGE_EVENTS_PER_PERSON);
     if (events.length) this.eventsBy.set(cid, events);
     return { accepted, dropped: batch.length - accepted };
@@ -285,7 +309,12 @@ export class UsageLedger {
 
   overview(cid: string): UsageOverview {
     const byApp = new Map<string, UsageEvent[]>();
-    for (const e of this.events(cid)) byApp.set(e.app, [...(byApp.get(e.app) ?? []), e]);
+    // Appended in place: copying the list for every event made a person's overview quadratic in their events.
+    for (const e of this.events(cid)) {
+      const list = byApp.get(e.app);
+      if (list) list.push(e);
+      else byApp.set(e.app, [e]);
+    }
     for (const c of this.consents(cid)) if (!byApp.has(c.app)) byApp.set(c.app, []);
     return {
       consents: this.consents(cid),

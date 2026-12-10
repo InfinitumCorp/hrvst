@@ -38,3 +38,32 @@ test("ordinary observations keep their numbers", () => {
     assert.deepEqual(out.redactions, [], note);
   }
 });
+
+test("SNILS, passport numbers, international phone numbers and IBANs are removed", () => {
+  const cases: Array<[string, string, string]> = [
+    ["СНИЛС 112-233-445 95 на стенде", "СНИЛС [id] на стенде", "national-id"],
+    ["Паспорт 4510 123456 забыли у кассы", "Паспорт [id] забыли у кассы", "national-id"],
+    ["Паспорт 45 10 123456 забыли", "Паспорт [id] забыли", "national-id"],
+    ["Call +44 20 7946 0958 for the key", "Call [phone] for the key", "phone"],
+    ["Звонить +375 29 123-45-67", "Звонить [phone]", "phone"],
+    ["Sign says +49 30 12345678", "Sign says [phone]", "phone"],
+    ["Pay to GB33 BUKB 2020 1555 5555 55 today", "Pay to [account] today", "bank-account"],
+    ["IBAN DE89370400440532013000.", "IBAN [account].", "bank-account"],
+  ];
+  for (const [note, text, label] of cases) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, text, note);
+    assert.deepEqual(out.redactions, [label], note);
+  }
+  assert.equal(privacyFilter("Code AB12 CDEF 1234 5678 90 on the box").text.includes("[account]"), false, "fails the IBAN check");
+  for (const note of ["Скамеек 12 из 40, 25 12 2026", "Цена 1 200 000 рублей", "+5 degrees at 10:30", "Подъезд 3, этажи 12-15"]) {
+    assert.deepEqual(privacyFilter(note).redactions, [], note);
+  }
+});
+
+test("Cyrillic email addresses and @handles are removed; a lone @ stays", () => {
+  assert.deepEqual(privacyFilter("Пишите иван@почта.рф вечером"), { text: "Пишите [email] вечером", redactions: ["email"] });
+  assert.deepEqual(privacyFilter("Telegram @ivan_petrov, ask for keys"), { text: "Telegram [handle], ask for keys", redactions: ["handle"] });
+  assert.deepEqual(privacyFilter("Mail ivan.petrov@yandex.ru"), { text: "Mail [email]", redactions: ["email"] });
+  for (const note of ["Meet @ the gate at 10:00", "Apples @5 each", "Bench @ 3rd street"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
+});

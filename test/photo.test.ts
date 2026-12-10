@@ -195,3 +195,67 @@ test("the photo API: upload strips, only the owner and the licensee can fetch, i
     await new Promise((r) => server.close(r));
   }
 });
+
+test("JPEG: a JFIF or JFXX thumbnail is cut and a plain JFIF header is kept", () => {
+  const thumbPixels = Buffer.from("THUMB-UNCROPPED-PIXELS".padEnd(2 * 2 * 3, "x").slice(0, 12), "latin1");
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xe0, Buffer.concat([Buffer.from("JFIF\0\x01\x02\0\0\x01\0\x01\x02\x02", "latin1"), thumbPixels])),
+    seg(0xe0, "JFXX\0\x10JFXX-THUMBNAIL-JPEG"),
+    seg(0xee, "Adobe\0\x64\0\0\0\0\x01"),
+    seg(0xee, "NotAdobe hidden text"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(320, 200),
+    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  const text = out.bytes.toString("latin1");
+  assert.ok(!text.includes("THUMB"), "the JFIF thumbnail pixels are gone");
+  assert.ok(!text.includes("JFXX"), "the JFXX thumbnail segment is gone");
+  assert.ok(!text.includes("NotAdobe"), "an APP14 that is not Adobe's is metadata");
+  assert.ok(text.includes("Adobe"), "the Adobe colour transform stays");
+  const app0 = out.bytes.subarray(2, 20);
+  assert.deepEqual([...app0.subarray(0, 4)], [0xff, 0xe0, 0x00, 16], "one JFIF header of 16 bytes");
+  assert.equal(app0.toString("latin1", 4, 9), "JFIF\0");
+  assert.deepEqual([app0[16], app0[17]], [0, 0], "no thumbnail size");
+  assert.ok(out.removed.includes("thumbnail"));
+  assert.equal(out.width, 320);
+});
+
+test("JPEG: data under reserved extension markers (0xF0-0xFD) is cut", () => {
+  const src = Buffer.concat([
+    Buffer.from([0xff, 0xd8]),
+    seg(0xe0, "JFIF\0\x01\x02\0\0\x01\0\x01\0\0"),
+    seg(0xf1, "HIDDEN-IN-JPG1 GPS 55.75"),
+    seg(0xfd, "HIDDEN-IN-JPG13"),
+    seg(0xdb, Buffer.alloc(65, 1)),
+    sof(100, 50),
+    seg(0xc4, Buffer.alloc(20, 2)),
+    seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0])),
+    Buffer.from([0x12, 0x34]),
+    Buffer.from([0xff, 0xd9]),
+  ]);
+  const out = stripPhoto(src);
+  assert.ok(!out.bytes.toString("latin1").includes("HIDDEN"));
+  assert.ok(out.removed.includes("other metadata"));
+  assert.equal(out.height, 50);
+});
+
+test("erasing an account keeps the photo of a packet a buyer licensed, even after the packet expired", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 500, "top up");
+  const cap = s.capture({ owner: "cid:a", note: "Cracked bollard at the crossing.", placeLabel: "Crossing", placeClass: "street" });
+  const photo = stripPhoto(jpeg());
+  s.addPhoto(cap.id, photo, true, "cid:a");
+  const packet = s.refine(cap.id, false, "cid:a").packet!;
+  s.decide(packet.id, "list", 30, "cid:a");
+  const grant = s.license(packet.id, "cid:buyer");
+  s.sweep(Date.now() + 181 * 24 * 60 * 60 * 1000);
+  assert.equal(packet.status, "retired", "the packet passed its sale window");
+  s.eraseAccount("cid:a");
+  assert.deepEqual(s.photoOfGrant(grant.id, "cid:buyer").bytes, photo.bytes, "the buyer still has the photo they paid for");
+  assert.equal(cap.note, "", "the owner's own capture is still erased");
+});

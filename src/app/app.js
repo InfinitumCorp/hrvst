@@ -305,7 +305,8 @@
 
   async function api(path, body, method) {
     const token = window.CumulusID && window.CumulusID.token();
-    if (!token) throw new Error(t("Please sign in again."));
+    // Same status as an ended sign-in, so waiting captures stay waiting instead of being marked failed.
+    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401 });
     const res = await fetch(path, {
       method: method || (body === undefined ? "GET" : "POST"),
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
@@ -314,9 +315,9 @@
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) {
       window.CumulusID.signOut();
-      throw new Error(t("Your sign-in ended. Please sign in again."));
+      throw Object.assign(new Error(t("Your sign-in ended. Please sign in again.")), { status: 401 });
     }
-    if (!res.ok) throw new Error(data.error || t("Request failed ({status})", { status: res.status }));
+    if (!res.ok) throw Object.assign(new Error(data.error || t("Request failed ({status})", { status: res.status })), { status: res.status });
     return data;
   }
 
@@ -324,22 +325,36 @@
    * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
    * file is fetched with the sign-in token and read here; it is never put in a URL anyone could share.
    */
+  // Each entry is the load itself, so a redraw while a photo is still loading waits for that load instead
+  // of fetching it again. At most PHOTO_CACHE photos (each up to ~2 MB as a data: URL) are kept; the
+  // least recently shown goes first. A failed load is forgotten so the next redraw tries again.
+  const PHOTO_CACHE = 30;
   const photoCache = new Map();
-  async function photoData(path, digest) {
+  function photoData(path, digest) {
     const key = `${path}#${digest}`;
-    if (photoCache.has(key)) return photoCache.get(key);
+    const hit = photoCache.get(key);
+    if (hit) {
+      photoCache.delete(key);
+      photoCache.set(key, hit);
+      return hit;
+    }
+    const load = loadPhoto(path);
+    photoCache.set(key, load);
+    while (photoCache.size > PHOTO_CACHE) photoCache.delete(photoCache.keys().next().value);
+    load.catch(() => { if (photoCache.get(key) === load) photoCache.delete(key); });
+    return load;
+  }
+  async function loadPhoto(path) {
     const token = window.CumulusID && window.CumulusID.token();
     const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
     const blob = await res.blob();
-    const url = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result);
       r.onerror = () => reject(r.error);
       r.readAsDataURL(blob);
     });
-    photoCache.set(key, url);
-    return url;
   }
 
   /** An <img> that fills in once the photo has loaded. */
@@ -436,6 +451,20 @@
     const facts = factForm(p.category);
     const note = h("textarea", { rows: 2, maxlength: 2000, "aria-label": t("What do you see now?"), placeholder: t("What do you see now?") });
     const state = h("select", { "aria-label": t("Since last time") }, Object.entries(FOLLOW_UP).map(([value, label]) => h("option", { value }, t(label))));
+    // Each follow-up is a new capture, so a second tap while the first is being saved is ignored
+    // rather than saving the same follow-up twice.
+    let saving = false;
+    const save = () => {
+      if (saving) return;
+      saving = true;
+      return act(t("Follow up"), async () => {
+        try {
+          return await api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) });
+        } finally {
+          saving = false;
+        }
+      });
+    };
     return h("details", { class: "photo-add" },
       h("summary", {}, t("Follow up")),
       h("div", { class: "form" },
@@ -445,7 +474,7 @@
         h("p", { class: "muted" }, t("The place, its kind, category, tags and area come from the earlier observation. The follow-up is a new capture: refine it as usual.")),
         h("button", {
           type: "button",
-          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) })),
+          onclick: save,
         }, t("Save follow-up")),
       ),
     );
@@ -584,7 +613,11 @@
     box.hidden = false;
   }
 
+  // Each market search gets a number; an answer that arrives after a newer search started is dropped,
+  // so a slow earlier search (or a refresh) cannot overwrite the list the person asked for last.
+  let marketSeq = 0;
   async function renderMarket() {
+    const seq = ++marketSeq;
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
     for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact", "barcode"]) {
@@ -607,6 +640,7 @@
     }
     const query = params.toString();
     const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
+    if (seq !== marketSeq) return;
     if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));
@@ -839,7 +873,13 @@
     fill($("usage"), apps.map((a) => {
       const pool = h("input", { type: "checkbox", checked: pooled.has(a.app) });
       pool.addEventListener("change", () => act(t("Group reports"), async () => {
-        await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        try {
+          await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        } catch (e) {
+          // Nothing changed on the server, so the box goes back to what is true there.
+          pool.checked = !pool.checked;
+          throw e;
+        }
         return pool.checked ? t("You are in group reports for {app}.", { app: a.app }) : t("You left group reports for {app}.", { app: a.app });
       }));
       const days = h("select", { "aria-label": t("Days to include") }, [7, 14, 30].map((d) => h("option", { value: d, selected: d === 14 }, t("{n} days", { n: d }))));
@@ -888,17 +928,14 @@
     )), t("No credit movements yet."));
   }
 
-  /*
-   * Captures made without a connection wait here, on this device only, for the person who made them.
-   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
-   */
   /** Capture templates: place, kind, category, tags and urgency, kept on this device only. */
   const TEMPLATE_MAX = 10;
   const templateKey = () => `hrvst:templates:${me}`;
   function readTemplates() {
     try {
       const list = JSON.parse(localStorage.getItem(templateKey()) || "[]");
-      return Array.isArray(list) ? list : [];
+      // A damaged or hand-edited entry is skipped rather than breaking the capture form.
+      return Array.isArray(list) ? list.filter((x) => x && typeof x === "object" && typeof x.name === "string") : [];
     } catch {
       return [];
     }
@@ -945,13 +982,18 @@
     form.note.focus();
   }
 
+  /*
+   * Captures made without a connection wait here, on this device only, for the person who made them.
+   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
+   */
   const QUEUE_MAX = 50;
   const queueKey = () => `hrvst:queue:${me}`;
   const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
   function readQueue() {
     try {
       const q = JSON.parse(localStorage.getItem(queueKey()) || "[]");
-      return Array.isArray(q) ? q : [];
+      // A damaged or hand-edited entry is skipped rather than breaking the list and every later send.
+      return Array.isArray(q) ? q.filter((x) => x && typeof x === "object" && x.body && typeof x.body === "object" && typeof x.body.clientRef === "string") : [];
     } catch {
       return [];
     }
@@ -967,6 +1009,8 @@
   }
   /** fetch rejects with a TypeError when the network is down, not when the server says no. */
   const offline = (e) => !navigator.onLine || e instanceof TypeError;
+  /** Replies that say "not now" rather than "no": an ended sign-in, too many requests, a busy or failing server. */
+  const later = (e) => offline(e) || (e && (e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500));
 
   /** Send a capture, or keep it for later when there is no connection. Returns true when it was kept. */
   async function sendCapture(body) {
@@ -983,7 +1027,10 @@
     }
   }
 
-  /** Send what is waiting, oldest first. Stops at the first network failure; a refusal stays listed with its reason. */
+  /**
+   * Send what is waiting, oldest first. Stops at the first network failure or "not now" reply (kept for the
+   * next try); a refusal stays listed with its reason.
+   */
   let flushing = false;
   async function flushQueue() {
     if (flushing) return;
@@ -997,7 +1044,7 @@
           sent++;
           writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
         } catch (e) {
-          if (offline(e)) break;
+          if (later(e)) break;
           writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
         }
       }
@@ -1094,31 +1141,44 @@
     for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => showTab(b.dataset.tab));
     document.querySelector('[data-tab="activity"]').addEventListener("click", () => setTimeout(markActivitySeen, 1500));
 
+    // A second tap while a capture is still being sent would send the same observation again under a
+    // new clientRef, so it is ignored until the first one is done.
+    let capturing = false;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (capturing) return;
+      capturing = true;
       const f = new FormData(ev.target);
       act(t("Capture"), async () => {
-        const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
-        const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
-        const area = wantsArea ? await roughPosition() : null;
-        const queued = await sendCapture({
-          note: f.get("note"),
-          placeLabel: f.get("placeLabel"),
-          placeClass: f.get("placeClass"),
-          mediaKind: "note",
-          category: f.get("category"),
-          ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
-          ...(tags.length ? { tags } : {}),
-          ...factsIfAny(captureFacts.read()),
-          ...(area ? { area } : {}),
-          clientRef: newRef(),
-          observedAt: new Date().toISOString(),
-        });
-        ev.target.reset();
-        showCaptureFacts();
-        if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
+        try {
+          return await captureFrom(ev.target, f);
+        } finally {
+          capturing = false;
+        }
       });
     });
+    /** Send the capture form's observation, or keep it on the device when there is no connection. */
+    async function captureFrom(form, f) {
+      const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
+      const area = wantsArea ? await roughPosition() : null;
+      const queued = await sendCapture({
+        note: f.get("note"),
+        placeLabel: f.get("placeLabel"),
+        placeClass: f.get("placeClass"),
+        mediaKind: "note",
+        category: f.get("category"),
+        ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
+        ...(tags.length ? { tags } : {}),
+        ...factsIfAny(captureFacts.read()),
+        ...(area ? { area } : {}),
+        clientRef: newRef(),
+        observedAt: new Date().toISOString(),
+      });
+      form.reset();
+      showCaptureFacts();
+      if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
+    }
 
     $("capture-form").elements.category.addEventListener("change", showCaptureFacts);
     $("template-save").addEventListener("click", () => {
@@ -1171,29 +1231,42 @@
       });
     });
 
+    // Posting holds the reward in escrow, so a second tap while the first post is under way is ignored
+    // rather than posting (and paying for) the mission twice.
+    let posting = false;
     $("mission-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (posting) return;
+      posting = true;
       const f = new FormData(ev.target);
       act(t("Post mission"), async () => {
-        const days = f.get("deadlineDays");
-        const questions = parseQuestions(f.get("questions"));
-        const copies = Number(f.get("copies") || 1);
-        const every = f.get("everyDays");
-        const area = f.get("missionArea") ? await roughPosition() : null;
-        await api("/v1/missions", {
-          title: f.get("title"),
-          brief: f.get("brief"),
-          rewardCredits: Number(f.get("rewardCredits")),
-          placeClass: f.get("placeClass"),
-          ...(days ? { deadlineDays: Number(days) } : {}),
-          ...(questions.length ? { questions } : {}),
-          ...(copies > 1 ? { copies } : {}),
-          ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
-          ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
-        });
-        ev.target.reset();
+        try {
+          return await postMissionFrom(ev.target, f);
+        } finally {
+          posting = false;
+        }
       });
     });
+    /** Post the mission in the form: one copy, several copies or a repeating one. */
+    async function postMissionFrom(form, f) {
+      const days = f.get("deadlineDays");
+      const questions = parseQuestions(f.get("questions"));
+      const copies = Number(f.get("copies") || 1);
+      const every = f.get("everyDays");
+      const area = f.get("missionArea") ? await roughPosition() : null;
+      await api("/v1/missions", {
+        title: f.get("title"),
+        brief: f.get("brief"),
+        rewardCredits: Number(f.get("rewardCredits")),
+        placeClass: f.get("placeClass"),
+        ...(days ? { deadlineDays: Number(days) } : {}),
+        ...(questions.length ? { questions } : {}),
+        ...(copies > 1 ? { copies } : {}),
+        ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
+        ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
+      });
+      form.reset();
+    }
 
     $("missions-near").addEventListener("change", (ev) => {
       if (!ev.target.checked) {

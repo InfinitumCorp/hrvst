@@ -101,3 +101,26 @@ test("POST /v1/missions with everyDays and times, and POST /v1/recurrences/:id/s
     await new Promise((r) => server.close(r));
   }
 });
+
+test("the same packet sent to the next round is not charged to the buyer a second time", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 1000, "top up");
+  const now = Date.now();
+  const { mission: first } = s.postRecurring(ask, 7, 3, now);
+  const cap = s.capture({ owner: "cid:field", note: "Eight people waiting at the tills.", placeLabel: "Shop", placeClass: "retail" });
+  const packet = s.refine(cap.id, false, "cid:field").packet!;
+  s.decide(packet.id, "keep", undefined, "cid:field");
+  s.claimMission(first.id, "cid:field");
+  s.submitMission(first.id, packet.id, "cid:field");
+  s.acceptMission(first.id, "cid:buyer");
+
+  s.sweep(now + 7 * DAY + 1000);
+  const paid = s.balance("cid:buyer"); // after the next round's reward is held in escrow
+  const second = [...s.missions.values()].find((m) => m.series?.index === 2)!;
+  s.claimMission(second.id, "cid:field");
+  s.submitMission(second.id, packet.id, "cid:field");
+  assert.throws(() => s.acceptMission(second.id, "cid:buyer"), (e: Error & { status?: number }) => /already hold this observation/.test(e.message) && e.status === 409);
+  assert.equal(s.balance("cid:buyer"), paid, "nothing more was charged");
+  assert.equal(s.grants.filter((g) => g.packetId === packet.id).length, 1, "no second licence for the same packet");
+  assert.equal(s.rejectMission(second.id, "cid:buyer").status, "open", "the buyer turns it down and the round reopens");
+});

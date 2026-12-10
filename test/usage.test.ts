@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
-import { checkApp, cleanProps, UsageLedger, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
+import { checkApp, cleanProps, UsageLedger, USAGE_APPS_PER_PERSON, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
 import { createHrvstServer } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
@@ -53,6 +53,9 @@ test("properties that could identify or locate someone are dropped", () => {
     { screen: "inbox", count: 3.142, dark_mode: true },
   );
   assert.equal(cleanProps({ email: "x" }), undefined);
+  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile"]) {
+    assert.equal(cleanProps({ [key]: "x" }), undefined, key);
+  }
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(cleanProps(many)!).length, 8);
@@ -123,10 +126,14 @@ test("a summary becomes a packet in the person's own silo, then sells like any o
   assert.match(packet.observation, /^App usage for cumulus-notes over 14 days: active on 1 of them, 1 session,/);
   assert.doesNotMatch(packet.observation, /@|cid:/);
   assert.equal(s.verifyChain().ok, true);
+  assert.equal(s.packageUsage("cid:ada", "cumulus-notes").packet.id, packet.id, "the same figures again give back the same packet");
+  assert.equal([...s.packets.values()].filter((p) => p.owner === "cid:ada").length, 1, "never a second copy to sell");
 
   s.decide(packet.id, "list", 40, "cid:ada");
   s.license(packet.id, "cid:buyer");
   assert.equal(s.balance("cid:ada"), 34, "the contributor gets 85%");
+  s.usage.record("cid:ada", "cumulus-notes", [{ name: "export" }]);
+  assert.notEqual(s.packageUsage("cid:ada", "cumulus-notes").packet.id, packet.id, "new usage makes a new packet");
 });
 
 test("usage is saved, exported and erased with the rest of a person's data", () => {
@@ -212,4 +219,28 @@ test("the summary does not reveal times of day beyond the minute or anything fro
   u.record("cid:ada", "cumulus-notes", [{ name: "note.edit", props: { screen: "secret-project" } }], now);
   const text = JSON.stringify(u.summarise("cid:ada", "cumulus-notes", 7, now + MIN));
   assert.doesNotMatch(text, /secret-project/);
+});
+
+test("a late batch from an offline device is kept in time order, and a refused batch creates no record", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  u.record("cid:ada", "cumulus-notes", [{ name: "today", at: "2026-11-28T11:00:00Z" }], now);
+  u.record("cid:ada", "cumulus-notes", [{ name: "two-days-ago", at: "2026-11-26T09:00:00Z" }, { name: "yesterday", at: "2026-11-27T09:00:00Z" }], now);
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["two-days-ago", "yesterday", "today"]);
+  const app = u.overview("cid:ada").apps[0]!;
+  assert.equal(app.firstAt, "2026-11-26T09:00:00.000Z");
+  assert.equal(app.lastAt, "2026-11-28T11:00:00.000Z");
+
+  assert.throws(() => u.record("cid:bob", "cumulus-notes", "not a list", now), /list/);
+  assert.equal(u.hasConsent("cid:bob", "cumulus-notes"), false, "nothing is created for a refused batch");
+});
+
+test("one person's collection records are capped, so made-up app ids cannot grow the store without end", () => {
+  const u = new UsageLedger();
+  for (let i = 0; i < USAGE_APPS_PER_PERSON; i++) u.record("cid:a", `app-${i}`, [{ name: "open" }]);
+  assert.throws(() => u.record("cid:a", "app-extra", [{ name: "open" }]), /at most 100 apps/);
+  assert.equal(u.consents("cid:a").length, USAGE_APPS_PER_PERSON);
+  assert.equal(u.events("cid:a", "app-extra").length, 0, "nothing kept for the refused app");
+  assert.equal(u.record("cid:a", "app-0", [{ name: "open" }]).accepted, 1, "apps already collected for still work");
+  assert.equal(u.record("cid:b", "app-extra", [{ name: "open" }]).accepted, 1, "the cap is per person");
 });

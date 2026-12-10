@@ -27,7 +27,10 @@ document touches disk:
   plaintext: the proof chain, market listings, exports, erasure and privacy filter are untouched.
 - On disk, non-sensitive structure stays plaintext **by design**: place labels, place classes,
   categories, tags, severities, statuses, prices, credit ledger entries, activity lines, grant
-  metadata. These are what makes the market searchable; sealing them would break search.
+  metadata, checklist answers (`facts`, already through the privacy filter; barcodes included),
+  the coarse area (snapped to about 1 km), `observedAt`, follow-up links, and missions' titles,
+  briefs and questions. These are what makes the market searchable; sealing them would break search.
+  What is sealed: capture notes, packet observations, photos, mission answers and usage events.
 
 ## Master key
 
@@ -50,6 +53,11 @@ and are sealed by the next successful `save()` — migration happens through nor
 field family at a time, nothing all-or-nothing. The reverse also works while a file still has no
 sealed values. Sealed values never get wrapped twice (sealing works from plaintext copies only).
 
+Without a key, a plaintext value that itself begins with `inf5:` or `inf5~` (a note typed that
+way) is written as `inf5~` + the value, so it is never mistaken for a sealed value on load; the
+prefix is removed when the file is read. A file written before this escape existed that holds such
+a note in plaintext will still not load under the old rule; edit that note in the file by hand.
+
 ## GCM here, XTS deliberately not
 
 The reference library provides AES-256-XTS+HMAC for files, volumes and local databases with
@@ -67,7 +75,7 @@ only capture templates, the offline queue and the Cumulus ID token in localStora
 - **Browser storage** on the contributor's device: capture templates, the offline send queue
   (localStorage) and the Cumulus ID token (sessionStorage). Device security is the device's job.
 - **Deliberately searchable fields** (listed above): place labels, tags, categories, statuses,
-  ledger reasons, activity titles. They are visible in the data file in plaintext. Anyone who can
+  ledger reasons, activity titles, checklist answers, coarse areas, mission titles and briefs. They are visible in the data file in plaintext. Anyone who can
   read the file learns *what kind* of observations exist, though not their text content.
 - **Derived hashes**: capture `rawDigest` and packet proof-chain hashes are SHA-256 over plaintext
   fields and stay as they are — they are the integrity feature, never committed elsewhere, and do

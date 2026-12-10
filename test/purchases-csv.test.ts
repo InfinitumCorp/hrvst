@@ -12,7 +12,9 @@ test("cells are quoted when needed and never run as spreadsheet formulas", () =>
   for (const risky of ["=HYPERLINK(\"x\")", "+1+1", "-2", "@SUM(A1)"]) assert.equal(csvCell(risky).replace(/^"/, "")[0], "'", risky);
   assert.equal(csvCell(undefined), "");
   assert.equal(csvCell(false), "false");
-  assert.equal(csvCell(-3), "'-3", "a negative number is a formula start too");
+  assert.equal(csvCell(-3), "-3", "a real negative number stays a number (western longitude, frost)");
+  assert.equal(csvCell(-73.98), "-73.98");
+  assert.equal(csvCell("-3"), "'-3", "the same characters typed as text are still guarded");
 });
 
 test("one row per licence, with checklist answers as fact columns", () => {
@@ -55,4 +57,32 @@ test("GET /v1/grants/export.csv answers text/csv with a BOM for the signed-in li
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("purchasesFor walks the proof chain once, and each purchase matches its single delivery", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:bob", 5000, "top up");
+  for (let i = 0; i < 30; i++) {
+    const cap = s.capture({ owner: "cid:ann", note: `Queue at till ${i}, a few people.`, placeLabel: "Shop", placeClass: "retail", category: "queue", facts: { people: i } });
+    const p = s.refine(cap.id, false, "cid:ann").packet!;
+    s.decide(p.id, "list", 10, "cid:ann");
+    s.license(p.id, "cid:bob");
+  }
+  const walks = { n: 0 };
+  const proto = Object.getPrototypeOf(s) as { walkChain: () => unknown };
+  const original = proto.walkChain;
+  (s as unknown as { walkChain: () => unknown }).walkChain = function (this: unknown) {
+    walks.n++;
+    return original.call(this);
+  };
+  let finds = 0;
+  const find = s.grants.find.bind(s.grants);
+  s.grants.find = ((...args: Parameters<typeof find>) => (finds++, find(...args))) as typeof s.grants.find;
+  const all = s.purchasesFor("cid:bob");
+  assert.equal(finds, 0, "each grant is used as found, not searched for again among all grants");
+  s.grants.find = find as typeof s.grants.find;
+  assert.equal(walks.n, 1);
+  assert.equal(all.length, 30);
+  assert.ok(all.every((d) => d.check === "verified"));
+  assert.deepEqual(all[7], s.delivery(all[7]!.grant.id, "cid:bob"));
 });

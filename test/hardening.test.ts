@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { getBackend } from "../src/domain.ts";
-import { createHrvstServer, createRateLimiter } from "../src/server.ts";
+import { createHrvstServer, createRateLimiter, rateFromEnv } from "../src/server.ts";
+import { request } from "node:http";
 import { createCidVerifier } from "../src/cid.ts";
 
 test("the rate limiter counts reads and writes separately and resets each minute", () => {
@@ -81,4 +82,133 @@ test("an unexpected failure is a plain 500 that does not reveal internals", asyn
     store.file = before;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a rate from the environment must be a whole number; anything else keeps the default", () => {
+  const quiet = console.error;
+  console.error = () => {};
+  try {
+    assert.equal(rateFromEnv(undefined, 60), 60);
+    assert.equal(rateFromEnv("", 60), 60);
+    assert.equal(rateFromEnv("  ", 60), 60);
+    assert.equal(rateFromEnv("0", 60), 0, "0 turns the limit off on purpose");
+    assert.equal(rateFromEnv("25", 60), 25);
+    assert.equal(rateFromEnv("abc", 60), 60, "a typo never turns the limit off");
+    assert.equal(rateFromEnv("-5", 60), 60);
+    assert.equal(rateFromEnv("2.5", 60), 60);
+  } finally {
+    console.error = quiet;
+  }
+});
+
+test("a request path that is not a valid URL gets a 400 and the server keeps running", async () => {
+  await withServer(async (base) => {
+    const { hostname, port } = new URL(base);
+    const status = await new Promise<number>((resolve, reject) => {
+      const req = request({ hostname, port, path: "//", method: "GET" }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    assert.equal(status, 400);
+    const after = await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer t-ada" } });
+    assert.equal(after.status, 200, "the server still answers afterwards");
+  });
+});
+
+test("closing the server stops its sweep and prune timers", async () => {
+  const started: unknown[] = [];
+  const stopped: unknown[] = [];
+  const realSet = globalThis.setInterval;
+  const realClear = globalThis.clearInterval;
+  globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+    const handle = realSet(...args);
+    started.push(handle);
+    return handle;
+  }) as typeof setInterval;
+  globalThis.clearInterval = ((handle: Parameters<typeof clearInterval>[0]) => {
+    stopped.push(handle);
+    realClear(handle);
+  }) as typeof clearInterval;
+  try {
+    const server = createHrvstServer("svc", async () => null);
+    assert.equal(started.length, 2, "a sweep timer and a prune timer");
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    await new Promise((r) => server.close(r));
+    for (const handle of started) assert.ok(stopped.includes(handle), "each timer is stopped once the server closes");
+  } finally {
+    globalThis.setInterval = realSet;
+    globalThis.clearInterval = realClear;
+  }
+});
+
+test("an oversized body to the @conjure, @scalvs and @search routes is a 413, not an internal error", async () => {
+  await withServer(async (base) => {
+    const big = JSON.stringify({ text: "x".repeat(70 * 1024) });
+    for (const path of ["/v1/conjure", "/v1/openclaw", "/v1/search"]) {
+      const res = await fetch(`${base}${path}?owner=cid:ada`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: big });
+      assert.equal(res.status, 413, path);
+      assert.deepEqual(await res.json(), { error: "body too large" }, path);
+    }
+  });
+});
+
+test("rate limiter: past 50,000 live windows, new people do not each rescan them all; old ones are still swept", () => {
+  let t = 0;
+  const allow = createRateLimiter(1, 1, () => t);
+  for (let i = 0; i < 50_001; i++) allow(`cid:old${i}`, false);
+  t = 1_000;
+  const started = performance.now();
+  for (let i = 0; i < 5_000; i++) assert.equal(allow(`cid:new${i}`, false), true);
+  assert.ok(performance.now() - started < 1_000, `took ${Math.round(performance.now() - started)} ms`);
+  assert.equal(allow("cid:new0", false), false, "the read limit still holds");
+  assert.equal(allow("cid:old0", false), false, "a live window still counts");
+  t = 61_000;
+  assert.equal(allow("cid:old1", false), true, "an expired window starts afresh");
+});
+
+test("a top-up with a payment ref is credited once, even when the settlement service retries", async () => {
+  const { HrvstBackend } = await import("../src/domain.ts");
+  const s = new HrvstBackend();
+  assert.equal(s.topUp("cid:pay", 50, "invoice 7", "pi_7"), 50);
+  assert.equal(s.topUp("cid:pay", 50, "invoice 7", "pi_7"), 50, "the retry is not credited again");
+  assert.equal(s.topUp("cid:other", 50, "invoice 7", "pi_7"), 50, "a ref is per account");
+  assert.equal(s.topUp("cid:pay", 50, "invoice 8", "pi_8"), 100, "another payment is credited");
+  assert.equal(s.topUp("cid:pay", 5, "manual"), 105, "no ref: every call is credited, as before");
+  assert.equal(s.topUp("cid:pay", 5, "manual"), 110);
+  assert.throws(() => s.topUp("cid:pay", 5, "bad", "has space"), /ref must be/);
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(reloaded.topUp("cid:pay", 50, "invoice 7", "pi_7"), 110, "the ref survives a restart");
+  // A reason that merely looks like a ref does not mark that ref as used, before or after a restart.
+  s.topUp("cid:pay", 1, "promo [ref pi_9]");
+  const again = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(again.topUp("cid:pay", 50, "invoice 9", "pi_9"), 161, "pi_9 was never paid in, so it is credited");
+
+  await withServer(async (base) => {
+    const post = (body: unknown) => fetch(`${base}/v1/credits`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+    const account = `cid:topup-${Date.now()}`;
+    const first = await post({ account, credits: 30, reason: "invoice 9", ref: "inv-9" });
+    assert.deepEqual(await first.json(), { account, balance: 30 });
+    const again = await post({ account, credits: 30, reason: "invoice 9", ref: "inv-9" });
+    assert.deepEqual(await again.json(), { account, balance: 30, duplicate: true });
+    assert.equal((await post({ account, credits: 30, reason: "x", ref: { a: 1 } })).status, 400);
+    assert.equal((await post({ account, credits: 30, reason: "x", ref: "no spaces allowed" })).status, 400);
+  });
+});
+
+test("a service cannot act as HRVST's own escrow or platform account, nor as a non-text owner", async () => {
+  await withServer(async (base) => {
+    const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+    const mission = { title: "Queue", brief: "How long?", rewardCredits: 1, placeClass: "retail" };
+    assert.equal((await post("/v1/missions", { ...mission, buyer: "escrow" })).status, 403, "would spend every buyer's held rewards");
+    assert.equal((await post("/v1/missions", { ...mission, buyer: " platform " })).status, 403);
+    assert.equal((await post("/v1/captures", { owner: "escrow", note: "n", placeLabel: "p", placeClass: "street" })).status, 403);
+    assert.equal((await post("/v1/missions", { ...mission, buyer: { cid: "x" } })).status, 400);
+    const cap = await (await post("/v1/captures", { owner: "cid:seller-esc", note: "Broken bench by the fountain.", placeLabel: "Park", placeClass: "street" })).json();
+    const { packet } = await (await post(`/v1/captures/${cap.id}/refine`, {})).json();
+    assert.equal((await post(`/v1/packets/${packet.id}/decide`, { action: "list", priceCredits: 5 })).status, 200);
+    assert.equal((await post(`/v1/packets/${packet.id}/license`, { licensee: "escrow" })).status, 403, "the escrow pool cannot buy");
+  });
 });

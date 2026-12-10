@@ -33,6 +33,9 @@ test("answers must fit their questions, and text answers are privacy-filtered", 
   assert.throws(() => answersFor(qs, { q1: true, q3: "gravel" }), /please answer: How many steps/);
   assert.throws(() => answersFor(qs, { q1: "yes", q2: 1, q3: "gravel" }), /answer yes or no/);
   assert.throws(() => answersFor(qs, { q1: true, q2: "lots", q3: "gravel" }), /answer with a number/);
+  for (const notANumber of [true, "  ", [], [7], {}]) {
+    assert.throws(() => answersFor(qs, { q1: true, q2: notANumber, q3: "gravel" }), /answer with a number/, `${JSON.stringify(notANumber)} is not a number`);
+  }
   assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: "marble" }), /pick one of the options/);
   assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: "gravel", q9: 1 }), /there is no question q9/);
   assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: "gravel", q4: "x".repeat(301) }), /too long/);

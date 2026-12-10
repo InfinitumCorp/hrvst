@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -30,6 +30,26 @@ test("a data file keeps captures, credits and the proof chain across restarts", 
     // The chain continues from the saved tip, not from genesis.
     const next = second.capture({ owner: "cid:field", note: "Second kerb crack nearby.", placeLabel: "Stop 5", placeClass: "street" });
     assert.equal(second.refine(next.id).packet?.previousProof, packet!.proof);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a save that cannot complete throws, leaves no half-written temp file and keeps the old data file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-"));
+  try {
+    const file = join(dir, "hrvst.json");
+    const store = openBackend(file);
+    store.credit("cid:buyer", 40, "top up");
+    store.save();
+    const before = readFileSync(file, "utf8");
+    // A directory where the data file should go: the rename fails.
+    const blocked = join(dir, "blocked");
+    mkdirSync(join(blocked, "inside"), { recursive: true });
+    assert.throws(() => store.save(blocked));
+    assert.deepEqual(readdirSync(dir).filter((n) => n.endsWith(".tmp")), [], "temp file removed");
+    assert.equal(readFileSync(file, "utf8"), before, "the good data file is untouched");
+    assert.equal(openBackend(file).balance("cid:buyer"), 40);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -75,6 +95,13 @@ test("people act only on what they own and see only their own silo", async () =>
     const cap = await (await post("/v1/captures", "t-ada", { note: "Oat milk facings empty in aisle six.", placeLabel: "Aisle 6", placeClass: "retail" })).json();
     const refined = await (await post(`/v1/captures/${cap.id}/refine`, "t-ada")).json();
     assert.equal((await post(`/v1/packets/${refined.packet.id}/decide`, "t-ada", { action: "keep" })).status, 200);
+    for (const priceCredits of [true, [40], null]) {
+      assert.equal((await post(`/v1/packets/${refined.packet.id}/decide`, "t-ada", { action: "list", priceCredits })).status, 400, `price ${JSON.stringify(priceCredits)}`);
+    }
+    for (const rewardCredits of [true, [10]]) {
+      const r = await post("/v1/missions", "t-ada", { title: "Check the shelf", brief: "Is oat milk back?", rewardCredits, placeClass: "retail" });
+      assert.equal(r.status, 400, `reward ${JSON.stringify(rewardCredits)}`);
+    }
     assert.equal((await post(`/v1/missions/${mission.id}/submit`, "t-ada", { packetId: refined.packet.id })).status, 200);
     assert.equal((await post(`/v1/missions/${mission.id}/accept`, "t-ada")).status, 403);
     assert.equal((await post(`/v1/missions/${mission.id}/accept`, "svc")).status, 200);

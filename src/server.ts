@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
-import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
+import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
 import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath } from "./settings.ts";
@@ -66,13 +66,18 @@ function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
  */
 export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now()) {
   const windows = new Map<string, { start: number; reads: number; writes: number }>();
+  // Past 50,000 people, expired windows are swept at most every 10 s, not on every new window.
+  let lastSweep = -Infinity;
   return function allow(key: string, write: boolean): boolean {
     const t = now();
     let w = windows.get(key);
     if (!w || t - w.start >= 60_000) {
       w = { start: t, reads: 0, writes: 0 };
       windows.set(key, w);
-      if (windows.size > 50_000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+      if (windows.size > 50_000 && t - lastSweep >= 10_000) {
+        lastSweep = t;
+        for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+      }
     }
     if (write) {
       if (writes > 0 && w.writes >= writes) return false;
@@ -83,6 +88,17 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
     }
     return true;
   };
+}
+
+/** A rate from the environment: a whole number of 0 or more (0 = off); anything else keeps the default, never "off". */
+export function rateFromEnv(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    console.error(`HRVST: ignoring rate limit "${raw}" (must be a whole number, 0 for off); using ${fallback}`);
+    return fallback;
+  }
+  return value;
 }
 
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
@@ -102,6 +118,42 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new HrvstError("body must be an object");
   return parsed as Record<string, unknown>;
+}
+
+/** The request as a web Request for the shared @conjure / @scalvs / @search routes; an oversized body is a 413, not a 500. */
+async function webRequest(req: IncomingMessage): Promise<Request> {
+  try {
+    return await toWebRequest(req);
+  } catch (error) {
+    if (error instanceof Error && error.message === "body too large") throw new HrvstError("body too large", 413);
+    throw error;
+  }
+}
+
+/**
+ * Where checkout or the billing portal sends the person back: the one asked for, else HRVST_RETURN_URL.
+ * It must be an http(s) URL, and once HRVST_RETURN_URL is set, on that same origin, so a checkout link
+ * cannot be made to land somewhere else after payment.
+ */
+export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
+  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : String(asked);
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new HrvstError("returnUrl is required");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
+  if (configured) {
+    let home: string | undefined;
+    try {
+      home = new URL(configured).origin;
+    } catch {
+      home = undefined;
+    }
+    if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
+  }
+  return raw;
 }
 
 /** Services send HRVST_API_TOKEN; people send their Cumulus ID token and act only as themselves. */
@@ -127,7 +179,13 @@ async function caller(req: IncomingMessage, token: string | undefined, verifyCid
 
 /** The owner a call acts for: a person is always their own CID; a service names one. */
 function ownerFor(who: Caller, asked: unknown): string {
-  if (who.kind === "service") return String(asked ?? "");
+  if (who.kind === "service") {
+    if (asked !== undefined && asked !== null && typeof asked !== "string") throw new HrvstError("owner must be a Cumulus ID");
+    const named = (asked ?? "").trim();
+    // HRVST's own books are not people: acting as one would spend the rewards held for every other buyer.
+    if (named === ESCROW || named === "platform") throw new HrvstError("that account is HRVST's own and cannot act", 403);
+    return named;
+  }
   if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
   return who.profile.cid;
 }
@@ -176,11 +234,20 @@ function marketFilter(params: URLSearchParams): MarketFilter {
   };
 }
 
+/** A text field from a request body: text or a number as given, missing or null as "", anything else a 400. */
+function text(body: Record<string, unknown>, key: string): string {
+  const v = body[key];
+  if (v === undefined || v === null) return "";
+  if (typeof v === "string") return v;
+  if (typeof v === "number" && Number.isFinite(v)) return String(v);
+  throw new HrvstError(`${key} must be text`);
+}
+
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
   if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
-  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = Number(body.severity);
+  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
     out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
@@ -283,12 +350,16 @@ export function createHrvstServer(
     }
   }, 60 * 60_000);
   pruner.unref();
-  const allow = createRateLimiter(
-    Number(process.env.HRVST_RATE_READS ?? 300),
-    Number(process.env.HRVST_RATE_WRITES ?? 60),
-  );
-  return createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", "http://localhost");
+  const allow = createRateLimiter(rateFromEnv(process.env.HRVST_RATE_READS, 300), rateFromEnv(process.env.HRVST_RATE_WRITES, 60));
+  const server = createServer(async (req, res) => {
+    // A path such as "//" is not a valid URL; parsing it outside the try would reject the
+    // handler and take the whole process down.
+    let url: URL;
+    try {
+      url = new URL(req.url ?? "/", "http://localhost");
+    } catch {
+      return json(res, 400, { error: "bad request path" });
+    }
     const parts = url.pathname.split("/").filter(Boolean);
     try {
       let routingNote: string | undefined;
@@ -337,19 +408,19 @@ export function createHrvstServer(
 
       if (resource === "conjure") {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await conjure(await toWebRequest(req), { user: owner || null });
+        const handled = await conjure(await webRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
       if (resource === "openclaw" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await openclaw(await toWebRequest(req), { user: owner || null });
+        const handled = await openclaw(await webRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
       if (resource === "search" && !id) {
         const owner = ownerFor(who, url.searchParams.get("owner") ?? "");
-        const handled = await search(await toWebRequest(req), { user: owner || null });
+        const handled = await search(await webRequest(req), { user: owner || null });
         if (handled) return void (await sendWebResponse(res, handled));
       }
 
@@ -365,12 +436,16 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = String(body.returnUrl ?? process.env.HRVST_RETURN_URL ?? "");
-          if (!/^https?:\/\//.test(returnUrl)) throw new HrvstError("returnUrl is required");
+          const returnUrl = billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL);
           if (action === "checkout") {
-            const planId = String(body.planId ?? "");
-            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, body.orgName as string | undefined));
-            return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
+            const planId = text(body, "planId");
+            if (planId === BUYER_PLAN) {
+              // Passed on to the revenue Worker, so only a short name goes, never whatever JSON was sent.
+              const orgName = body.orgName === undefined || body.orgName === null ? "" : body.orgName;
+              if (typeof orgName !== "string" || orgName.trim().length > 120) throw new HrvstError("orgName must be text of at most 120 characters");
+              return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, orgName.trim() || undefined));
+            }
+            return json(res, 200, { status: "checkout", url: (await revenue.checkout(cidToken, planId, returnUrl)).url });
           }
           if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));
         }
@@ -424,7 +499,7 @@ export function createHrvstServer(
       if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return saved(200, store.askFollowUp(id, actor));
       if (resource === "packets" && id && action === "remind" && req.method === "POST") {
         const body = await readBody(req);
-        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
+        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : numberFrom(body.days);
         return saved(200, store.remindMe(id, days, actor));
       }
 
@@ -486,7 +561,7 @@ export function createHrvstServer(
         if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
         if (action && parts[4] === "buy" && req.method === "POST") {
           const body = await readBody(req);
-          const buyDays = body.days === undefined ? 14 : Number(body.days);
+          const buyDays = body.days === undefined ? 14 : numberFrom(body.days);
           return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
         }
         throw new HrvstError("not found", 404);
@@ -516,7 +591,7 @@ export function createHrvstServer(
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);
-          const days = body.days === undefined ? 14 : Number(body.days);
+          const days = body.days === undefined ? 14 : numberFrom(body.days);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
           return saved(201, store.packageUsage(actor, checkApp(body.app), days));
         }
@@ -527,8 +602,8 @@ export function createHrvstServer(
         const body = await readBody(req);
         const { capture, created } = store.submitCapture({
           owner: ownerFor(who, body.owner),
-          note: String(body.note ?? ""),
-          placeLabel: String(body.placeLabel ?? ""),
+          note: text(body, "note"),
+          placeLabel: text(body, "placeLabel"),
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
@@ -548,7 +623,7 @@ export function createHrvstServer(
       // A later look at one of the person's own packets: what changed, and what they see now.
       if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
         const body = await readBody(req);
-        const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
+        const capture = store.followUp(id, { note: text(body, "note"), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
         return saved(201, capture);
       }
 
@@ -558,7 +633,7 @@ export function createHrvstServer(
         if (decision !== "keep" && decision !== "list" && decision !== "delete") {
           throw new HrvstError("action must be keep, list, or delete");
         }
-        const price = body.priceCredits === undefined ? undefined : Number(body.priceCredits);
+        const price = body.priceCredits === undefined ? undefined : numberFrom(body.priceCredits);
         return saved(200, store.decide(id, decision, price, actor));
       }
 
@@ -573,29 +648,48 @@ export function createHrvstServer(
 
       if (resource === "missions" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : Number(body.copies);
+        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : numberFrom(body.copies);
         const input = {
           buyer: ownerFor(who, body.buyer),
-          title: String(body.title ?? ""),
-          brief: String(body.brief ?? ""),
-          rewardCredits: Number(body.rewardCredits),
+          title: text(body, "title"),
+          brief: text(body, "brief"),
+          rewardCredits: numberFrom(body.rewardCredits),
           placeClass: place(body.placeClass),
-          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
+          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : numberFrom(body.deadlineDays),
           questions: body.questions,
           ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
-          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
+          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: numberFrom(body.withinKm) }),
         };
         const blank = (v: unknown) => v === undefined || v === null || v === "";
+        // With clientRef, the same request sent again (a reply lost on the way back) gets what was posted
+        // the first time, with 200, and nothing is escrowed twice.
+        const clientRef = blank(body.clientRef) ? undefined : text(body, "clientRef");
+        if (clientRef !== undefined && !MISSION_REF.test(clientRef)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+        const reply = (status: number, first: Mission) => {
+          if (first.series) {
+            return saved(status, { recurrence: store.recurrences.get(first.series.id), mission: store.missionFor(first, actor) });
+          }
+          if (first.batch) {
+            const missions = [...store.missions.values()].filter((m) => m.batch?.id === first.batch!.id).sort((a, b) => a.batch!.index - b.batch!.index);
+            return saved(status, { batch: first.batch.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+          }
+          return saved(status, store.missionFor(first, actor));
+        };
+        const earlier = clientRef === undefined ? undefined : store.missionPostedWith(input.buyer.trim(), clientRef);
+        if (earlier) return reply(200, earlier);
+        let first: Mission;
         // A repeating mission comes back as { recurrence, mission }: the first occurrence is posted now.
         if (!blank(body.everyDays) || !blank(body.times)) {
           if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
-          const { recurrence, mission } = store.postRecurring(input, Number(body.everyDays), Number(body.times));
-          return saved(201, { recurrence, mission: store.missionFor(mission, actor) });
+          first = store.postRecurring(input, numberFrom(body.everyDays), numberFrom(body.times)).mission;
+        } else if (copies === 1) {
+          first = store.postMission(input);
+        } else {
+          // Several copies come back as { batch, missions }; one stays the mission itself, as before.
+          first = store.postMissionBatch(input, copies)[0]!;
         }
-        // Several copies come back as { batch, missions }; one stays the mission itself, as before.
-        if (copies === 1) return saved(201, store.missionFor(store.postMission(input), actor));
-        const missions = store.postMissionBatch(input, copies);
-        return saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+        if (clientRef !== undefined) store.tagMissionRef(first, clientRef);
+        return reply(201, first);
       }
 
       if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return saved(200, store.stopRecurring(id, actor));
@@ -605,7 +699,7 @@ export function createHrvstServer(
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
         if (action === "claim") return saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
-        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
+        if (action === "submit") return saved(200, store.missionFor(store.submitMission(id, text(body, "packetId"), actor, body.answers), actor));
         if (action === "accept") return saved(200, store.missionFor(store.acceptMission(id, actor), actor));
         if (action === "cancel") return saved(200, store.missionFor(store.cancelMission(id, actor), actor));
         if (action === "release") return saved(200, store.missionFor(store.releaseMission(id, actor), actor));
@@ -616,7 +710,7 @@ export function createHrvstServer(
       if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const scoreId = body.architectScoreId === undefined ? undefined : String(body.architectScoreId);
+        const scoreId = body.architectScoreId === undefined ? undefined : text(body, "architectScoreId");
         return saved(200, store.markDelivered(id, scoreId));
       }
 
@@ -624,18 +718,31 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(String(body.account ?? ""), Number(body.credits), String(body.reason ?? ""));
-        return saved(200, { account: String(body.account).trim(), balance });
+        const ref = body.ref === undefined || body.ref === null || body.ref === "" ? undefined : text(body, "ref");
+        const duplicate = ref !== undefined && store.topUpSeen(text(body, "account"), ref);
+        const balance = store.topUp(text(body, "account"), numberFrom(body.credits), text(body, "reason"), ref);
+        return saved(200, { account: text(body, "account").trim(), balance, ...(duplicate ? { duplicate: true } : {}) });
       }
 
       throw new HrvstError("not found", 404);
     } catch (error) {
+      // A reply already under way (a streamed answer that failed part way) cannot get a new status.
+      if (res.headersSent) {
+        console.error(`HRVST ${req.method} ${url.pathname} failed after the reply started:`, error);
+        return void res.destroy();
+      }
       if (error instanceof HrvstError) return json(res, error.status, { error: error.message });
       // Never send internal details (paths, stack traces) to the caller.
       console.error(`HRVST ${req.method} ${url.pathname} failed:`, error);
       json(res, 500, { error: "internal error" });
     }
   });
+  // A closed server stops its background work, so a host (or a test) that closes it leaves nothing running.
+  server.on("close", () => {
+    clearInterval(sweeper);
+    clearInterval(pruner);
+  });
+  return server;
 }
 
 const self = process.argv[1] ?? "";
@@ -651,7 +758,18 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   }
   if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
-  const port = Number(process.env.PORT ?? 7340);
+  const port = Number(process.env.PORT || 7340);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    console.error(`HRVST: PORT must be a whole number from 0 to 65535, not "${process.env.PORT}"`);
+    process.exit(1);
+  }
+  if (!process.env.HRVST_API_TOKEN) {
+    // Without a service token, a call with no Authorization header acts as a service (see caller()).
+    console.error(
+      "HRVST warning: HRVST_API_TOKEN is not set, so anyone who can reach this port acts as a service " +
+        "(top-ups, any owner). Set it before the server is reachable by anyone else.",
+    );
+  }
   const server = createHrvstServer();
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);
@@ -659,13 +777,22 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   // Stop taking requests, write the store one last time, then exit.
   const stop = (signal: string) => {
     console.log(`HRVST stopping (${signal})`);
-    server.close();
-    try {
-      getBackend().save();
-    } catch (error) {
-      console.error("HRVST final save failed:", error);
-      process.exitCode = 1;
-    }
+    const finalSave = () => {
+      try {
+        getBackend().save();
+      } catch (error) {
+        console.error("HRVST final save failed:", error);
+        process.exitCode = 1;
+      }
+    };
+    // Save now, and once more after requests already under way have finished, so a change
+    // that lands during shutdown is not lost.
+    finalSave();
+    server.close(() => {
+      finalSave();
+      process.exit();
+    });
+    server.closeIdleConnections();
     setTimeout(() => process.exit(), 2_000).unref();
   };
   process.once("SIGTERM", () => stop("SIGTERM"));

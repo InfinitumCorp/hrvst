@@ -7,7 +7,7 @@ import { createHrvstServer } from "../src/server.ts";
 test("an area is snapped to the 0.01-degree grid and checked", () => {
   assert.deepEqual(coarseArea(55.751244, 37.618423), { lat: 55.75, lon: 37.62 });
   assert.deepEqual(coarseArea("-33.86785", "151.20732"), { lat: -33.87, lon: 151.21 });
-  for (const [lat, lon] of [[91, 0], [0, 181], ["x", 1], [NaN, 2], [undefined, 3]]) {
+  for (const [lat, lon] of [[91, 0], [0, 181], ["x", 1], [NaN, 2], [undefined, 3], [null, null], ["", ""], [true, 1], [[], 4], [5, " "]]) {
     assert.throws(() => coarseArea(lat, lon), /latitude from -90 to 90/);
   }
   const km = distanceKm({ lat: 55.75, lon: 37.62 }, { lat: 59.94, lon: 30.31 });

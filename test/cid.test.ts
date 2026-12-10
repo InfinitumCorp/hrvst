@@ -45,3 +45,54 @@ test("people sign in with Cumulus ID and act only as themselves; services keep t
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("a rejected token is remembered briefly, an outage is not, and parallel checks ask once", async () => {
+  let t = 0;
+  let calls = 0;
+  let down = false;
+  const verify = createCidVerifier(
+    "https://id.example",
+    async (u, i) => {
+      calls++;
+      if (down) return new Response("busy", { status: 503 });
+      return fakeIssuer(u, i);
+    },
+    () => t,
+  );
+  assert.equal(await verify("nope"), null);
+  assert.equal(await verify("nope"), null);
+  assert.equal(calls, 1, "a 401 is not asked again at once");
+  t = 16_000;
+  assert.equal(await verify("nope"), null);
+  assert.equal(calls, 2, "after a short while the issuer is asked again");
+
+  down = true;
+  assert.equal(await verify("cid-token-ada"), null);
+  down = false;
+  assert.deepEqual((await verify("cid-token-ada"))?.cid, "cid:ada", "an outage is not remembered");
+  assert.equal(calls, 4);
+
+  t = 200_000;
+  const all = await Promise.all([verify("cid-token-ada"), verify("cid-token-ada"), verify("cid-token-ada")]);
+  assert.ok(all.every((p) => p?.cid === "cid:ada"));
+  assert.equal(calls, 5, "three parallel checks of one token make one call");
+});
+
+test("a flood of made-up tokens does not push a signed-in person out of the cache", async () => {
+  let calls = 0;
+  const verify = createCidVerifier("https://id.example", async (u, i) => (calls++, fakeIssuer(u, i)));
+  assert.equal((await verify("cid-token-ada"))?.cid, "cid:ada");
+  for (let i = 0; i < 999; i++) await verify(`made-up-${i}`);
+  await verify("cid-token-ada");
+  for (let i = 999; i < 1500; i++) await verify(`made-up-${i}`);
+  const before = calls;
+  assert.equal((await verify("cid-token-ada"))?.cid, "cid:ada");
+  assert.equal(calls, before, "still cached: the made-up tokens pushed out only ones not used since");
+});
+
+test("only text is taken for a username or email from the issuer", async () => {
+  const verify = createCidVerifier("https://id.example", async () =>
+    new Response(JSON.stringify({ cid: "cid:bo", username: { x: 1 }, email: ["a@b"] }), { status: 200 }),
+  );
+  assert.deepEqual(await verify("tok"), { cid: "cid:bo", username: undefined, email: undefined });
+});
