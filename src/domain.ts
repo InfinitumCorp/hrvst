@@ -1901,6 +1901,8 @@ export class HrvstBackend {
         missionsReleased++;
       }
     }
+    // A follow-up they asked for is no longer awaited: listing one later must not write to their erased feed.
+    for (const grant of this.grants) if (grant.licensee === cid) delete grant.followUpAskedAt;
     this.activity = this.activity.filter((a) => a.account !== cid);
     this.usage.erase(cid);
     return { captures, packets, missionsCancelled, missionsReleased };
