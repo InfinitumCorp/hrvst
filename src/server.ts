@@ -16,7 +16,7 @@ import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/c
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv, chatFromEnv } from "./search/search.mjs";
 import { aiChain } from "./ai/providers.mjs";
-import { createCidVerifier, type CidProfile } from "./cid.ts";
+import { CidUnavailableError, createCidVerifier, type CidProfile } from "./cid.ts";
 import { createWebApp } from "./web-app.ts";
 import { checkApp, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { billingEnabled, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -392,7 +392,15 @@ export function createHrvstServer(
       if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
       if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
-      const who = await caller(req, token, verifyCid);
+      let who: Caller | null;
+      try {
+        who = await caller(req, token, verifyCid);
+      } catch (error) {
+        if (!(error instanceof CidUnavailableError)) throw error;
+        // Not a 401: the app signs the person out on a 401, and the token may well be fine.
+        res.setHeader("retry-after", "30");
+        throw new HrvstError("Cumulus ID could not be reached; try again shortly", 503);
+      }
       if (!who) throw new HrvstError("sign in with Cumulus ID, or send the service token", 401);
       const [, resource, id, action] = parts;
       const actor = actorOf(who);

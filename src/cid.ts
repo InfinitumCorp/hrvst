@@ -14,6 +14,18 @@ export interface CidProfile {
   email?: string;
 }
 
+/**
+ * The issuer could not give an answer (unreachable, timed out, busy, a 5xx, or a reply that is not JSON).
+ * It says nothing about the token, so the caller is told to try again (503), not to sign in again (401):
+ * a 401 makes the app sign the person out, and an issuer blip must not sign everyone out.
+ */
+export class CidUnavailableError extends Error {
+  constructor() {
+    super("Cumulus ID could not be reached");
+    this.name = "CidUnavailableError";
+  }
+}
+
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch, now: () => number = Date.now) {
@@ -32,7 +44,7 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
     }
     cache.set(token, { profile, until: now() + ms });
   };
-  /** The profile behind a Cumulus ID token, or null when the issuer does not accept it. */
+  /** The profile behind a Cumulus ID token, or null when the issuer does not accept it; CidUnavailableError when it cannot say. */
   return function verify(token: string): Promise<CidProfile | null> {
     if (!token || token.length > 8000) return Promise.resolve(null);
     const hit = cache.get(token);
@@ -57,16 +69,23 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
-      return null;
+      throw new CidUnavailableError();
     }
     if (!res.ok) {
       // A clear "no" is remembered briefly so a bad token cannot make every request call the issuer;
-      // an issuer outage (5xx) is not, so people get back in as soon as it recovers.
+      // an issuer outage (5xx, busy) is not, so people get back in as soon as it recovers.
       if (res.status === 401 || res.status === 403) remember(token, null, REJECT_MS);
+      if (res.status >= 500 || res.status === 408 || res.status === 429) throw new CidUnavailableError();
       return null;
     }
-    const body = (await res.json().catch(() => null)) as Partial<CidProfile> | null;
-    if (!body || typeof body.cid !== "string" || !body.cid) return null;
+    let body: Partial<CidProfile> | null;
+    try {
+      body = (await res.json()) as Partial<CidProfile> | null;
+    } catch {
+      // A page that is not JSON (a broken mirror, a captive portal) says nothing about the token.
+      throw new CidUnavailableError();
+    }
+    if (!body || typeof body !== "object" || typeof body.cid !== "string" || !body.cid) return null;
     // Only text is taken from the issuer's answer, so an odd username or email cannot reach the rest of HRVST as an object.
     const text = (v: unknown) => (typeof v === "string" ? v : undefined);
     const profile: CidProfile = { cid: body.cid, username: text(body.username), email: text(body.email) };
