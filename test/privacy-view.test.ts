@@ -32,3 +32,19 @@ test("a person's board never names the other people they deal with", () => {
   assert.equal(s.snapshot().grants[0]!.licensee, "cid:buyer");
   assert.equal(claimed.buyer, "cid:buyer");
 });
+
+test("the place name buyers see on the market is filtered like the note, but gate and road numbers stay", async () => {
+  const { HrvstBackend } = await import("../src/domain.ts");
+  const store = new HrvstBackend();
+  const sell = (placeLabel: string) => {
+    const cap = store.capture({ owner: "cid:p", note: "Stall closed.", placeLabel, placeClass: "street" });
+    const packet = store.refine(cap.id).packet!;
+    store.decide(packet.id, "list", 5);
+    return { cap, packet };
+  };
+  const stall = sell("Ivan's stall +7 912 345-67-89, ivan@mail.ru");
+  assert.equal(stall.packet.placeLabel, "Ivan's stall [phone], [email]");
+  assert.deepEqual([...stall.cap.redactions].sort(), ["email", "phone"]);
+  assert.equal(sell("Gate A12, M25 services").packet.placeLabel, "Gate A12, M25 services");
+  assert.ok(!JSON.stringify(store.market()).includes("912"));
+});

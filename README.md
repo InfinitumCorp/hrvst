@@ -106,7 +106,7 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 
 ## Privacy filter
 
-Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
+Every note, place name, text answer and text fact goes through the privacy filter before it can be sold (number plates are not looked for in place names, where "Gate A12" is ordinary). It replaces:
 
 | What | Becomes |
 |---|---|

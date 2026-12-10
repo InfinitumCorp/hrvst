@@ -199,7 +199,8 @@ function iso(ms = Date.now()): string {
   return new Date(ms).toISOString();
 }
 
-export function privacyFilter(raw: string): { text: string; redactions: string[] } {
+/** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
+export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
   let text = raw;
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
@@ -235,6 +236,7 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
     [/\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
   ];
   for (const [pattern, token, label, check] of rules) {
+    if (!plates && label === "plate-like") continue;
     let hit = false;
     text = text.replace(pattern, (match) => {
       if (check && !check(match)) return match;
@@ -807,8 +809,11 @@ export class HrvstBackend {
       return { capture };
     }
     const filtered = privacyFilter(capture.note);
+    // Every buyer sees the place on the market before paying, so it is filtered like the note.
+    const place = privacyFilter(capture.placeLabel, { plates: false });
     capture.note = filtered.text;
-    capture.redactions = filtered.redactions;
+    capture.placeLabel = place.text.slice(0, LIMITS.label);
+    capture.redactions = [...new Set([...filtered.redactions, ...place.redactions])];
     capture.status = "refined";
     const packet = this.packagePacket(capture);
     if (RESTRICTED.has(capture.placeClass)) packet.permittedUses = [`restricted:${capture.placeClass}`];
