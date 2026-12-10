@@ -150,17 +150,21 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     }
     return data as T;
   }
-  /** Checkout and the portal must answer with a web address to open; anything else is the Worker's fault, not the person's. */
+  /**
+   * Checkout and the portal must answer with a web address to open; anything else is the Worker's fault, not the person's.
+   * The parsed, canonical form is handed on, never the raw text, so a tab, newline or backslash in the reply cannot make
+   * the browser open something other than the http(s) address checked here.
+   */
   async function link(path: string, token: string, body: Record<string, unknown>): Promise<{ url: string }> {
     const { url } = await call<{ url?: unknown }>(path, token, body);
-    let ok = false;
+    let parsed: URL | undefined;
     try {
-      ok = typeof url === "string" && ["https:", "http:"].includes(new URL(url).protocol);
+      parsed = typeof url === "string" ? new URL(url) : undefined;
     } catch {
-      ok = false;
+      parsed = undefined;
     }
-    if (!ok) throw new RevenueError("billing did not return a page to open", 502);
-    return { url: url as string };
+    if (!parsed || !["https:", "http:"].includes(parsed.protocol)) throw new RevenueError("billing did not return a page to open", 502);
+    return { url: parsed.href };
   }
   return {
     base: root,

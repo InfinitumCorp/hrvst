@@ -171,6 +171,9 @@ test("an odd answer from the revenue Worker is a clear 502, never a crash or a p
   }
   answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: "https://checkout.stripe.test/x", status: "paid" }), { status: 200 });
   assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/x" });
+  // The canonical form goes on, so the browser opens the same address that was checked.
+  answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: " https://checkout.stripe.test\\pay/a\tb\n" }), { status: 200 });
+  assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/pay/ab" });
 });
 
 test("a damaged plan in the Worker's catalog is left out instead of breaking the plan card", async () => {
