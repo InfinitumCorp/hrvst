@@ -34,6 +34,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/missions/:id/reject` | buyer turns a submission down; the mission reopens, the reward stays held, and that packet cannot be sent again |
 | POST | `/v1/signals/:id/delivered` | service only: the Architect bridge marks a fault handed over, `{ architectScoreId? }` |
 | POST | `/v1/credits` | service only: issue Harvest Credits after payment, `{ account, credits, reason, ref? }`; with `ref` (the payment's reference, letters, digits, `.` `_` `:` `-`, up to 120) a repeat for the same account is not credited again and answers `duplicate: true` |
+| GET | `/v1/me/statement.csv` | your credit statement as a spreadsheet: every earning, purchase, hold and refund with the balance after it; `from` and `to` (`YYYY-MM-DD`, UTC, both included) narrow the dates. A service adds `?owner=` |
 | GET | `/v1/firm` | the FIRM Suite links (FIRM Wallet, Firmament Network) and settlement status; for a person (or a service with `?owner=`), their Harvest Credits awaiting settlement |
 | GET | `/v1/account/plan` | person only: the plan card, with the HRVST plans, the current plan, and a note after a return from Checkout (`?billing=success|cancelled`) |
 | POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` returns `{ status: "checkout", url }` for Stripe Checkout |

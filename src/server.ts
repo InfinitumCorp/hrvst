@@ -8,7 +8,7 @@ import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, setti
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
-import { purchasesCsv } from "./export-csv.ts";
+import { purchasesCsv, statementCsv } from "./export-csv.ts";
 
 /** A photo comes as base64, a third larger than the file, plus a little JSON. */
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
@@ -46,6 +46,26 @@ const API_HEADERS = {
 function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, API_HEADERS);
   res.end(JSON.stringify(data));
+}
+
+/** A spreadsheet download. The byte-order mark makes spreadsheet programs read Cyrillic text as UTF-8. */
+function csvFile(res: ServerResponse, name: string, csv: string) {
+  res.writeHead(200, {
+    ...API_HEADERS,
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${name}"`,
+  });
+  res.end(`\uFEFF${csv}`);
+}
+
+/** A `from` or `to` day (YYYY-MM-DD, UTC) as the first or last millisecond of it; undefined when not given. */
+function dayBound(params: URLSearchParams, name: "from" | "to"): number | undefined {
+  const raw = params.get(name);
+  if (!raw) return undefined;
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? Date.parse(`${raw}T00:00:00.000Z`) : NaN;
+  // Date.parse rolls 31 February over into March, so the day must read back as written.
+  if (!Number.isFinite(start) || !new Date(start).toISOString().startsWith(raw)) throw new HrvstError(`${name} must be a date like 2026-01-31`);
+  return name === "from" ? start : start + 86_400_000 - 1;
 }
 
 /** A stored photo, as an image. Same no-store rules as the API; never run as anything but an image. */
@@ -486,6 +506,13 @@ export function createHrvstServer(
         res.setHeader("content-disposition", 'attachment; filename="hrvst-export.json"');
         return json(res, 200, store.exportFor(owner));
       }
+      // Your credit statement as a spreadsheet: every earning, purchase, hold and refund, with the balance.
+      if (resource === "me" && id === "statement.csv" && !action && req.method === "GET") {
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined);
+        if (!owner) throw new HrvstError("owner is required");
+        const range = { from: dayBound(url.searchParams, "from"), to: dayBound(url.searchParams, "to") };
+        return csvFile(res, "hrvst-statement.csv", statementCsv(store.ledgerFor(owner), range));
+      }
       if (resource === "me" && id === "erase" && !action && req.method === "POST") {
         const body = await readBody(req);
         if (body.confirm !== "erase") throw new HrvstError('send { "confirm": "erase" } to erase your data');
@@ -512,14 +539,7 @@ export function createHrvstServer(
       if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
         const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
         if (!licensee) throw new HrvstError("licensee is required");
-        const csv = purchasesCsv(store.purchasesFor(licensee));
-        res.writeHead(200, {
-          ...API_HEADERS,
-          "content-type": "text/csv; charset=utf-8",
-          "content-disposition": 'attachment; filename="hrvst-purchases.csv"',
-        });
-        // A byte-order mark so spreadsheet programs read Cyrillic text as UTF-8.
-        return res.end(`﻿${csv}`);
+        return csvFile(res, "hrvst-purchases.csv", purchasesCsv(store.purchasesFor(licensee)));
       }
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));

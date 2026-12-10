@@ -582,6 +582,11 @@ export class HrvstBackend {
     return this.balances.get(account) ?? 0;
   }
 
+  /** One account's credit lines, oldest first. */
+  ledgerFor(account: string): CreditEntry[] {
+    return this.ledger.filter((e) => e.account === account);
+  }
+
   capture(input: {
     owner: string;
     note: string;
