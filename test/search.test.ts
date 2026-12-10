@@ -81,3 +81,53 @@ test("crawler: a robots.txt redirect to a public address is followed and its rul
   assert.equal(await crawl("https://example.com/private/x"), null);
   assert.equal((await crawl("https://example.com/open"))?.title, "t");
 });
+
+test("page text: scripts, comments and chrome go; title and description are read", async () => {
+  const { extractText } = await import("../src/search/search.mjs");
+  const page = extractText(
+    '<html><head><title>Shop &amp; hours</title><meta name="description" content="Open 9 hours"><style>p{}</style></head>' +
+      "<body><!-- note --><nav><a>Menu</a></nav><p>Open daily.</p><script>if (a<b) {}</script><div>Closed Monday.</div><footer>f</footer></body></html>",
+  );
+  assert.deepEqual(page, { title: "Shop & hours", description: "Open 9 hours", text: "Shop & hours Open daily.\nClosed Monday." });
+});
+
+test("page text: a page full of unclosed tags is read in a moment, not minutes", async () => {
+  const { extractText } = await import("../src/search/search.mjs");
+  for (const piece of ["<", "<script ", "<meta ", "<title ", "<main ", "<!--", "<nav>", "</p "]) {
+    const started = performance.now();
+    extractText(piece.repeat(Math.ceil(600_000 / piece.length)));
+    assert.ok(performance.now() - started < 3_000, `${JSON.stringify(piece)} took too long`);
+  }
+});
+
+test("crawler: plain text full of spaces is tidied quickly, and an endless robots.txt is cut off", async () => {
+  const { createCrawler } = await import("../src/search/search.mjs");
+  let served = 0;
+  const endless = new ReadableStream({
+    pull(c) {
+      served += 65_536;
+      c.enqueue(new Uint8Array(65_536).fill(35));
+    },
+  });
+  const fake = (async (url: string | URL | Request) => {
+    if (String(url).endsWith("/robots.txt")) return new Response(endless, { status: 200, headers: { "content-type": "text/plain" } });
+    return new Response(`a  \n${" ".repeat(400_000)}b`, { status: 200, headers: { "content-type": "text/plain" } });
+  }) as typeof fetch;
+  const started = performance.now();
+  const page = await createCrawler({ fetch: fake })("https://example.com/x.txt");
+  assert.ok(page?.text.startsWith("a\n"));
+  assert.ok(served < 1_000_000, "only the start of robots.txt was read");
+  assert.ok(performance.now() - started < 3_000);
+});
+
+test("crawler: a page that sends its headers and then stalls does not hang the search", async () => {
+  const { createCrawler } = await import("../src/search/search.mjs");
+  const stalled = new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode("<title>slow</title>"));
+    },
+  });
+  const fake = (async () => new Response(stalled, { status: 200, headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+  const page = await createCrawler({ fetch: fake, robots: false, timeoutMs: 100 })("https://example.com/slow");
+  assert.equal(page?.title, "slow", "what arrived in time is used");
+});

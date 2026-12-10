@@ -88,7 +88,7 @@ export function decodeEntities(s) {
   });
 }
 
-const clean = (s) => decodeEntities(String(s ?? "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const clean = (s) => decodeEntities(replaceTags(String(s ?? ""), " ")).replace(/\s+/g, " ").trim();
 
 /** Normalises a URL for de-duplication: no fragment, no tracking parameters, no trailing slash. */
 function canonical(raw) {
@@ -141,27 +141,114 @@ export function isPublicUrl(raw) {
   return true;
 }
 
+/*
+ * The HTML below comes from any page on the web and is parsed on the server's one thread, so every step
+ * must stay linear in its size. A pattern such as <[^>]*> or <script[\s\S]*?</script> rescans to the end
+ * from every "<" that is never closed: 200 KB of them blocked the server for a minute.
+ */
+
+/**
+ * Replaces each run from an `opening` match to the next ">" with `as`; with the default, every tag, like
+ * /<[^>]*>/g. One that is never closed is left as it is.
+ */
+function replaceTags(s, as, opening = /</g) {
+  const find = new RegExp(opening.source, "gi");
+  let out = "";
+  let done = 0;
+  for (let m = find.exec(s); m; m = find.exec(s)) {
+    const close = s.indexOf(">", find.lastIndex);
+    if (close < 0) break;
+    out += s.slice(done, m.index) + as;
+    done = find.lastIndex = close + 1;
+  }
+  return out + s.slice(done);
+}
+
+/** Cuts every <!-- ... --> that is closed. */
+function dropComments(s) {
+  let out = "";
+  let done = 0;
+  for (;;) {
+    const open = s.indexOf("<!--", done);
+    const close = open < 0 ? -1 : s.indexOf("-->", open + 4);
+    if (close < 0) return out + s.slice(done);
+    out += s.slice(done, open) + " ";
+    done = close + 3;
+  }
+}
+
+/** Every closed element among `names`, in order, none inside another one found: { start, end, inner }. */
+function* elements(s, names) {
+  const opening = new RegExp(`<(${names})\\b`, "gi");
+  // A name with no closing tag further on has none for any later opening tag either: not searched again.
+  const unclosed = new Set();
+  for (let m = opening.exec(s); m; m = opening.exec(s)) {
+    const name = m[1].toLowerCase();
+    if (unclosed.has(name)) continue;
+    const inside = s.indexOf(">", opening.lastIndex);
+    if (inside < 0) return;
+    const closing = new RegExp(`</${name}\\s*>`, "gi");
+    closing.lastIndex = opening.lastIndex;
+    const c = closing.exec(s);
+    if (!c) {
+      unclosed.add(name);
+      continue;
+    }
+    yield { start: m.index, end: closing.lastIndex, inner: s.slice(inside + 1, Math.max(inside + 1, c.index)) };
+    opening.lastIndex = closing.lastIndex;
+  }
+}
+
+function dropElements(s, names) {
+  let out = "";
+  let done = 0;
+  for (const el of elements(s, names)) {
+    out += s.slice(done, el.start) + " ";
+    done = el.end;
+  }
+  return out + s.slice(done);
+}
+
+/** The description <meta>, looked for in the first 200 of them and 1,000 characters of each. */
+function metaDescription(s) {
+  const heads = [];
+  const opening = /<meta/gi;
+  while (heads.length < 200 && opening.exec(s)) heads.push(s.slice(opening.lastIndex - 5, opening.lastIndex + 995));
+  for (const pattern of [/^<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i, /^<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i]) {
+    for (const head of heads) {
+      const m = pattern.exec(head);
+      if (m) return m[1];
+    }
+  }
+  return "";
+}
+
 /** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
 export function extractText(html) {
   const src = String(html);
-  const title = clean((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(src) || [])[1] || "");
-  const description = clean((/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(src) || /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i.exec(src) || [])[1] || "");
-  let body = src
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|form|select|button)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  const main = /<(article|main)\b[^>]*>([\s\S]*?)<\/\1\s*>/i.exec(body);
-  if (main && clean(main[2]).length > 400) body = main[2];
-  else body = body.replace(/<(nav|header|footer|aside)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  const text = decodeEntities(
-    body
-      .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")
-      .replace(/<[^>]*>/g, " "),
-  )
+  const title = clean(elements(src, "title").next().value?.inner || "");
+  const description = clean(metaDescription(src));
+  let body = dropElements(dropComments(src), "script|style|noscript|svg|template|iframe|canvas|form|select|button");
+  const main = elements(body, "article|main").next().value;
+  if (main && clean(main.inner).length > 400) body = main.inner;
+  else body = dropElements(body, "nav|header|footer|aside");
+  const lines = replaceTags(body, "\n", /<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b/);
+  const text = decodeEntities(replaceTags(lines, " "))
     .replace(/[ \t\f\v\r]+/g, " ")
     .replace(/\n\s*/g, "\n")
     .replace(/\n{2,}/g, "\n")
     .trim();
   return { title, description, text };
+}
+
+/** Plain text with the blank space before each line break removed, like /\s+\n/g but linear. */
+function tidyPlain(s) {
+  return s
+    .replace(/\s+/g, (run) => {
+      const last = run.lastIndexOf("\n");
+      return last > 0 ? run.slice(last) : run;
+    })
+    .trim();
 }
 
 // robots.txt parsing and matching below follow Google's open-source robots.txt parser
@@ -346,7 +433,7 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
         await got.body?.cancel?.().catch(() => {});
         at = new URL(next, at).toString();
       }
-      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
+      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots(await readCapped(r, 200_000, 2_500));
       // An unread body (404, 5xx, wrong type) is cancelled so its connection is freed now, not at garbage collection.
       else await r?.body?.cancel?.().catch(() => {});
     } catch {}
@@ -355,19 +442,25 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
     return rules;
   }
 
-  async function readCapped(res) {
-    if (!res.body?.getReader) return (await res.text()).slice(0, MAX_PAGE_BYTES);
+  /** At most `max` bytes of a body, and what has arrived after `ms`: a server may send headers, then stall. */
+  async function readCapped(res, max, ms) {
+    if (!res.body?.getReader) return (await res.text()).slice(0, max);
     const reader = res.body.getReader();
     const chunks = [];
     let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      chunks.push(value);
-      if (size >= MAX_PAGE_BYTES) { await reader.cancel().catch(() => {}); break; }
+    const clock = setTimeout(() => void reader.cancel().catch(() => {}), ms);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        chunks.push(value);
+        if (size >= max) { await reader.cancel().catch(() => {}); break; }
+      }
+    } finally {
+      clearTimeout(clock);
     }
-    const all = new Uint8Array(Math.min(size, MAX_PAGE_BYTES));
+    const all = new Uint8Array(Math.min(size, max));
     let at = 0;
     for (const c of chunks) { const n = Math.min(c.length, all.length - at); all.set(c.subarray(0, n), at); at += n; if (at >= all.length) break; }
     const charset = (/charset=([\w-]+)/i.exec(res.headers.get("content-type") || "") || [])[1] || "utf-8";
@@ -396,8 +489,13 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
       if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
       const type = res.headers.get("content-type") || "";
       if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
-      const raw = await readCapped(res);
-      const page = /text\/plain/i.test(type) ? { title: "", description: "", text: raw.replace(/\s+\n/g, "\n").trim() } : extractText(raw);
+      let raw;
+      try {
+        raw = await readCapped(res, MAX_PAGE_BYTES, timeoutMs);
+      } catch {
+        return null;
+      }
+      const page = /text\/plain/i.test(type) ? { title: "", description: "", text: tidyPlain(raw) } : extractText(raw);
       return { url: current, title: page.title, description: page.description, text: page.text.slice(0, MAX_PAGE_TEXT) };
     }
     return null;
