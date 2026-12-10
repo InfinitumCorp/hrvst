@@ -40,7 +40,7 @@ export declare function robotsAllows(rules: Pick<RobotsRules, "allow" | "disallo
 export declare function robotsPatternMatches(path: string, pattern: string): boolean;
 export declare function robotsPath(url: string): string;
 export declare function escapeRobotsPattern(value: string): string;
-export declare function createCrawler(options?: { fetch?: typeof fetch; timeoutMs?: number; robots?: boolean; userAgent?: string }): (url: string, options?: { signal?: AbortSignal }) => Promise<CrawledPage | null>;
+export declare function createCrawler(options?: { fetch?: typeof fetch; timeoutMs?: number; robots?: boolean; userAgent?: string; now?: () => number }): (url: string, options?: { signal?: AbortSignal }) => Promise<CrawledPage | null>;
 export declare function searxngEngine(options: { url: string; fetch?: typeof fetch; timeoutMs?: number }): SearchEngine;
 export declare function yandexEngine(options: { apiKey: string; folderId: string; fetch?: typeof fetch; timeoutMs?: number }): SearchEngine;
 export declare function braveEngine(options: { apiKey: string; fetch?: typeof fetch; timeoutMs?: number }): SearchEngine;

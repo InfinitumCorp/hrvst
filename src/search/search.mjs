@@ -32,6 +32,9 @@ const MAX_CONTEXT = 8_000;
 const MAX_PAGE_BYTES = 1_500_000;
 const MAX_PAGE_TEXT = 6_000;
 const MAX_ANSWER = 12_000;
+// A robots.txt is kept for a day at most (RFC 9309); one that could not be had is asked for again soon.
+const ROBOTS_TTL_MS = 24 * 3600_000;
+const ROBOTS_RETRY_MS = 5 * 60_000;
 
 export class SearchError extends Error {
   constructor(message, status) {
@@ -218,10 +221,11 @@ function metaDescription(s) {
   const heads = [];
   const opening = /<meta/gi;
   while (heads.length < 200 && opening.exec(s)) heads.push(s.slice(opening.lastIndex - 5, opening.lastIndex + 995));
-  for (const pattern of [/^<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i, /^<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i]) {
+  // The value ends at the quote that opened it, so an apostrophe inside "..." does not cut it short.
+  for (const pattern of [/^<meta[^>]+name=["']description["'][^>]*content=(?:"([^"]*)"|'([^']*)')/i, /^<meta[^>]+content=(?:"([^"]*)"|'([^']*)')[^>]*name=["']description["']/i]) {
     for (const head of heads) {
       const m = pattern.exec(head);
-      if (m) return m[1];
+      if (m) return m[1] ?? m[2];
     }
   }
   return "";
@@ -417,14 +421,17 @@ export function robotsAllows(rules, path) {
  * Fetches one page for a search: public URLs only (every redirect re-checked), robots.txt
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
-export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT } = {}) {
+export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, now = () => Date.now() } = {}) {
   const doFetch = fetchImpl ?? globalThis.fetch;
   const robotsCache = new Map();
 
   async function rulesFor(origin, signal) {
     if (!robots) return { allow: [], disallow: [] };
-    if (robotsCache.has(origin)) return robotsCache.get(origin);
+    const kept = robotsCache.get(origin);
+    if (kept && now() < kept.until) return kept.rules;
     let rules = { allow: [], disallow: [] };
+    // Only a real answer (the file, or a plain "there is none") is kept for the day.
+    let answered = false;
     try {
       // Redirects are followed by hand, each hop checked like a page URL: a robots.txt that redirects to
       // an internal address must not make the crawler call it.
@@ -440,9 +447,13 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
       if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots(await readCapped(r, 200_000, 2_500));
       // An unread body (404, 5xx, wrong type) is cancelled so its connection is freed now, not at garbage collection.
       else await r?.body?.cancel?.().catch(() => {});
-    } catch {}
+      answered = !r || (r.status < 500 && r.status !== 429);
+    } catch {
+      // A search that was called off says nothing about the site.
+      if (signal?.aborted) return rules;
+    }
     if (robotsCache.size > 500) robotsCache.clear();
-    robotsCache.set(origin, rules);
+    robotsCache.set(origin, { rules, until: now() + (answered ? ROBOTS_TTL_MS : ROBOTS_RETRY_MS) });
     return rules;
   }
 

@@ -152,3 +152,36 @@ test("search: an engine or answer model that sends headers and then stalls on th
     stalled.close();
   }
 });
+
+test("crawler: robots.txt is read again after a day, and after minutes when it could not be had", async () => {
+  const { createCrawler } = await import("../src/search/search.mjs");
+  let clock = 0;
+  let robots: () => Response = () => new Response("busy", { status: 503 });
+  let asked = 0;
+  const fake = (async (url: string | URL | Request) => {
+    if (String(url).endsWith("/robots.txt")) return asked++, robots();
+    return new Response("<html><body>hello</body></html>", { status: 200, headers: { "content-type": "text/html" } });
+  }) as typeof fetch;
+  const crawl = createCrawler({ fetch: fake, now: () => clock });
+  const get = () => crawl("https://example.com/page");
+  assert.ok(await get());
+  robots = () => new Response("User-agent: *\nDisallow: /", { headers: { "content-type": "text/plain" } });
+  clock += 60_000;
+  assert.ok(await get());
+  assert.equal(asked, 1, "not asked again within minutes of a failure");
+  clock += 5 * 60_000;
+  assert.equal(await get(), null, "the site's rules are picked up once it answers");
+  robots = () => new Response("none", { status: 404 });
+  clock += 23 * 3600_000;
+  assert.equal(await get(), null);
+  assert.equal(asked, 2, "a real answer is kept for the day");
+  clock += 2 * 3600_000;
+  assert.ok(await get());
+  assert.equal(asked, 3);
+});
+
+test("a meta description keeps the other kind of quote inside it", async () => {
+  const { extractText } = await import("../src/search/search.mjs");
+  assert.equal(extractText(`<meta name="description" content="Moscow's best queue guide">`).description, "Moscow's best queue guide");
+  assert.equal(extractText(`<meta content='The "big" shop' name='description'>`).description, 'The "big" shop');
+});
