@@ -133,3 +133,11 @@ test("CSV saved with semicolons (Excel in Russia) or pasted with tabs is read th
   assert.deepEqual(parseCsv("note,tags\nOne; two,a;b"), [{ note: "One; two", tags: "a;b" }]);
   assert.deepEqual(parseCsv("note\nOne; two"), [{ note: "One; two" }]);
 });
+
+test("a large file of blank space is refused quickly, and blank lines before the header still work", () => {
+  const start = performance.now();
+  assert.throws(() => parseCsv(" ".repeat(190_000)), /empty/);
+  assert.throws(() => parseCsv(`${" ".repeat(190_000)}\n\t`), /empty/);
+  assert.ok(performance.now() - start < 5_000);
+  assert.deepEqual(parseCsv("\n  \r\nnote;severity\nA bin;2\n"), [{ note: "A bin", severity: "2" }]);
+});

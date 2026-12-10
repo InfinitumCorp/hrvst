@@ -22,7 +22,9 @@ export function parseCsv(text: string): ImportRow[] {
   let i = 0;
   const src = text.replace(/^﻿/, "");
   // No column name holds a separator, so the header line says which one the file uses.
-  const headerLine = /[^\r\n]*\S[^\r\n]*/.exec(src)?.[0] ?? "";
+  // Found by position, not one pattern over the whole text: that took a minute on 190 KB of spaces.
+  const first = src.search(/\S/);
+  const headerLine = first < 0 ? "" : src.slice(first).split(/[\r\n]/, 1)[0]!;
   const separator = headerLine.includes(",") ? "," : headerLine.includes(";") ? ";" : headerLine.includes("\t") ? "\t" : ",";
   const endRecord = () => {
     record.push(field);
