@@ -63,3 +63,21 @@ test("the sweep retires expired packets but keeps the owner's text", () => {
   assert.equal(s.market().length, 0);
   assert.throws(() => s.license(packet.id, "cid:buyer"), /not listed/);
 });
+
+test("a sale or acceptance refused for expiry leaves retiring to the sweep, so the owner still hears the packet expired", () => {
+  const s = store();
+  const activity = (cid: string) => s.snapshotFor(cid).activity.map((a) => a.kind);
+  const cap = s.capture({ owner: "cid:field", note: "Loose paving slab.", placeLabel: "Square", placeClass: "street" });
+  const packet = s.refine(cap.id).packet!;
+  s.decide(packet.id, "list", 10);
+  const m = s.postMission({ buyer: "cid:buyer", title: "Paving", brief: "", rewardCredits: 10, placeClass: "street" });
+  s.claimMission(m.id, "cid:field");
+  s.submitMission(m.id, packet.id);
+  packet.expiresAt = new Date(Date.now() - 1000).toISOString();
+  assert.throws(() => s.license(packet.id, "cid:buyer"), /expired/);
+  assert.throws(() => s.acceptMission(m.id, "cid:buyer"), /expired/);
+  assert.equal(packet.status, "listed", "a refused call changes nothing (it is not saved either)");
+  assert.equal(s.sweep().packetsRetired, 1);
+  assert.equal(packet.status, "retired");
+  assert.ok(activity("cid:field").includes("packet_expired"), "the owner is told");
+});

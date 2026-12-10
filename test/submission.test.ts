@@ -129,7 +129,7 @@ test("an expired packet cannot be accepted even before the sweep retires it", ()
   const escrowBefore = s.balance("escrow");
   const buyerBefore = s.balance("cid:buyer");
   assert.throws(() => s.acceptMission(m.id, "cid:buyer"), /deleted or expired/);
-  assert.equal(packet.status, "retired", "the expired packet is retired rather than sold");
+  assert.equal(packet.status, "private", "refused, not sold; the sweep retires it and tells the owner");
   assert.equal(s.grants.some((g) => g.terms === `mission:${m.id}`), false, "no grant for an expired delivery");
   assert.equal(s.balance("escrow"), escrowBefore, "escrow is untouched");
   assert.equal(s.balance("cid:buyer"), buyerBefore, "the buyer is not charged");
