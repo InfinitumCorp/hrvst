@@ -58,7 +58,7 @@ The page loads only its own files (`src/app/`) under `script-src 'self'; style-s
 
 ## Expiry
 
-A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission.
+A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text (and can still delete it), but it leaves the market and cannot be used for a mission.
 
 ## Your data
 

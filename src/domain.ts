@@ -852,7 +852,9 @@ export class HrvstBackend {
   decide(packetId: string, action: "keep" | "list" | "delete", priceCredits?: number, actor?: string): Packet {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
-    if (packet.status === "retired") throw new HrvstError("packet is retired", 409);
+    // A packet retired at expiry still holds the owner's words, so they can still delete it.
+    const deletable = action === "delete" && this.captures.get(packet.captureId)?.status !== "deleted";
+    if (packet.status === "retired" && !deletable) throw new HrvstError("packet is retired", 409);
     if (action === "delete") {
       this.erasePacket(packet);
       return packet;

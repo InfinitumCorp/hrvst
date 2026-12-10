@@ -81,3 +81,18 @@ test("a sale or acceptance refused for expiry leaves retiring to the sweep, so t
   assert.equal(packet.status, "retired");
   assert.ok(activity("cid:field").includes("packet_expired"), "the owner is told");
 });
+
+test("the owner can still delete a packet retired at expiry, once", () => {
+  const s = store();
+  const cap = s.capture({ owner: "cid:field", note: "Faded crossing paint.", placeLabel: "Crossing", placeClass: "street" });
+  const packet = s.refine(cap.id).packet!;
+  s.decide(packet.id, "list", 10);
+  s.sweep(Date.now() + 181 * DAY);
+  assert.throws(() => s.decide(packet.id, "list", 10, "cid:field"), /retired/);
+  assert.throws(() => s.decide(packet.id, "delete", undefined, "cid:other"), /owner/);
+  s.decide(packet.id, "delete", undefined, "cid:field");
+  assert.equal(packet.observation, "");
+  assert.equal(packet.placeLabel, "deleted");
+  assert.equal(cap.note, "");
+  assert.throws(() => s.decide(packet.id, "delete", undefined, "cid:field"), /retired/);
+});
