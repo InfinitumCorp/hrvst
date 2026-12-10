@@ -125,3 +125,31 @@ test("over HTTP, top-ups and signal delivery are for services only, and the brid
     await new Promise((r) => architect.close(r));
   }
 });
+
+test("the Architect bridge frees the connection of a failed reply instead of leaving its body unread", async () => {
+  const realFetch = globalThis.fetch;
+  const cancelled: string[] = [];
+  const failing = (name: string, status: number) =>
+    new Response(new ReadableStream({ cancel() { cancelled.push(name); } }), { status });
+  let fail: "board" | "architect" | "mark" = "board";
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/v1/board")) {
+      if (fail === "board") return failing("board", 503);
+      return Response.json({ signals: [{ id: "sig_1", goal: "fix", packetId: "pkt_1", delivered: false }] });
+    }
+    if (url.endsWith("/v1/signals/hrvst")) return fail === "architect" ? failing("architect", 502) : Response.json({ runId: "run_1" });
+    return failing("mark", 401);
+  }) as typeof fetch;
+  try {
+    const opts = { hrvstUrl: "http://hrvst.test", architectUrl: "http://architect.test", hrvstToken: "svc" };
+    await assert.rejects(deliverPending(opts), /hrvst 503/);
+    fail = "architect";
+    await assert.rejects(deliverPending(opts), /architect 502/);
+    fail = "mark";
+    await assert.rejects(deliverPending(opts), /hrvst mark sig_1: 401/);
+    assert.deepEqual(cancelled, ["board", "architect", "mark"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

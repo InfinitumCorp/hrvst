@@ -23,7 +23,11 @@ export async function deliverFault(opts: {
       payload: { packetId: opts.packetId, goal: opts.goal, source: "hrvst" },
     }),
   });
-  if (!response.ok) throw new Error(`architect ${response.status}`);
+  if (!response.ok) {
+    // Free the connection now instead of at garbage collection.
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`architect ${response.status}`);
+  }
   return response.json() as Promise<{ runId?: string }>;
 }
 
@@ -39,7 +43,10 @@ export async function deliverPending(opts: {
 }): Promise<string[]> {
   const auth: Record<string, string> = opts.hrvstToken ? { authorization: `Bearer ${opts.hrvstToken}` } : {};
   const board = await fetch(`${opts.hrvstUrl}/v1/board`, { headers: auth });
-  if (!board.ok) throw new Error(`hrvst ${board.status}`);
+  if (!board.ok) {
+    await board.body?.cancel().catch(() => {});
+    throw new Error(`hrvst ${board.status}`);
+  }
   const { signals } = (await board.json()) as {
     signals: Array<{ id: string; goal: string; packetId: string; delivered: boolean }>;
   };
@@ -51,7 +58,11 @@ export async function deliverPending(opts: {
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify(runId ? { architectScoreId: runId } : {}),
     });
-    if (!marked.ok) throw new Error(`hrvst mark ${signal.id}: ${marked.status}`);
+    if (!marked.ok) {
+      await marked.body?.cancel().catch(() => {});
+      throw new Error(`hrvst mark ${signal.id}: ${marked.status}`);
+    }
+    await marked.body?.cancel().catch(() => {});
     done.push(signal.id);
   }
   return done;
