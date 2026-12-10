@@ -4,7 +4,7 @@ import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, number
 import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
-import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath } from "./settings.ts";
+import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath, type HrvstSettings } from "./settings.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
@@ -755,16 +755,18 @@ export function createHrvstServer(
 
 const self = process.argv[1] ?? "";
 if (self.endsWith("server.ts") || self.endsWith("server.js")) {
+  // A broken settings.json, a bad flag or an unwritable settings path prints its message, not a stack trace.
   const file = settingsPath();
-  const settings = loadSettings(file);
+  let settings: HrvstSettings;
   let saved = false;
   try {
+    settings = loadSettings(file);
     saved = applyGeoRoutingFlag(process.argv.slice(2), settings);
+    if (saved) saveSettings(settings, file);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : "invalid geo-routing flag");
+    console.error(`HRVST: ${error instanceof Error ? error.message : "could not read the settings"}`);
     process.exit(1);
   }
-  if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
   const port = Number(process.env.PORT || 7340);
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
@@ -778,7 +780,15 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
         "(top-ups, any owner). Set it before the server is reachable by anyone else.",
     );
   }
-  const server = createHrvstServer();
+  // Geo routing switched on with its data missing or unreadable stops here with the message
+  // (for example "run npm run geo:fetch"), not a stack trace.
+  let server: ReturnType<typeof createHrvstServer>;
+  try {
+    server = createHrvstServer();
+  } catch (error) {
+    console.error(`HRVST: ${error instanceof Error ? error.message : "could not start"}`);
+    process.exit(1);
+  }
   server.listen(port, "0.0.0.0", () => {
     console.log(`HRVST listening on ${port}`);
   });

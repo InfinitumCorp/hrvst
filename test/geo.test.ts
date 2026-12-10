@@ -611,3 +611,30 @@ test("server CLI saves geo-routing and still boots while the process switch is o
   assert.equal(loadSettings(file).geoRouting, true);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test("server CLI stops with a message, not a stack trace, on broken settings or missing geo data", () => {
+  const dir = tempDir();
+  const file = path.join(dir, "settings.json");
+  const boot = (env: Record<string, string>) =>
+    spawnSync(process.execPath, ["--experimental-strip-types", path.join(root, "src/server.ts")], {
+      cwd: root,
+      env: { ...process.env, HRVST_SETTINGS_PATH: file, PORT: "0", HRVST_API_TOKEN: "t", INFINITUM_GEO_ENABLED: "", ...env },
+      encoding: "utf8",
+      timeout: 4000,
+      killSignal: "SIGKILL",
+    });
+  writeFileSync(file, "{");
+  const broken = boot({});
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /not valid JSON/);
+  assert.doesNotMatch(broken.stderr, /\n\s+at /);
+  assert.doesNotMatch(broken.stdout, /HRVST listening/);
+  // Geo routing on in both switches, but no geo data in the folder.
+  writeFileSync(file, JSON.stringify({ geoRouting: true }));
+  const missing = boot({ INFINITUM_GEO_ENABLED: "1", INFINITUM_GEO_DIR: dir });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /geo data missing/);
+  assert.doesNotMatch(missing.stderr, /\n\s+at /);
+  assert.doesNotMatch(missing.stdout, /HRVST listening/);
+  rmSync(dir, { recursive: true, force: true });
+});
