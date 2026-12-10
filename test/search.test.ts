@@ -91,3 +91,24 @@ test("checkCitations lists only the citations left in the answer after it is cut
   assert.equal(long.text.includes("[2]"), false);
   assert.deepEqual(long.used, [1]);
 });
+
+test("helpers: surrogate-half entities are dropped, home.arpa and localdomain names are refused, pages and Yandex XML read cleanly", async () => {
+  const { decodeEntities, isPublicUrl, extractText, parseYandexXml } = await import("../src/search/search.mjs");
+  // A lone surrogate is not a character; a real astral entity still decodes.
+  assert.equal(decodeEntities("a&#xD800;b&#57343;c"), "abc");
+  assert.equal(decodeEntities("&#x1F600; &#X41; &AMP; &#0; &#1114112; &unknown;"), "\u{1F600} A &   &unknown;");
+  for (const u of ["http://router.home.arpa/", "http://localhost.localdomain/", "http://box.localdomain./", "http://ip6-localhost/", "http://ip6-loopback/"]) {
+    assert.equal(isPublicUrl(u), false, u);
+  }
+  assert.equal(isPublicUrl("https://home.arpa.example.com/"), true);
+  const page = extractText('<html><head><title>T &amp; t</title><meta content="d" name="description"></head><body><nav>menu</nav><p>Hello<br>world</p><script>x</script></body></html>');
+  assert.equal(page.title, "T & t");
+  assert.equal(page.description, "d");
+  assert.ok(page.text.endsWith("Hello\nworld"));
+  assert.ok(!page.text.includes("menu") && !page.text.includes("x\n"));
+  const docs = parseYandexXml("<doc><url>https://a.ru/?a=1&amp;b=2</url><title>T <hlword>x</hlword></title><passages><passage>p1</passage><passage>p2</passage></passages></doc><doc><url></url></doc><doc><url>https://b.ru/</url><headline>h</headline></doc>");
+  assert.deepEqual(docs, [
+    { title: "T x", url: "https://a.ru/?a=1&b=2", snippet: "p1 p2" },
+    { title: "", url: "https://b.ru/", snippet: "h" },
+  ]);
+});

@@ -82,7 +82,8 @@ export function decodeEntities(s) {
   return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
     if (e[0] === "#") {
       const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "";
+      // Surrogate halves (U+D800 to U+DFFF) are not characters; one alone would be a broken string.
+      return Number.isFinite(n) && n > 0 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "";
     }
     return ENTITIES[e.toLowerCase()] ?? all;
   });
@@ -104,7 +105,7 @@ function canonical(raw) {
 
 /* ---------------- safe page fetching (no internal network) ---------------- */
 
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|.*\.home|.*\.intranet|metadata\.google\.internal)$/i;
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.localdomain|ip6-localhost|ip6-loopback|.*\.internal|.*\.lan|.*\.home|.*\.home\.arpa|.*\.intranet|metadata\.google\.internal)$/i;
 
 function privateIPv4(h) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
