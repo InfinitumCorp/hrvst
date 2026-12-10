@@ -386,3 +386,16 @@ test("JPEG: frame, scan and table segments longer than what they hold are refuse
     assert.throws(() => stripPhoto(make(parts)), /damaged/, JSON.stringify(Object.keys(parts)));
   }
 });
+
+test("data hidden in a PNG end chunk, or under JPEG markers that start no segment, is refused", () => {
+  const good = png();
+  const end = chunk("IEND", Buffer.alloc(0));
+  const at = good.indexOf(end);
+  assert.ok(at > 0);
+  assert.throws(() => stripPhoto(Buffer.concat([good.subarray(0, at), chunk("IEND", "SECRET-GPS 55.75,37.61")])), /JPEG or PNG|photo/i);
+  const picture = jpeg();
+  for (const marker of [0x00, 0xd8]) {
+    const hidden = Buffer.concat([picture.subarray(0, 2), seg(marker, "SECRET-GPS 55.75,37.61"), picture.subarray(2)]);
+    assert.throws(() => stripPhoto(hidden), /JPEG or PNG|photo/i, `marker ${marker}`);
+  }
+});
