@@ -2086,7 +2086,16 @@ let backend: HrvstBackend | null = null;
  */
 export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
   if (file && existsSync(file)) {
-    const store = HrvstBackend.fromJSON(JSON.parse(readFileSync(file, "utf8")) as StoredState);
+    let state: StoredState;
+    try {
+      state = JSON.parse(readFileSync(file, "utf8")) as StoredState;
+    } catch (error) {
+      // Named, so the operator knows which file to restore; the file itself is left exactly as it is.
+      if (error instanceof SyntaxError) throw new Error(`the data file ${file} is not valid JSON (${error.message}); restore it from a backup`);
+      throw error;
+    }
+    if (!state || typeof state !== "object" || Array.isArray(state)) throw new Error(`the data file ${file} does not hold HRVST data; restore it from a backup`);
+    const store = HrvstBackend.fromJSON(state);
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);

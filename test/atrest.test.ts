@@ -285,3 +285,17 @@ test("without a key, a note that starts with the sealed marker still loads back 
   });
   assert.equal(openValue(null, "capture-note", "cap_1", sealValue(null, "capture-note", "cap_1", "plain")), "plain");
 });
+
+test("a damaged data file stops the load with its name and is left as it was", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-damaged-"));
+  const file = join(dir, "hrvst.json");
+  try {
+    for (const text of ["", '{"version": 1, ', "null", "[1]"]) {
+      writeFileSync(file, text);
+      assert.throws(() => openBackend(file), (e: unknown) => e instanceof Error && e.message.includes(file) && /restore it from a backup/.test(e.message), JSON.stringify(text));
+      assert.equal(readFileSync(file, "utf8"), text, "never overwritten");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
