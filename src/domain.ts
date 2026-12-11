@@ -254,7 +254,8 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/(?<![\p{L}\p{N}.-])(?:(?:tg|viber|whatsapp|sgnl):\/\/|(?:skype|callto):(?:\/\/)?)[\p{L}\p{N}_.\/?=&%+-]*[\p{L}\p{N}_]/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
-    [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
+    // A dot between them counts too (Instagram's @ivan.petrov); a full stop at the end of a sentence does not.
+    [/(?<![\p{L}\p{N}_.@])@[A-Za-z](?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
     // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
     // Upper or lower case (de89 3704 …): the check works on the upper-case form. Every IBAN holds at least ten
     // digits, so a run of ordinary words that happens to pass mod 97 is not taken for one.
@@ -263,6 +264,11 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // would otherwise take a piece of the number.
     // Spaces or any dash between digits; dots or slashes only in the 4-4-4-4 card layout, so a row of prices is not one.
     [/(?<!\d)\d(?:[ \u2010-\u2015\u2212-]?\d){12,18}(?!\d)|(?<![\d.\/])\d{4}(?:([.\/])\d{4})(?:\1\d{4}){2}(?![\d.\/])/g, "[card]", "card", luhn],
+    // A long unbroken run of digits that is no card names an account, a policy or a document, and the phone
+    // rules below would take only its last digits and leave the rest. Twenty digits is the layout of a Russian
+    // bank account (40817810099910004312); any other run of 14 or more (a 16-digit OMS policy) goes whole too.
+    [/(?<!\d)\d{20}(?!\d)/g, "[account]", "bank-account"],
+    [/(?<!\d)\d{14,}(?!\d)/g, "[id]", "national-id"],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
     // The same written with dots (8.912.345.67.89, +7.912.345.67.89, 912.345.67.89, 495.123.45.67). Every group
@@ -287,6 +293,9 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
     [/(?<![\d\u2010-\u2015\u2212-])\d{3}[\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{3}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[id]", "national-id"],
     [/(?<![\d-])\d{2}\s?\d{2}\s(?:№\s?)?\d{6}(?![\d-])/g, "[id]", "national-id"],
+    // A Russian driving licence or vehicle registration certificate of the older layout: two digits, two
+    // capital letters of the 12 the plates use, six digits (77 АВ 123456, 77АВ123456).
+    [/(?<![\p{L}\d-])\d{2}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}\s?(?:№\s?)?\d{6}(?![\p{L}\d-])/gu, "[id]", "national-id"],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],

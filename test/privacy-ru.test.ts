@@ -214,3 +214,19 @@ test("an unbracketed 'at', a bare site name, and slashed rows of numbers stay", 
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("long digit runs go whole, not leaving a prefix; dotted handles and old-layout licences are removed", () => {
+  for (const [note, token] of [
+    ["Счёт 40817810099910004312, спросить Ивана.", "account"],
+    ["Полис 1234567890123456, спросить Ивана.", "id"],
+    ["Номер 12345678901234, спросить Ивана.", "id"],
+    ["Инстаграм @ivan.petrov, спросить Ивана.", "handle"],
+    ["Права 77 АВ 123456, спросить Ивана.", "id"],
+    ["СТС 77АВ123456, спросить Ивана.", "id"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, `${note.split(" ")[0]} [${token}], спросить Ивана.`, note);
+    assert.equal(out.redactions.length, 1, note);
+  }
+  assert.equal(privacyFilter("Size 42 EU 123456, write @ivan_petrov.").text, "Size 42 EU 123456, write [handle].");
+});
