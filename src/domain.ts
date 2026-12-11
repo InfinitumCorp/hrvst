@@ -208,7 +208,17 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
   const redactions: string[] = [];
   // Full-width digits (an East Asian keyboard) become ordinary ones, or no number rule would see them.
   // Phone keyboards also turn a hyphen into a dash, so the phone and ID rules accept those (\u2010-\u2015, \u2212).
-  let text = raw.replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  // The same for full-width Latin letters and the @ + - . _ that addresses and numbers use, as in a full-width email address.
+  let text = raw.replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uFF20\uFF0B\uFF0D\uFF0E\uFF3F]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  // Invisible characters inside a number or address (pasted from a chat, or put there to slip past) would
+  // split it so no rule sees it whole. Zero-width space, word joiner, BOM and soft hyphen always go; the
+  // zero-width joiner and non-joiner go only next to a Latin letter, digit or punctuation mark, so emoji
+  // sequences and Persian or Indic words keep theirs.
+  text = text
+    .replace(/[\u200B\u2060\uFEFF\u00AD\u180E]/g, "")
+    .replace(/[\u200C\u200D]+(?=[\x21-\x7E])|(?<=[\x21-\x7E])[\u200C\u200D]+/g, "")
+    // Any space (no-break, thin, figure) becomes a plain one; the result is collapsed to plain spaces anyway.
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ");
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
@@ -223,9 +233,14 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
-    [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    // Spaces or any dash between digits; dots only in the 4-4-4-4 card layout, so a row of prices is not one.
+    [/(?<!\d)\d(?:[ \u2010-\u2015\u2212-]?\d){12,18}(?!\d)|(?<![\d.])\d{4}(?:\.\d{4}){3}(?![\d.])/g, "[card]", "card", luhn],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
+    // The same written with dots (8.912.345.67.89, +7.912.345.67.89, 912.345.67.89, 495.123.45.67). Every group
+    // needs its dot, and a mobile or landline without the prefix must start with 9, 3, 4 or 8, so no such
+    // number can be an IP address (the first part would be over 255) or a decimal.
+    [/(?<![\d.])(?:(?:\+7|8)\.?)?[3489]\d{2}\.\d{3}\.\d{2}\.\d{2}(?![\d.])|(?<![\d.])(?:\+7|8)\.?\(\d{3}\)\.?\d{3}\.\d{2}\.\d{2}(?![\d.])/g, "[phone]", "phone"],
     [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],
     // A Russian mobile without the 8 or +7, grouped 3-3-2-2 and starting with 9 (912-345-67-89).
     [/(?<![\d\u2010-\u2015\u2212-])(?:\(9\d{2}\)\s?|9\d{2}[\s\u2010-\u2015\u2212-])\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],

@@ -116,3 +116,31 @@ test("profile links on regional and mobile addresses are removed", () => {
     assert.equal(privacyFilter(`Пишите ${link} вечером.`).text, "Пишите [handle] вечером.", link);
   }
 });
+
+test("phones, cards and addresses written with dots, invisible characters or odd spaces are still removed", () => {
+  for (const [note, label] of [
+    ["Звоните 8.912.345.67.89, спросить Ивана.", "phone"],
+    ["Звоните +7.912.345.67.89, спросить Ивана.", "phone"],
+    ["Звоните 912.345.67.89, спросить Ивана.", "phone"],
+    ["Звоните 495.123.45.67, спросить Ивана.", "phone"],
+    ["Звоните +7 912 345​67 89, спросить Ивана.", "phone"],
+    ["Звоните 8 912 345 67 89, спросить Ивана.", "phone"],
+    ["Пишите ivan​@mail.ru, спросить Ивана.", "email"],
+    ["Пишите ivan＠mail．ru, спросить Ивана.", "email"],
+    ["Пишите ｉｖａｎ＠ｍａｉｌ．ｒｕ, спросить Ивана.", "email"],
+    ["Карта 4111 1111 1111 1111, спросить Ивана.", "card"],
+    ["Карта 4111 1111 1111 1111, спросить Ивана.", "card"],
+    ["Карта 4111–1111–1111–1111, спросить Ивана.", "card"],
+    ["Карта 4111.1111.1111.1111, спросить Ивана.", "card"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.match(out.text, new RegExp(`^\\S+ \\[${label}\\], спросить Ивана\\.$`), note);
+    assert.deepEqual(out.redactions, [label], note);
+  }
+});
+
+test("dotted numbers that are not phones or cards stay, and emoji keep their joiners", () => {
+  for (const note of ["Server 192.168.10.12 is down", "Version 1.123.45.67 shipped", "Prices 12.50 13.40 15.20 16.80 17.10", "Family 👨‍👩‍👧 at the gate"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

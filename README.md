@@ -120,7 +120,7 @@ Every note, place name, text answer and text fact goes through the privacy filte
 | Bank account numbers written as an IBAN (checked with its mod-97 check digits) | `[account]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
 
-Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed.
+Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed. Numbers and addresses are found even when written with dots (8.912.345.67.89), with no-break or thin spaces, with dashes from a phone keyboard, in full-width characters, or with an invisible zero-width character inside; the invisible characters are dropped from the text.
 
 ## Category checklists
 
