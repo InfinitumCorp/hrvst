@@ -358,7 +358,8 @@ export function questionsFrom(input: unknown): Question[] {
   if (input.length > 10) throw new HrvstError("at most 10 questions");
   return input.map((raw, i) => {
     const q = (raw ?? {}) as Record<string, unknown>;
-    const text = bounded(String(q.text ?? ""), LIMITS.title + 80, "question").trim();
+    if (q.text !== undefined && q.text !== null && typeof q.text !== "string") throw new HrvstError(`question ${i + 1}: the text must be text`);
+    const text = bounded(q.text ?? "", LIMITS.title + 80, "question").trim();
     if (!text) throw new HrvstError(`question ${i + 1} has no text`);
     const kind = String(q.kind ?? "text") as QuestionKind;
     if (!QUESTION_KINDS.includes(kind)) throw new HrvstError(`question ${i + 1}: kind must be yesno, number, choice or text`);

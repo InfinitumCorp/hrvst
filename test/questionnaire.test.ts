@@ -16,6 +16,7 @@ test("questions are numbered and checked", () => {
   assert.deepEqual(questionsFrom(undefined), []);
   assert.throws(() => questionsFrom(Array.from({ length: 11 }, () => ({ text: "x" }))), /at most 10/);
   assert.throws(() => questionsFrom([{ text: " " }]), /has no text/);
+  for (const text of [{ en: "Is it open?" }, ["Is it open?"], 7]) assert.throws(() => questionsFrom([{ text }]), /must be text/, "no \"[object Object]\" question");
   assert.throws(() => questionsFrom([{ text: "x", kind: "essay" }]), /kind must be/);
   assert.throws(() => questionsFrom([{ text: "x", kind: "choice", options: ["one"] }]), /2 to 8 options/);
   assert.throws(() => questionsFrom("q"), /must be a list/);
