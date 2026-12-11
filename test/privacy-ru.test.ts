@@ -171,3 +171,17 @@ test("rows of prices, sizes, times and dates are not taken for a broken-up phone
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("a profile link's query, Telegram and Viber app links, and punycode email domains are removed whole", () => {
+  for (const [note, token] of [
+    ["Профиль https://www.facebook.com/profile.php?id=1000123, спросить Ивана.", "handle"],
+    ["Профиль t.me/ivan_petrov?start=1, спросить Ивана.", "handle"],
+    ["Профиль tg://resolve?domain=ivan_petrov, спросить Ивана.", "handle"],
+    ["Профиль viber://chat?number=%2B79123456789, спросить Ивана.", "handle"],
+    ["Почта ivan@xn--80a1acny.xn--p1ai, спросить Ивана.", "email"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, `${note.split(" ")[0]} [${token}], спросить Ивана.`, note);
+    assert.deepEqual(out.redactions, [token], note);
+  }
+});

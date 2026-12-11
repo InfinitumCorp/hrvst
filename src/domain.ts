@@ -238,10 +238,14 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
-    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
+    // The top-level name may be in letters or in its punycode form (ivan@xn--80a1acny.xn--p1ai, which is почта.рф).
+    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})/giu, "[email]", "email"],
     // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
-    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?(?:\?[\p{L}\p{N}_.=&%+-]*)?/giu, "[handle]", "handle"],
+    // The query goes too: facebook.com/profile.php?id=1000123 names the person by its id. So do Telegram
+    // and Viber app links (tg://resolve?domain=ivan_petrov, viber://chat?number=...).
+    [/(?<![\p{L}\p{N}.-])(?:tg|viber):\/\/[\p{L}\p{N}_.\/?=&%+-]*[\p{L}\p{N}_]/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
