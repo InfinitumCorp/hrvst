@@ -16,7 +16,8 @@ export function geoFeatureEnabled(env: NodeJS.ProcessEnv = process.env): boolean
 
 export function settingsPath(env: NodeJS.ProcessEnv = process.env): string {
   const override = env.HRVST_SETTINGS_PATH;
-  if (typeof override === "string" && override.trim()) return override;
+  // Trimmed, like HRVST_DATA_FILE: a line end from a .env file named another file.
+  if (typeof override === "string" && override.trim()) return override.trim();
   return path.join(process.cwd(), ".hrvst", "settings.json");
 }
 

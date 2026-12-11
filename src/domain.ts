@@ -2119,10 +2119,20 @@ export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
   return store;
 }
 
+/**
+ * Where HRVST_DATA_FILE says to keep data, and whether to seed demo data (always without a file, with one
+ * only when HRVST_SEED=1). Trimmed: a line end or space from a .env file made the store write to a file of
+ * another name, and the data seemed lost once the setting was corrected. Blank means memory only.
+ */
+export function dataFileFromEnv(env: NodeJS.ProcessEnv = process.env): { file?: string; seed: boolean } {
+  const file = env.HRVST_DATA_FILE?.trim() || undefined;
+  return file ? { file, seed: env.HRVST_SEED?.trim() === "1" } : { seed: true };
+}
+
 export function getBackend(): HrvstBackend {
   if (!backend) {
-    const file = process.env.HRVST_DATA_FILE || undefined;
-    backend = openBackend(file, file ? process.env.HRVST_SEED === "1" : true);
+    const { file, seed: seedDemo } = dataFileFromEnv();
+    backend = openBackend(file, seedDemo);
   }
   return backend;
 }

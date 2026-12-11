@@ -4,7 +4,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import { getBackend } from "../src/domain.ts";
+import { dataFileFromEnv, getBackend } from "../src/domain.ts";
+import { settingsPath } from "../src/settings.ts";
 import { createHrvstServer, createRateLimiter, rateFromEnv } from "../src/server.ts";
 import { request } from "node:http";
 import { createCidVerifier } from "../src/cid.ts";
@@ -225,4 +226,13 @@ test("a service token configured with a line end still matches; one of only spac
       await new Promise((r) => server.close(r));
     }
   }
+});
+
+test("HRVST_DATA_FILE and HRVST_SETTINGS_PATH are trimmed, so a line end from a .env file does not name another file", () => {
+  assert.deepEqual(dataFileFromEnv({ HRVST_DATA_FILE: " data/hrvst.json\r\n" }), { file: "data/hrvst.json", seed: false });
+  assert.deepEqual(dataFileFromEnv({ HRVST_DATA_FILE: "data/hrvst.json", HRVST_SEED: "1\n" }), { file: "data/hrvst.json", seed: true });
+  assert.deepEqual(dataFileFromEnv({ HRVST_DATA_FILE: "  " }), { seed: true }, "blank is memory only, with the demo data");
+  assert.deepEqual(dataFileFromEnv({}), { seed: true });
+  assert.equal(settingsPath({ HRVST_SETTINGS_PATH: " /srv/hrvst/settings.json\r\n" }), "/srv/hrvst/settings.json");
+  assert.match(settingsPath({ HRVST_SETTINGS_PATH: "   " }), /\.hrvst[\\/]settings\.json$/);
 });
