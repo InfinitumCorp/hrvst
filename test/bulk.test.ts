@@ -24,6 +24,10 @@ test("CSV: quotes, doubled quotes, CRLF, blank lines and loose column names", ()
   assert.throws(() => parseCsv('note\n"open'), /unclosed quote/);
   assert.throws(() => parseCsv("note,note\nx,y"), /twice/);
   assert.throws(() => parseCsv("note\nx,y"), /line 2 has more fields/);
+  // The line in the file, past blank lines and a quoted note that runs over two lines (LF, CRLF or CR).
+  for (const nl of ["\n", "\r\n", "\r"]) {
+    assert.throws(() => parseCsv(["note", "", "\"two" + nl + "lines\"", "fine", "x,y"].join(nl)), /line 6 has more fields/, JSON.stringify(nl));
+  }
   assert.throws(() => parseCsv(""), /empty/);
   assert.throws(() => parseCsv(`note\n${"x\n".repeat(101)}`), /at most 100/);
   assert.deepEqual(parseCsv('note\n"multi\nline"'), [{ note: "multi\nline" }]);

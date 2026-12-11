@@ -15,6 +15,11 @@ export type ImportRow = Partial<Record<(typeof IMPORT_COLUMNS)[number], string>>
  */
 export function parseCsv(text: string): ImportRow[] {
   const records: string[][] = [];
+  // The file line each kept record starts on, so an error names the line a person sees in their editor
+  // even after blank lines or a quoted note that runs over several lines.
+  const startLines: number[] = [];
+  let line = 1;
+  let recordLine = 1;
   let field = "";
   let record: string[] = [];
   let quoted = false;
@@ -23,7 +28,7 @@ export function parseCsv(text: string): ImportRow[] {
   const endRecord = () => {
     record.push(field);
     field = "";
-    if (record.length > 1 || record[0]!.trim() !== "") records.push(record);
+    if (record.length > 1 || record[0]!.trim() !== "") (records.push(record), startLines.push(recordLine));
     record = [];
   };
   while (i < src.length) {
@@ -31,14 +36,15 @@ export function parseCsv(text: string): ImportRow[] {
     if (quoted) {
       if (ch === '"' && src[i + 1] === '"') { field += '"'; i += 2; continue; }
       if (ch === '"') { quoted = false; i++; continue; }
+      if (ch === "\n" || (ch === "\r" && src[i + 1] !== "\n")) line++;
       field += ch;
       i++;
       continue;
     }
     if (ch === '"' && field === "") { quoted = true; i++; continue; }
     if (ch === ",") { record.push(field); field = ""; i++; continue; }
-    if (ch === "\r" && src[i + 1] === "\n") { endRecord(); i += 2; continue; }
-    if (ch === "\n" || ch === "\r") { endRecord(); i++; continue; }
+    if (ch === "\r" && src[i + 1] === "\n") { endRecord(); i += 2; recordLine = ++line; continue; }
+    if (ch === "\n" || ch === "\r") { endRecord(); i++; recordLine = ++line; continue; }
     field += ch;
     i++;
   }
@@ -55,7 +61,7 @@ export function parseCsv(text: string): ImportRow[] {
   if (new Set(header).size !== header.length) throw new HrvstError("a column appears twice");
   if (!header.includes("note")) throw new HrvstError("the CSV needs a note column");
   const rows = records.slice(1).map((values, n) => {
-    if (values.length > header.length) throw new HrvstError(`line ${n + 2} has more fields than the header`);
+    if (values.length > header.length) throw new HrvstError(`line ${startLines[n + 1]} has more fields than the header`);
     const row: ImportRow = {};
     header.forEach((column, k) => {
       const value = (values[k] ?? "").trim();
