@@ -440,3 +440,45 @@ test("PNG: transparency, background and bit-depth chunks must fit the colour typ
   assert.ok(!kept(pngOf(0, chunk("PLTE", hidden(768)), idat)).includes("HIDDEN"));
   assert.ok(kept(pngOf(2, chunk("PLTE", Buffer.alloc(6)), idat)).includes("PLTE"), "a suggested palette before the data stays");
 });
+
+test("JPEG: one frame, scans that belong to it, and nothing kept after a sequential picture is complete", () => {
+  const sos = (...ids: number[]) => seg(0xda, Buffer.from([ids.length, ...ids.flatMap((id) => [id, 0]), 0, 0x3f, 0]));
+  const frame = (marker: number, ids: number[]) => {
+    const b = Buffer.alloc(6 + 3 * ids.length);
+    b[0] = 8;
+    b.writeUInt16BE(50, 1);
+    b.writeUInt16BE(100, 3);
+    b[5] = ids.length;
+    ids.forEach((id, k) => b.set([id, 0x11, 0], 6 + 3 * k));
+    return seg(marker, b);
+  };
+  const data = Buffer.from([0x12, 0x34]);
+  const make = (...parts: Buffer[]) => Buffer.concat([Buffer.from([0xff, 0xd8]), seg(0xdb, Buffer.alloc(65, 1)), ...parts, Buffer.from([0xff, 0xd9])]);
+  const secret = Buffer.from("SECOND PICTURE, UNCROPPED, GPS 55.75", "latin1");
+
+  // A sequential picture scanned one component at a time, with a table between scans, is kept whole.
+  const threeScans = make(frame(0xc0, [1, 2, 3]), dht, sos(1), data, dht, sos(2), data, sos(3), data);
+  assert.deepEqual(stripPhoto(threeScans).bytes, threeScans);
+  // A progressive picture scans the same component many times.
+  const progressive = make(frame(0xc2, [1]), dht, sos(1), data, sos(1), data, sos(1), data);
+  assert.deepEqual(stripPhoto(progressive).bytes, progressive);
+
+  // Scans and tables after a sequential picture is complete are never drawn: cut.
+  const picture = make(frame(0xc0, [1]), dht, sos(1), data);
+  const extra = make(frame(0xc0, [1]), dht, sos(1), data, seg(0xdb, Buffer.alloc(65, 7)), sos(1), secret, frame(0xc0, [1]));
+  const out = stripPhoto(extra);
+  assert.deepEqual(out.bytes, picture);
+  assert.ok(out.removed.includes("data after the picture"));
+  assert.ok(!out.bytes.includes(secret));
+
+  for (const [name, bad] of [
+    ["two frames", make(frame(0xc0, [1]), frame(0xc0, [1]), dht, sos(1), data)],
+    ["a scan before the frame", make(dht, sos(1), data, frame(0xc0, [1]))],
+    ["a scan of a component the frame lacks", make(frame(0xc0, [1, 2]), dht, sos(1), data, sos(9), data)],
+    ["a component scanned twice", make(frame(0xc0, [1, 2]), dht, sos(1), data, sos(1), secret)],
+    ["two components with one id", make(frame(0xc0, [1, 1]), dht, sos(1), data)],
+    ["no scan at all", make(frame(0xc0, [1]), dht)],
+  ] as const) {
+    assert.throws(() => stripPhoto(bad), /damaged/, name);
+  }
+});
