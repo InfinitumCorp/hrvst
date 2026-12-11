@@ -40,6 +40,29 @@ test("one row per licence, with checklist answers as fact columns", () => {
   assert.equal(s.purchasesFor("cid:ann").length, 0);
 });
 
+test("a licence from a mission carries the contributor's answers as answer columns", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:bob", 500, "top up");
+  const mission = s.postMission({
+    buyer: "cid:bob", title: "Queues", brief: "", rewardCredits: 30, placeClass: "retail",
+    questions: [{ text: "Tills open?", kind: "number" }, { text: "Self-checkout working?", kind: "yesno", required: false }],
+  });
+  const cap = s.capture({ owner: "cid:ann", note: "Long queue at the tills.", placeLabel: "Shop", placeClass: "retail" });
+  const p = s.refine(cap.id, false, "cid:ann").packet!;
+  s.decide(p.id, "keep", undefined, "cid:ann");
+  s.claimMission(mission.id, "cid:ann");
+  s.submitMission(mission.id, p.id, "cid:ann", { q1: 2 });
+  s.acceptMission(mission.id, "cid:bob");
+  // A plain licence alongside it has no answers.
+  const other = s.refine(s.capture({ owner: "cid:ann", note: "Short queue.", placeLabel: "Shop", placeClass: "retail" }).id, false, "cid:ann").packet!;
+  s.decide(other.id, "list", 10, "cid:ann");
+  s.license(other.id, "cid:bob");
+  const lines = purchasesCsv(s.purchasesFor("cid:bob")).trim().split("\r\n");
+  assert.deepEqual(lines[0]!.split(",").slice(-2), ["answer:Self-checkout working?", "answer:Tills open?"]);
+  assert.deepEqual(lines[1]!.split(",").slice(-2), ["", "2"], "the skipped question is empty");
+  assert.deepEqual(lines[2]!.split(",").slice(-2), ["", ""]);
+});
+
 test("GET /v1/grants/export.csv answers text/csv with a BOM for the signed-in licensee", async () => {
   const server = createHrvstServer("svc", async () => null);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));

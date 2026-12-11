@@ -25,15 +25,26 @@ const FIXED = [
 
 /**
  * Everything a buyer licensed, one row per licence. Checklist answers become `fact:<field>` columns (the
- * union over all rows, sorted), so a spreadsheet can sort and filter on them directly.
+ * union over all rows, sorted), so a spreadsheet can sort and filter on them directly. A licence that came
+ * from a mission carries the contributor's answers, which the buyer paid for too: one `answer:<question>`
+ * column per question text (the union, sorted), empty where a row was not asked it or it was skipped.
  */
 export function purchasesCsv(deliveries: Delivery[]): string {
   const factKeys = [...new Set(deliveries.flatMap((d) => Object.keys(d.packet.facts ?? {})))].sort();
-  const rows = deliveries.map(({ grant, packet, check }) => [
-    grant.id, grant.packetId, grant.issuedAt, grant.terms, grant.priceCredits, packet.placeLabel, packet.category ?? "other",
-    (packet.tags ?? []).join(" "), packet.severity, packet.observedAt, packet.createdAt, packet.area?.lat, packet.area?.lon,
-    packet.followsUp?.status, packet.followsUp?.thread ?? packet.id, packet.quality, packet.observation, packet.proof, check,
-    ...factKeys.map((k) => packet.facts?.[k]),
-  ]);
-  return toCsv([...FIXED, ...factKeys.map((k) => `fact:${k}`)], rows);
+  const asked = [...new Set(deliveries.flatMap((d) => (d.questions ?? []).map((q) => q.text)))].sort();
+  const answerOf = (d: Delivery, text: string) => {
+    const q = d.questions?.find((x) => x.text === text);
+    return q ? d.answers?.[q.id] : undefined;
+  };
+  const rows = deliveries.map((d) => {
+    const { grant, packet, check } = d;
+    return [
+      grant.id, grant.packetId, grant.issuedAt, grant.terms, grant.priceCredits, packet.placeLabel, packet.category ?? "other",
+      (packet.tags ?? []).join(" "), packet.severity, packet.observedAt, packet.createdAt, packet.area?.lat, packet.area?.lon,
+      packet.followsUp?.status, packet.followsUp?.thread ?? packet.id, packet.quality, packet.observation, packet.proof, check,
+      ...factKeys.map((k) => packet.facts?.[k]),
+      ...asked.map((text) => answerOf(d, text)),
+    ];
+  });
+  return toCsv([...FIXED, ...factKeys.map((k) => `fact:${k}`), ...asked.map((text) => `answer:${text}`)], rows);
 }
