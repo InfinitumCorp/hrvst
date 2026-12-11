@@ -1,3 +1,6 @@
+/** A configured address with a slash on the end ("https://architect.example/") must not make "//v1/...". */
+const base = (url: string) => url.replace(/\/+$/, "");
+
 /**
  * Hand a queued HRVST fault to a running :\ARCHITECT\ server.
  * Architect's own policy still pauses before irreversible actions.
@@ -15,7 +18,7 @@ export async function deliverFault(opts: {
     "content-type": "application/json",
     ...(token ? { authorization: `Bearer ${token}` } : {}),
   });
-  const response = await fetch(`${opts.architectUrl}/v1/signals/hrvst`, {
+  const response = await fetch(`${base(opts.architectUrl)}/v1/signals/hrvst`, {
     method: "POST",
     headers: headers(opts.architectToken),
     body: JSON.stringify({
@@ -42,7 +45,7 @@ export async function deliverPending(opts: {
   architectToken?: string;
 }): Promise<string[]> {
   const auth: Record<string, string> = opts.hrvstToken ? { authorization: `Bearer ${opts.hrvstToken}` } : {};
-  const board = await fetch(`${opts.hrvstUrl}/v1/board`, { headers: auth });
+  const board = await fetch(`${base(opts.hrvstUrl)}/v1/board`, { headers: auth });
   if (!board.ok) {
     await board.body?.cancel().catch(() => {});
     throw new Error(`hrvst ${board.status}`);
@@ -53,7 +56,7 @@ export async function deliverPending(opts: {
   const done: string[] = [];
   for (const signal of signals.filter((s) => !s.delivered)) {
     const { runId } = await deliverFault({ ...opts, signalId: signal.id, goal: signal.goal, packetId: signal.packetId });
-    const marked = await fetch(`${opts.hrvstUrl}/v1/signals/${signal.id}/delivered`, {
+    const marked = await fetch(`${base(opts.hrvstUrl)}/v1/signals/${encodeURIComponent(signal.id)}/delivered`, {
       method: "POST",
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify(runId ? { architectScoreId: runId } : {}),

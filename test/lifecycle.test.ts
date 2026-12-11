@@ -112,7 +112,8 @@ test("over HTTP, top-ups and signal delivery are for services only, and the brid
     const signal = await (await post(`/v1/packets/${packet.id}/signal`, "svc")).json();
     assert.equal((await post(`/v1/signals/${signal.id}/delivered`, "t-ada")).status, 403);
 
-    const delivered = await deliverPending({ hrvstUrl, architectUrl, hrvstToken: "svc" });
+    // Addresses configured with a slash on the end still reach /v1/..., not //v1/...
+    const delivered = await deliverPending({ hrvstUrl: `${hrvstUrl}/`, architectUrl: `${architectUrl}/`, hrvstToken: "svc" });
     assert.deepEqual(delivered, [signal.id]);
     assert.equal(runs.length, 1);
     const after = await (await fetch(`${hrvstUrl}/v1/board`, { headers: { authorization: "Bearer svc" } })).json();
