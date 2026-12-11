@@ -261,3 +261,12 @@ test("a bare handle named by its site goes and the site name stays; a plain word
   }
   for (const note of ["telegram channel is busy", "Telegram: down", "VK: 2 reviews", "tg: v1.2"]) assert.equal(privacyFilter(note).text, note, note);
 });
+
+test("an email with a space around the @ or the last dot is removed; an @ in ordinary text stays", () => {
+  for (const note of ["write ivan.petrov @ mail.ru", "write ivan.petrov @mail.ru", "write ivan.petrov@ mail.ru", "write ivan@mail. ru", "write ivan.petrov@gmail .com"]) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, "write [email]", note);
+    assert.deepEqual(out.redactions, ["email"], note);
+  }
+  for (const note of ["price @ 50 rub", "meet @ the gate", "ivan@home. Then we left", "lunch @ cafe. Me too", "Queue @ 5pm. Then"]) assert.equal(privacyFilter(note).text, note, note);
+});

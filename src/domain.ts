@@ -244,6 +244,13 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // ivan[at]mail.ru, ivan (at) mail (dot) ru, ivan(собака)mail.ru. Only the bracketed word counts, so
     // "meet at mail.ru's office" stays; a plain dot must touch both labels, so a sentence's full stop is not one.
     [/[\p{L}\p{N}._%+-]+\s?[\[({<]\s?(?:at|собака|sobaka)\s?[\])}>]\s?[\p{L}\p{N}-]+(?:(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)[\p{L}\p{N}-]+)*(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})(?![\p{L}\p{N}])/giu, "[email]", "email"],
+    // An address with a space around the @ (ivan @ mail.ru, ivan @mail.ru). The local part and the domain are
+    // both needed for that, so "meet @ the gate" or "price @ 50" stays. With the space only before the @, the ending must
+    // be a common one, so a dotted handle after a word (Инстаграм @ivan.petrov) is left to the handle rule.
+    [/[\p{L}\p{N}._%+-]*[\p{L}\p{N}](?:\s?@\s[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})|\s@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:ru|рф|su|com|net|org|info|biz|kz|ua|uz|xn--p1ai))(?![\p{L}\p{N}])/giu, "[email]", "email"],
+    // ...or around the last dot (ivan@mail. ru, ivan@gmail .com). Only with a common ending, so "ivan@home. Then"
+    // still leaves the next sentence.
+    [/[\p{L}\p{N}._%+-]*[\p{L}\p{N}]\s?@\s?[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*(?:\s\.\s?|\.\s)(?:ru|рф|su|com|net|org|info|biz|kz|ua|uz|xn--p1ai)(?![\p{L}\p{N}])/giu, "[email]", "email"],
     // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789,
     // discord.com/users/<id>, github.com/ivanpetrov, max.ru/u/ivan, youtube.com/@ivanpetrov).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
