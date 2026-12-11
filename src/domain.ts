@@ -230,6 +230,21 @@ const SECRET_NAME =
 /** The value: one run of up to 64 characters without spaces, commas or semicolons, not ending in a full stop or bracket. */
 const SECRET_VALUE = "[^\\s,;]{0,63}[^\\s,;.!?:)\\]»\"'](?=$|[\\s,;.!?:)\\]»\"'])";
 
+/** A capitalised Cyrillic word, maybe double-barrelled (Римский-Корсаков). */
+const RU_WORD = "[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?";
+/** A word that ends like a Russian surname, in any case: Иванов(а/у/ым/ой), Пушкин, Достоевский, Сидоренко, Ковальчук, Черных. */
+const RU_SURNAME = "[А-ЯЁ][а-яё]*(?:-[А-ЯЁ][а-яё]+)?(?:(?:ов|ев|ёв|ин|ын)(?:а|у|ым|ой|е|ым)?|(?:ск|цк)(?:ий|ая|ого|ой|ому|им|ую)|енко|ук|юк|их|ых)";
+/**
+ * A word that makes the name after it part of a place (улица Адама Мицкевича, им. Дмитрия Шостаковича, памятник
+ * Петру Ильичу), so the name stays.
+ */
+const RU_PLACE_WORD =
+  "(?:[Уу]лиц[аеыу]|[Уу]л\\.|[Пп]роспект[аеу]?|[Пп]р-т|[Пп]р\\.|[Пп]ереул(?:ок|ка|ке)|[Пп]ер\\.|[Пп]лощад[ьи]|[Пп]л\\.|[Бб]ульвар[аеу]?|[Бб]-р|" +
+  "[Нн]абережн(?:ая|ой)|[Нн]аб\\.|[Шш]оссе|[Пп]роезд[аеу]?|[Пп]арк[аеу]?|[Сс]квер[аеу]?|[Ии]мени|[Ии]м\\.|[Пп]амятник[аеу]?|[Мм]узе[йяюе]|" +
+  "[Сс]танци[яиюе]|[Мм]етро|[Тт]еатр[аеу]?|[Шш]кол[аеыу]|[Бб]иблиотек[аеиу])";
+/** A patronymic in any case: Петрович(а/у/ем/е), Сергеевич, Петровна, Ильинична. Not Царевна or Королевна. */
+const RU_PATRONYMIC = "(?!Царевн|Королевн)[А-ЯЁ][а-яё]+(?:(?:ов|ев)ич(?:а|у|ем|е)?|(?:ов|ев|ич)н(?:а|ы|е|у|ой))";
+
 /** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
 export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
@@ -284,6 +299,12 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // stays and the handle goes: 5 to 32 Latin letters, digits, _ or dots, starting with a letter and holding a digit,
     // _ or dot, so "telegram channel" or "telegram: down" stays. (A handle of plain letters is too like a word to tell.)
     [/(?<=(?<![\p{L}\p{N}])(?:telegram|tg|телеграмм?|телега|тг|vk|вк|vkontakte|вконтакте|instagram|insta|инстаграмм?|инста|whatsapp|ватсап|вотсап|viber|вайбер|discord|дискорд|skype|скайп)(?:\s?[:\u2010-\u2015\u2212-]\s?|\s))[A-Za-z](?=[A-Za-z0-9_.]*[0-9_.][A-Za-z0-9_])(?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){4,31}(?![\p{L}\p{N}_])/giu, "[handle]", "handle"],
+    // A Russian full name: a first name and patronymic (Иван Петрович, Анне Сергеевне), with the surname before it
+    // when that word ends like one (Иванов, Петровой, Сидоренко) and any capitalised word after it; or a surname with
+    // initials (Иванов И.И., И. И. Иванов). A patronymic alone, a word before it ending like a verb (Спросить
+    // Петровича), a place (Барановичи) or a name that is part of one (улица Адама Мицкевича) stays.
+    [new RegExp(`(?<![\\p{L}\\p{N}])(?<!${RU_PLACE_WORD}\\s?)(?:${RU_SURNAME}\\s)?${RU_WORD}(?<!ть|ти|сь|ся)\\s${RU_PATRONYMIC}(?:\\s${RU_WORD})?(?![\\p{L}\\p{N}])`, "gu"), "[name]", "name"],
+    [new RegExp(`(?<![\\p{L}\\p{N}])(?:${RU_SURNAME}\\s?[А-ЯЁ]\\.\\s?[А-ЯЁ]\\.|[А-ЯЁ]\\.\\s?[А-ЯЁ]\\.\\s?${RU_WORD})(?![\\p{L}\\p{N}])`, "gu"), "[name]", "name"],
     // A crypto wallet address names whoever holds it, and every payment to or from it is public. Before the
     // card and digit rules, which would cut an Ethereum address into a [card] and a readable rest. Each form
     // must pass its own checksum (Ethereum has none that every wallet writes, but "0x" and 40 hex digits is

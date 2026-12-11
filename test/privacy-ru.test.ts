@@ -318,3 +318,24 @@ test("a password, PIN or door code after its name goes and the name stays; the n
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("a Russian full name with a patronymic or initials goes; a patronymic alone, a place or a name in a street's name stays", () => {
+  for (const [note, want] of [
+    ["Иванов Иван Иванович живёт тут", "[name] живёт тут"],
+    ["Спросить Ивана Петровича у входа", "Спросить [name] у входа"],
+    ["Позвонить Анне Сергеевне.", "Позвонить [name]."],
+    ["Звонила Мария Ильинична Петрова, жалоба", "Звонила [name], жалоба"],
+    ["Директор Петров П.П., кабинет 3", "Директор [name], кабинет 3"],
+    ["Ответил И. И. Иванов", "Ответил [name]"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["name"], note);
+  }
+  for (const note of [
+    "Спросить Петровича", "Звонил И.И.", "Старый Москвич стоит", "Город Барановичи", "Петровский парк", "Кафе Спящая Царевна",
+    "улица Адама Мицкевича, 5", "Школа им. Дмитрия Шостаковича", "памятник Ивану Петровичу",
+  ]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});
