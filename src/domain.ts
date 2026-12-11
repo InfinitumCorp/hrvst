@@ -329,6 +329,12 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // A vehicle identification number names a car and so its owner: 17 characters without I, O or Q, the last
     // four digits (XTA210990Y2766389, 1HGCM82633A004352). At least one letter, so a plain digit run is left to the rules below.
     [/(?<![\p{L}\p{N}])[A-HJ-NPR-Z0-9]{13}\d{4}(?![\p{L}\p{N}])/giu, "[id]", "vehicle-id", (m) => /[A-Z]/i.test(m)],
+    // A Russian taxpayer or registration number after its name (ИНН 7707083893, ИНН: 500100732259, ОГРН
+    // 1027700132195, ОГРНИП …, INN …): the name stays and the number goes as a document number, not as the
+    // phone the digit rules below would call it. A 12-digit personal INN passes its two check digits even
+    // without the name; no phone or card has 12 bare digits, so it is nothing else.
+    [/(?<=(?<![\p{L}\p{N}])(?:ИНН|INN|ОГРНИП|ОГРН|OGRNIP|OGRN)\s?(?:[:№#\u2010-\u2015\u2212-]\s?)?)\d{10,15}(?!\d)/giu, "[id]", "national-id"],
+    [/(?<![\d+])\d{12}(?!\d)/g, "[id]", "national-id", inn12],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     // Spaces or any dash between digits; dots or slashes only in the 4-4-4-4 card layout, so a row of prices is not one.
@@ -422,6 +428,13 @@ function iban(match: string): boolean {
     for (const d of v) rest = (rest * 10 + Number(d)) % 97;
   }
   return rest === 1;
+}
+
+/** A 12-digit Russian personal INN: two check digits, each a weighted sum mod 11 mod 10 (one run in 121 passes by chance). */
+function inn12(match: string): boolean {
+  const d = [...match].map(Number);
+  const check = (weights: number[]) => (weights.reduce((sum, w, i) => sum + w * d[i], 0) % 11) % 10;
+  return check([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[10] && check([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[11];
 }
 
 /** The Luhn checksum that payment card numbers carry; random digit runs fail it nine times in ten. */

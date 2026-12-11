@@ -339,3 +339,24 @@ test("a Russian full name with a patronymic or initials goes; a patronymic alone
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("an INN or OGRN after its name goes as a document number, not a phone; a 12-digit INN goes by its check digits", () => {
+  for (const [note, want] of [
+    ["ИНН 7707083893, звонить днём", "ИНН [id], звонить днём"],
+    ["ИНН: 500100732259", "ИНН: [id]"],
+    ["инн 500100732259", "инн [id]"],
+    ["ИНН\u20137707083893", "ИНН\u2013[id]"],
+    ["ОГРН 1027700132195", "ОГРН [id]"],
+    ["ОГРНИП 304500116000157", "ОГРНИП [id]"],
+    ["INN 7707083893", "INN [id]"],
+    ["Клиент 500100732259 ждёт", "Клиент [id] ждёт"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["national-id"], note);
+  }
+  // A 12-digit run that fails the INN check digits, or a phone, keeps its old label; a word ending in "инн" is no name.
+  for (const [note, label] of [["заказ 123456789012", "phone"], ["Тел. 89123456789", "phone"], ["МИННЕСОТА 7707083893", "phone"]] as const) {
+    assert.deepEqual(privacyFilter(note).redactions, [label], note);
+  }
+});
