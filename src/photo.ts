@@ -47,13 +47,15 @@ function stripJpeg(src: Buffer): StrippedPhoto {
   /** A sequential picture whose every component has been scanned: decoders read nothing more before EOI. */
   let complete = false;
   /**
-   * Tables (quantization, Huffman, arithmetic, restart interval) defined since the last scan, by table, with the
-   * kept segment that defines it. A scan uses what is defined; a table defined again before any scan, or never
-   * followed by a scan, is never used, so a segment holding only such tables is cut.
+   * Table segments (quantization, Huffman, arithmetic, restart interval) by their place in `out`, each table
+   * apart, and the tables defined since the last scan. A scan uses what is defined; a table defined again before
+   * any scan (in a later segment or the same one), or never followed by a scan, is never used, so it is cut, and
+   * a segment left with no table is cut whole.
    */
-  const unused = new Map<string, { at: number; keys: Set<string> }>();
-  const cutUnused = (owner: { at: number; keys: Set<string> }) => {
-    out[owner.at] = Buffer.alloc(0);
+  const tableSegments = new Map<number, { marker: number; tables: JpegTable[] }>();
+  const unused = new Map<string, JpegTable>();
+  const cutUnused = (table: JpegTable) => {
+    table.cut = true;
     removed.add("unused tables");
   };
   let i = 2;
@@ -64,7 +66,7 @@ function stripJpeg(src: Buffer): StrippedPhoto {
     if (marker === 0xd9) {
       // An end with no scan holds no picture.
       if (!scanned.size) throw bad();
-      for (const owner of new Set(unused.values())) cutUnused(owner);
+      for (const table of unused.values()) cutUnused(table);
       out.push(src.subarray(i, i + 2));
       if (i + 2 < src.length) removed.add("trailing data");
       break;
@@ -132,13 +134,13 @@ function stripJpeg(src: Buffer): StrippedPhoto {
       if (!progressive && scanned.size === components.length) complete = true;
       unused.clear();
     }
-    const keys = jpegTableKeys(marker, src.subarray(i + 4, end));
-    if (keys.size) {
-      const owner = { at: out.length, keys };
-      for (const key of keys) {
-        const before = unused.get(key);
-        if (before && before.keys.delete(key) && !before.keys.size) cutUnused(before);
-        unused.set(key, owner);
+    const tables = jpegTables(marker, src.subarray(i + 4, end));
+    if (tables.length) {
+      tableSegments.set(out.length, { marker, tables });
+      for (const table of tables) {
+        const before = unused.get(table.key);
+        if (before) cutUnused(before);
+        unused.set(table.key, table);
       }
     }
     out.push(src.subarray(i, end));
@@ -149,25 +151,39 @@ function stripJpeg(src: Buffer): StrippedPhoto {
       i = j;
     }
   }
+  // Rebuild each table segment that lost a table from the tables it still holds.
+  for (const [at, { marker, tables }] of tableSegments) {
+    const kept = tables.filter((table) => !table.cut);
+    if (kept.length === tables.length) continue;
+    const body = Buffer.concat(kept.map((table) => table.bytes));
+    out[at] = kept.length ? Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff]), body]) : Buffer.alloc(0);
+  }
   return finish("image/jpeg", Buffer.concat(out), width, height, removed);
 }
 
-/** The tables a quantization, Huffman, arithmetic conditioning or restart interval segment defines. */
-function jpegTableKeys(marker: number, data: Buffer): Set<string> {
-  const keys = new Set<string>();
-  if (marker === 0xdd) keys.add("restart");
-  else if (marker === 0xcc) for (let p = 0; p + 1 < data.length; p += 2) keys.add(`arithmetic ${data[p]}`);
+/** One table in a JPEG table segment: which table it defines, its bytes, and whether it is cut as never used. */
+type JpegTable = { key: string; bytes: Buffer; cut: boolean };
+
+/** The tables a quantization, Huffman, arithmetic conditioning or restart interval segment defines, in order. */
+function jpegTables(marker: number, data: Buffer): JpegTable[] {
+  const tables: JpegTable[] = [];
+  const add = (key: string, from: number, to: number) => tables.push({ key, bytes: data.subarray(from, to), cut: false });
+  if (marker === 0xdd) add("restart", 0, data.length);
+  else if (marker === 0xcc) for (let p = 0; p + 1 < data.length; p += 2) add(`arithmetic ${data[p]}`, p, p + 2);
   else if (marker === 0xdb) {
-    for (let p = 0; p < data.length; p += 1 + (data[p]! >> 4 ? 128 : 64)) keys.add(`quantization ${data[p]! & 0x0f}`);
+    for (let p = 0, next; p < data.length; p = next) {
+      next = p + 1 + (data[p]! >> 4 ? 128 : 64);
+      add(`quantization ${data[p]! & 0x0f}`, p, next);
+    }
   } else if (marker === 0xc4) {
-    for (let p = 0; p + 17 <= data.length;) {
-      keys.add(`huffman ${data[p]}`);
+    for (let p = 0, next; p + 17 <= data.length; p = next) {
       let codes = 0;
       for (let k = 1; k <= 16; k++) codes += data[p + k]!;
-      p += 17 + codes;
+      next = p + 17 + codes;
+      add(`huffman ${data[p]}`, p, next);
     }
   }
-  return keys;
+  return tables;
 }
 
 /** Where the entropy-coded data starting at `from` ends: at a marker other than a stuffed 0xFF00 or a restart marker. */

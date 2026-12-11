@@ -499,9 +499,22 @@ test("JPEG: tables defined again before any scan uses them, or never used, are c
   assert.ok(out.removed.includes("unused tables"));
   assert.ok(!out.bytes.includes(Buffer.from("GPS")));
 
-  // A segment holding a table still in use alongside a superseded one is kept whole.
-  const both = seg(0xdb, Buffer.concat([Buffer.from([0x00]), Buffer.alloc(64, 1), Buffer.from([0x01]), Buffer.alloc(64, 2)]));
-  const keep = Buffer.concat([soi, both, dqt0, sof(100, 50), dht, sos, data, eoi]);
+  // A segment holding a table still in use alongside a superseded one keeps only the table in use.
+  const dqt1 = Buffer.concat([Buffer.from([0x01]), Buffer.alloc(64, 2)]);
+  const both = seg(0xdb, Buffer.concat([hiddenQ(7).subarray(4), dqt1]));
+  const trimmed = stripPhoto(Buffer.concat([soi, both, dqt0, sof(100, 50), dht, sos, data, eoi]));
+  assert.deepEqual(trimmed.bytes, Buffer.concat([soi, seg(0xdb, dqt1), dqt0, sof(100, 50), dht, sos, data, eoi]));
+  assert.ok(trimmed.removed.includes("unused tables"));
+
+  // One segment defining the same table again and again: only its last copy is used, so only it is kept.
+  const repeated = seg(0xdb, Buffer.concat([...Array.from({ length: 50 }, (_, n) => hiddenQ(n).subarray(4)), dqt0.subarray(4)]));
+  const once = stripPhoto(Buffer.concat([soi, repeated, sof(100, 50), dht, sos, data, eoi]));
+  assert.deepEqual(once.bytes, Buffer.concat([soi, dqt0, sof(100, 50), dht, sos, data, eoi]));
+  assert.ok(!once.bytes.includes(Buffer.from("GPS")));
+
+  // A segment whose tables are all used is kept byte for byte.
+  const pair = seg(0xdb, Buffer.concat([dqt0.subarray(4), dqt1]));
+  const keep = Buffer.concat([soi, pair, sof(100, 50), dht, sos, data, eoi]);
   assert.deepEqual(stripPhoto(keep).bytes, keep);
 
   // A progressive picture: tables between scans are used by the next scan; tables after the last scan are cut.
