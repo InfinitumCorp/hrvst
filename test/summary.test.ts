@@ -109,6 +109,13 @@ test("summarise: price figures use one currency, never a median across roubles a
   const unnamed = [1, 2, 3, 4, 5].map((n, i) => priced(`cid:u${i}`, n));
   const u = summarise("price", unnamed).fields.find((x) => x.key === "price")!;
   assert.deepEqual([u.currency, u.answered, u.median], [undefined, 5, 3], "no currency named: all prices, as before");
+
+  // "other" could be any currency, so those prices never share a median, even when no RUB, USD or EUR price exists.
+  const others = [1, 2, 3, 4, 5].map((n, i) => priced(`cid:o${i}`, n * 1000, "other"));
+  const o = summarise("price", others).fields.find((x) => x.key === "price")!;
+  assert.deepEqual(o, { key: "price", kind: "number", answered: 0 });
+  const mixed = summarise("price", [...unnamed, ...others]).fields.find((x) => x.key === "price")!;
+  assert.deepEqual([mixed.answered, mixed.median, mixed.max], [5, 3, 5]);
 });
 
 test("summarise: a field answered only by one or two people shows its count, not their values", () => {
