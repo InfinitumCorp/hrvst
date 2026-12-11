@@ -1656,6 +1656,8 @@ export class HrvstBackend {
       owner: cid,
       exportedAt: iso(),
       ...this.snapshotFor(cid),
+      // The board shows the newest 50 activity lines; the download is everything kept (up to ACTIVITY_PER_ACCOUNT), newest first.
+      activity: this.activity.filter((a) => a.account === cid).reverse(),
       usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
       photos: [...this.captures.values()]
         .filter((c) => c.owner === cid && c.photo && this.photos.has(c.id))

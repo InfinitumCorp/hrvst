@@ -110,6 +110,23 @@ test("claiming and releasing someone's mission over and over cannot push other p
   assert.deepEqual(kinds(back, "cid:field"), ["sold"]);
 });
 
+test("the download holds every activity line kept, not only the 50 the board shows", () => {
+  const s = store();
+  const m = s.postMission({ buyer: "cid:buyer", title: "Ramps", brief: "", rewardCredits: 40, placeClass: "street" });
+  for (let i = 0; i < 120; i++) {
+    s.claimMission(m.id, `cid:p${i}`);
+    s.releaseMission(m.id, `cid:p${i}`);
+  }
+  const kept = s.activity.filter((a) => a.account === "cid:buyer");
+  assert.equal(kept.length, ACTIVITY_PER_ACCOUNT);
+  assert.equal(s.snapshotFor("cid:buyer").activity.length, 50);
+  const exported = s.exportFor("cid:buyer").activity;
+  assert.equal(exported.length, ACTIVITY_PER_ACCOUNT);
+  assert.deepEqual(exported.map((a) => a.id), kept.map((a) => a.id).reverse(), "newest first, as on the board");
+  assert.deepEqual(exported.slice(0, 50), s.snapshotFor("cid:buyer").activity);
+  assert.equal(s.exportFor("cid:p0").activity.length, 0, "nobody else's lines");
+});
+
 test("a person holds at most OPEN_CLAIMS_PER_PERSON claimed missions, and waits before claiming one they gave back", () => {
   const s = store();
   const post = (i: number) => s.postMission({ buyer: "cid:buyer", title: `Ramp ${i}`, brief: "", rewardCredits: 5, placeClass: "street" });
