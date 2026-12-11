@@ -247,10 +247,10 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // An address with a space around the @ (ivan @ mail.ru, ivan @mail.ru). The local part and the domain are
     // both needed for that, so "meet @ the gate" or "price @ 50" stays. With the space only before the @, the ending must
     // be a common one, so a dotted handle after a word (Инстаграм @ivan.petrov) is left to the handle rule.
-    [/[\p{L}\p{N}._%+-]*[\p{L}\p{N}](?:\s?@\s[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})|\s@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:ru|рф|su|com|net|org|info|biz|kz|ua|uz|xn--p1ai))(?![\p{L}\p{N}])/giu, "[email]", "email"],
+    [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]*[\p{L}\p{N}](?:\s?@\s[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})|\s@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.(?:ru|рф|su|com|net|org|info|biz|kz|ua|uz|xn--p1ai))(?![\p{L}\p{N}])/giu, "[email]", "email"],
     // ...or around the last dot (ivan@mail. ru, ivan@gmail .com). Only with a common ending, so "ivan@home. Then"
     // still leaves the next sentence.
-    [/[\p{L}\p{N}._%+-]*[\p{L}\p{N}]\s?@\s?[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*(?:\s\.\s?|\.\s)(?:ru|рф|su|com|net|org|info|biz|kz|ua|uz|xn--p1ai)(?![\p{L}\p{N}])/giu, "[email]", "email"],
+    [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]*[\p{L}\p{N}]\s?@\s?[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*(?:\s\.\s?|\.\s)(?:ru|рф|su|com|net|org|info|biz|kz|ua|uz|xn--p1ai)(?![\p{L}\p{N}])/giu, "[email]", "email"],
     // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789,
     // discord.com/users/<id>, github.com/ivanpetrov, max.ru/u/ivan, youtube.com/@ivanpetrov).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
