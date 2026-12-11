@@ -399,3 +399,44 @@ test("data hidden in a PNG end chunk, or under JPEG markers that start no segmen
     assert.throws(() => stripPhoto(hidden), /JPEG or PNG|photo/i, `marker ${marker}`);
   }
 });
+
+test("PNG: transparency, background and bit-depth chunks must fit the colour type; a stray palette is cut", () => {
+  const pngOf = (colour: number, ...middle: Buffer[]) => {
+    const ihdr = Buffer.alloc(13);
+    ihdr.writeUInt32BE(20, 0);
+    ihdr.writeUInt32BE(10, 4);
+    ihdr.set([8, colour, 0, 0, 0], 8);
+    return Buffer.concat([
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      chunk("IHDR", ihdr),
+      ...middle,
+      chunk("IEND", ""),
+    ]);
+  };
+  const idat = chunk("IDAT", Buffer.from([1]));
+  const kept = (src: Buffer) => stripPhoto(src).bytes.toString("latin1");
+  const hidden = (n: number) => Buffer.from("HIDDEN-".padEnd(n, "x"), "latin1");
+
+  // Colour without alpha: tRNS is one 6-byte colour, bKGD 6 bytes, sBIT 3.
+  const rgb = kept(pngOf(2, chunk("tRNS", hidden(200)), chunk("bKGD", hidden(1)), chunk("sBIT", hidden(4)), idat));
+  for (const gone of ["tRNS", "bKGD", "sBIT", "HIDDEN"]) assert.ok(!rgb.includes(gone), gone);
+  const rgbOk = kept(pngOf(2, chunk("sBIT", Buffer.alloc(3)), chunk("tRNS", Buffer.alloc(6)), chunk("bKGD", Buffer.alloc(6)), idat));
+  for (const stays of ["tRNS", "bKGD", "sBIT"]) assert.ok(rgbOk.includes(stays), stays);
+
+  // An image with an alpha channel has no tRNS; grey with alpha has a 2-byte bKGD.
+  const rgba = kept(pngOf(6, chunk("tRNS", Buffer.alloc(6)), chunk("bKGD", Buffer.alloc(2)), idat));
+  assert.ok(!rgba.includes("tRNS") && !rgba.includes("bKGD"));
+  assert.ok(kept(pngOf(4, chunk("bKGD", Buffer.alloc(2)), idat)).includes("bKGD"));
+
+  // Palette: tRNS at most one byte per entry; no palette before the image data is refused.
+  const pal = chunk("PLTE", Buffer.alloc(6));
+  assert.ok(!kept(pngOf(3, pal, chunk("tRNS", hidden(3)), idat)).includes("HIDDEN"), "2 entries, 3 alpha bytes");
+  assert.ok(kept(pngOf(3, pal, chunk("tRNS", Buffer.alloc(2)), idat)).includes("tRNS"));
+  assert.throws(() => stripPhoto(pngOf(3, idat, pal)), /damaged/);
+  assert.throws(() => stripPhoto(pngOf(5, idat)), /damaged/, "no such colour type");
+
+  // A palette after the image data, or in a grey image, is never used.
+  assert.ok(!kept(pngOf(2, idat, chunk("PLTE", hidden(768)))).includes("HIDDEN"));
+  assert.ok(!kept(pngOf(0, chunk("PLTE", hidden(768)), idat)).includes("HIDDEN"));
+  assert.ok(kept(pngOf(2, chunk("PLTE", Buffer.alloc(6)), idat)).includes("PLTE"), "a suggested palette before the data stays");
+});
