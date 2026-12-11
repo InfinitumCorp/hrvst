@@ -121,6 +121,10 @@ test("POST /v1/captures/import takes CSV or rows", async () => {
     const odd = await (await post({ owner: "cid:bulk", rows: [{ note: { text: "hi" } }, { note: "Broken bench in the park.", placeLabel: ["Park"] }] })).json();
     assert.equal(odd.imported, 0, "an object or list is not text, so no \"[object Object]\" capture is made");
     assert.deepEqual(odd.errors.map((e: { error: string }) => e.error), ["note must be text", "placeLabel must be text"]);
+    // null or blank area and placeClass are "not given", as a blank CSV cell is: the place is the street.
+    const blanks = await (await post({ owner: "cid:bulk", rows: [{ note: "Blank place class.", placeClass: "" }, { note: "Null place class.", placeClass: null, area: null }, { note: "Blank area.", area: "" }] })).json();
+    assert.deepEqual([blanks.imported, blanks.errors], [3, []]);
+    assert.deepEqual(blanks.captureIds.map((id: string) => getBackend().captures.get(id)!.placeClass), ["street", "street", "street"]);
 
     assert.equal((await post({ owner: "cid:bulk" })).status, 400);
     assert.equal((await post({ owner: "cid:bulk", csv: "note,ssn\nx,1" })).status, 400);

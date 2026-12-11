@@ -585,13 +585,14 @@ export function createHrvstServer(
           try {
             if (!row || typeof row !== "object" || Array.isArray(row)) throw new HrvstError("a row must be an object");
             const r = row as Record<string, unknown>;
-            if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
+            // Left out, null or blank are the same, as in a CSV cell or a single capture; only a real area is refused.
+            if (r.area !== undefined && r.area !== null && r.area !== "") throw new HrvstError("an import cannot carry an area");
             const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
             return {
               // Text or a number as given; an object or list is that row's error, not "[object Object]".
               note: text(r, "note"),
               placeLabel: text(r, "placeLabel"),
-              placeClass: place(r.placeClass ?? "street"),
+              placeClass: place(r.placeClass === undefined || r.placeClass === null || r.placeClass === "" ? "street" : r.placeClass),
               mediaKind: "note" as const,
               ...captureDetails({ ...r, tags }),
             };

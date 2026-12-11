@@ -199,7 +199,7 @@ A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped 
 
 `POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
 - `csv`: a header line, then one capture per line. The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
-- `rows`: an array of objects with the same fields.
+- `rows`: an array of objects with the same fields. A field sent as `null` or blank counts as not given, as a blank CSV cell does.
 
 How it behaves:
 - **Each row stands alone.** Good rows go in. Bad rows come back as `errors`, each with its row number (counting from 1, the first data row) and the reason.
