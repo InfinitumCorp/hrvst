@@ -146,3 +146,28 @@ test("dotted numbers that are not phones or cards stay, and emoji keep their joi
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("Russian phones broken up digit by digit, in odd groups or with underscores or slashes, and lower-case IBANs, are removed", () => {
+  for (const [note, label] of [
+    ["Звоните 8 9 1 2 3 4 5 6 7 8 9, спросить Ивана.", "phone"],
+    ["Звоните +7 9 1 2 3 4 5 6 7 8 9, спросить Ивана.", "phone"],
+    ["Звоните 89 12 34 56 78 9, спросить Ивана.", "phone"],
+    ["Звоните 8_912_345_67_89, спросить Ивана.", "phone"],
+    ["Звоните 8/912/345/67/89, спросить Ивана.", "phone"],
+    ["Звоните 7 912 345 67 89, спросить Ивана.", "phone"],
+    ["Звоните 8.9.1.2.3.4.5.6.7.8.9, спросить Ивана.", "phone"],
+    ["Счёт de89 3704 0044 0532 0130 00, спросить Ивана.", "bank-account"],
+    ["Счёт de89370400440532013000, спросить Ивана.", "bank-account"],
+  ] as const) {
+    const out = privacyFilter(note);
+    const token = label === "phone" ? "phone" : "account";
+    assert.equal(out.text, `${note.split(" ")[0]} [${token}], спросить Ивана.`, note);
+    assert.deepEqual(out.redactions, [label], note);
+  }
+});
+
+test("rows of prices, sizes, times and dates are not taken for a broken-up phone", () => {
+  for (const note of ["Prices 8 400 300 250 120 rub", "Open 8:00-21:00, 7 days", "Queue 7 people, 3 tills, wait 15 min", "From 8.12.2026 to 9.12.2026", "Sizes 38 39 40 41 42 43", "Rooms 7 8 9 10 11 12 13 14"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

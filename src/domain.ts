@@ -246,7 +246,9 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
     // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
-    [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
+    // Upper or lower case (de89 3704 …): the check works on the upper-case form. Every IBAN holds at least ten
+    // digits, so a run of ordinary words that happens to pass mod 97 is not taken for one.
+    [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/gi, "[account]", "bank-account", (m) => iban(m) && digitCount(m, 10, 34)],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     // Spaces or any dash between digits; dots only in the 4-4-4-4 card layout, so a row of prices is not one.
@@ -257,6 +259,11 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // needs its dot, and a mobile or landline without the prefix must start with 9, 3, 4 or 8, so no such
     // number can be an IP address (the first part would be over 255) or a decimal.
     [/(?<![\d.])(?:(?:\+7|8)\.?)?[3489]\d{2}\.\d{3}\.\d{2}\.\d{2}(?![\d.])|(?<![\d.])(?:\+7|8)\.?\(\d{3}\)\.?\d{3}\.\d{2}\.\d{2}(?![\d.])/g, "[phone]", "phone"],
+    // A Russian number broken up any other way: digit by digit (8 9 1 2 3 4 5 6 7 8 9), in odd groups
+    // (89 12 34 56 78 9), or with underscores or slashes (8_912_345_67_89). +7, 7 or 8, then exactly ten
+    // digits starting with 3, 4, 8 or 9 (the Russian mobile and landline codes), with up to three separators
+    // between digits and no further digit after, so a longer row of numbers is not cut into one.
+    [/(?<![\d+])(?:\+\s?7|7|8)(?:[\s._\/()\u2010-\u2015\u2212-]{0,3})[3489](?:[\s._\/()\u2010-\u2015\u2212-]{0,3}\d){9}(?![\s._\/()\u2010-\u2015\u2212-]{0,3}\d)/g, "[phone]", "phone"],
     [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],
     // A Russian mobile without the 8 or +7, grouped 3-3-2-2 and starting with 9 (912-345-67-89).
     [/(?<![\d\u2010-\u2015\u2212-])(?:\(9\d{2}\)\s?|9\d{2}[\s\u2010-\u2015\u2212-])\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
@@ -304,7 +311,7 @@ function digitCount(match: string, min: number, max: number): boolean {
 
 /** The IBAN check: country and check digits moved to the end, letters as 10-35, the number mod 97 is 1. */
 function iban(match: string): boolean {
-  const compact = match.replace(/\s/g, "");
+  const compact = match.replace(/\s/g, "").toUpperCase();
   if (compact.length < 15 || compact.length > 34) return false;
   const moved = compact.slice(4) + compact.slice(0, 4);
   let rest = 0;
