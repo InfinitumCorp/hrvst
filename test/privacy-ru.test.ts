@@ -185,3 +185,32 @@ test("a profile link's query, Telegram and Viber app links, and punycode email d
     assert.deepEqual(out.redactions, [token], note);
   }
 });
+
+test("bracketed-@ emails, slashed cards, and Discord, GitHub, MAX, Dzen, ok.ru, Skype and WhatsApp links are removed", () => {
+  for (const [note, token] of [
+    ["Почта ivan[at]mail.ru, спросить Ивана.", "email"],
+    ["Почта ivan (at) mail (dot) ru, спросить Ивана.", "email"],
+    ["Почта ivan(собака)mail.ru, спросить Ивана.", "email"],
+    ["Почта ivan [at] gmail [dot] com, спросить Ивана.", "email"],
+    ["Карта 4111/1111/1111/1111, спросить Ивана.", "card"],
+    ["Профиль https://discord.com/users/123456789012345678, спросить Ивана.", "handle"],
+    ["Профиль discord.gg/abcd123, спросить Ивана.", "handle"],
+    ["Профиль github.com/ivanpetrov, спросить Ивана.", "handle"],
+    ["Профиль max.ru/u/ivan_petrov, спросить Ивана.", "handle"],
+    ["Профиль dzen.ru/ivan_petrov, спросить Ивана.", "handle"],
+    ["Профиль ok.ru/ivan.petrov, спросить Ивана.", "handle"],
+    ["Профиль youtube.com/@ivanpetrov, спросить Ивана.", "handle"],
+    ["Профиль skype:ivan.petrov?call, спросить Ивана.", "handle"],
+    ["Профиль whatsapp://send?phone=79123456789, спросить Ивана.", "handle"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, `${note.split(" ")[0]} [${token}], спросить Ивана.`, note);
+    assert.deepEqual(out.redactions, [token], note);
+  }
+});
+
+test("an unbracketed 'at', a bare site name, and slashed rows of numbers stay", () => {
+  for (const note of ["Meet at mail.ru office", "Write me (at) noon. Thanks", "Prices 1200/1500/1800/2000", "Years 2024/2025/2026/2027", "ok.ru is slow today", "youtube.com was down"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

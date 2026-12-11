@@ -112,9 +112,9 @@ Every note, place name, text answer and text fact goes through the privacy filte
 
 | What | Becomes |
 |---|---|
-| Email addresses, in Latin or Cyrillic (иван@почта.рф) | `[email]` |
-| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov), and links to their profile or chat (t.me/ivan_petrov, vk.com/id123456, wa.me/…, with any ?id=… after them, and tg:// or viber:// app links) | `[handle]` |
-| Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
+| Email addresses, in Latin or Cyrillic (иван@почта.рф), also with the @ or dots in brackets (ivan[at]mail.ru, ivan (собака) mail (dot) ru) | `[email]` |
+| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov), and links to their profile or chat (t.me/ivan_petrov, vk.com/id123456, wa.me/…, discord.com/users/…, discord.gg/…, github.com/…, ok.ru/…, dzen.ru/…, max.ru/u/…, youtube.com/@…, with any ?id=… after them, and tg://, viber://, whatsapp://, sgnl://, skype: or callto: app links) | `[handle]` |
+| Payment card numbers (13 to 19 digits that pass the Luhn check, spaced, dashed, or 4-4-4-4 with dots or slashes) | `[card]` |
 | Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89, 89123456789 and 912-345-67-89, or broken up digit by digit (8 9 1 2 3 4 5 6 7 8 9) or with underscores or slashes, and any number written with a + and a country code (+44 20 7946 0958) | `[phone]` |
 | US-style ID numbers, Russian SNILS (112-233-445 95) and passport series and number (4510 123456) | `[id]` |
 | Bank account numbers written as an IBAN, in upper or lower case (checked with its mod-97 check digits) | `[account]` |

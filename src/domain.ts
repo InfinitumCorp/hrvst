@@ -240,12 +240,18 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
     // The top-level name may be in letters or in its punycode form (ivan@xn--80a1acny.xn--p1ai, which is почта.рф).
     [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})/giu, "[email]", "email"],
-    // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
+    // The same with the @ (and maybe the dots) written in brackets, the usual way to dodge a filter:
+    // ivan[at]mail.ru, ivan (at) mail (dot) ru, ivan(собака)mail.ru. Only the bracketed word counts, so
+    // "meet at mail.ru's office" stays; a plain dot must touch both labels, so a sentence's full stop is not one.
+    [/[\p{L}\p{N}._%+-]+\s?[\[({<]\s?(?:at|собака|sobaka)\s?[\])}>]\s?[\p{L}\p{N}-]+(?:(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)[\p{L}\p{N}-]+)*(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})(?![\p{L}\p{N}])/giu, "[email]", "email"],
+    // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789,
+    // discord.com/users/<id>, github.com/ivanpetrov, max.ru/u/ivan, youtube.com/@ivanpetrov).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
-    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?(?:\?[\p{L}\p{N}_.=&%+-]*)?/giu, "[handle]", "handle"],
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me|discord\.gg|discord(?:app)?\.com\/users|github\.com|dzen\.ru|max\.ru\/u|youtube\.com(?=\/@)|threads\.net(?=\/@))\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?(?:\?[\p{L}\p{N}_.=&%+-]*)?/giu, "[handle]", "handle"],
     // The query goes too: facebook.com/profile.php?id=1000123 names the person by its id. So do Telegram
-    // and Viber app links (tg://resolve?domain=ivan_petrov, viber://chat?number=...).
-    [/(?<![\p{L}\p{N}.-])(?:tg|viber):\/\/[\p{L}\p{N}_.\/?=&%+-]*[\p{L}\p{N}_]/giu, "[handle]", "handle"],
+    // and Viber app links (tg://resolve?domain=ivan_petrov, viber://chat?number=...), WhatsApp and Signal
+    // ones, and Skype or callto: links, which may leave out the // (skype:ivan.petrov?call).
+    [/(?<![\p{L}\p{N}.-])(?:(?:tg|viber|whatsapp|sgnl):\/\/|(?:skype|callto):(?:\/\/)?)[\p{L}\p{N}_.\/?=&%+-]*[\p{L}\p{N}_]/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
@@ -255,8 +261,8 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/gi, "[account]", "bank-account", (m) => iban(m) && digitCount(m, 10, 34)],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
-    // Spaces or any dash between digits; dots only in the 4-4-4-4 card layout, so a row of prices is not one.
-    [/(?<!\d)\d(?:[ \u2010-\u2015\u2212-]?\d){12,18}(?!\d)|(?<![\d.])\d{4}(?:\.\d{4}){3}(?![\d.])/g, "[card]", "card", luhn],
+    // Spaces or any dash between digits; dots or slashes only in the 4-4-4-4 card layout, so a row of prices is not one.
+    [/(?<!\d)\d(?:[ \u2010-\u2015\u2212-]?\d){12,18}(?!\d)|(?<![\d.\/])\d{4}(?:([.\/])\d{4})(?:\1\d{4}){2}(?![\d.\/])/g, "[card]", "card", luhn],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
     // The same written with dots (8.912.345.67.89, +7.912.345.67.89, 912.345.67.89, 495.123.45.67). Every group
