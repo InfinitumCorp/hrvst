@@ -142,3 +142,13 @@ test("an issuer that cannot answer is a 503 to try again, never a 401 that signs
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("an issuer address with stray spaces asks the right userinfo URL", async () => {
+  const asked: string[] = [];
+  const verify = createCidVerifier(" https://id.example/ \n", async (url) => {
+    asked.push(url);
+    return new Response(JSON.stringify({ cid: "cid:ada" }), { status: 200 });
+  });
+  assert.equal((await verify("t-1"))?.cid, "cid:ada");
+  assert.deepEqual(asked, ["https://id.example/api/id/userinfo"]);
+});

@@ -39,6 +39,12 @@ test("client and issuer come from the environment; the issuer can be a mirror", 
     cidClient: "hrvst-ru",
     cidIssuer: "https://ru.id.cumuluscloud.app",
   });
+  // A stray space or line end in .env is not part of the value; blank means the default.
+  assert.deepEqual(webAppConfigFromEnv({ HRVST_CID_CLIENT: " hrvst-ru\r", CID_ISSUER: " https://ru.id.cumuluscloud.app/ \n" }), {
+    cidClient: "hrvst-ru",
+    cidIssuer: "https://ru.id.cumuluscloud.app",
+  });
+  assert.deepEqual(webAppConfigFromEnv({ HRVST_CID_CLIENT: "  ", CID_ISSUER: "  " }), { cidClient: "hrvst", cidIssuer: "https://id.cumuluscloud.app" });
 });
 
 test("a $ pattern in a configured value is inserted as text, not expanded by the placeholder replace", async () => {

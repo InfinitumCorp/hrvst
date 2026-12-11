@@ -39,8 +39,9 @@ export interface WebAppConfig {
 
 export function webAppConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WebAppConfig {
   return {
-    cidClient: env.HRVST_CID_CLIENT || "hrvst",
-    cidIssuer: (env.CID_ISSUER || "https://id.cumuluscloud.app").replace(/\/+$/, ""),
+    cidClient: env.HRVST_CID_CLIENT?.trim() || "hrvst",
+    // Trimmed like the server's verifier (cid.ts), so a stray space in .env cannot break the button.
+    cidIssuer: (env.CID_ISSUER?.trim() || "https://id.cumuluscloud.app").replace(/\/+$/, ""),
   };
 }
 

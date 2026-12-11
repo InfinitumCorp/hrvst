@@ -28,8 +28,8 @@ export class CidUnavailableError extends Error {
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch, now: () => number = Date.now) {
-  const base = issuer.replace(/\/+$/, "");
+export function createCidVerifier(issuer = process.env.CID_ISSUER?.trim() || DEFAULT_ISSUER, fetchImpl: Fetch = fetch, now: () => number = Date.now) {
+  const base = issuer.trim().replace(/\/+$/, "");
   const cache = new Map<string, { profile: CidProfile | null; until: number }>();
   // The same token arriving several times at once (a page loading in parallel) asks the issuer once.
   const pending = new Map<string, Promise<CidProfile | null>>();
