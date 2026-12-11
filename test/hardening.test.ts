@@ -212,3 +212,17 @@ test("a service cannot act as HRVST's own escrow or platform account, nor as a n
     assert.equal((await post(`/v1/packets/${packet.id}/license`, { licensee: "escrow" })).status, 403, "the escrow pool cannot buy");
   });
 });
+
+test("a service token configured with a line end still matches; one of only spaces refuses everyone", async () => {
+  for (const [configured, sent, status] of [["svc-token\n", "svc-token", 200], ["  ", "x", 401]] as const) {
+    const server = createHrvstServer(configured, async () => null);
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      assert.equal((await fetch(`${base}/v1/proof`, { headers: { authorization: `Bearer ${sent}` } })).status, status, JSON.stringify(configured));
+      assert.equal((await fetch(`${base}/v1/proof`)).status, 401, "no header is never a service once a token is set");
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  }
+});

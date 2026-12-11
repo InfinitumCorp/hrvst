@@ -170,6 +170,9 @@ export function billingReturnUrl(asked: unknown, configured: string | undefined)
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile };
 
 async function caller(req: IncomingMessage, token: string | undefined, verifyCid: (t: string) => Promise<CidProfile | null>): Promise<Caller | null> {
+  // HTTP drops spaces at either end of a header value, so a token configured with a line end (a .env file)
+  // could never match. Trimmed; one that is only spaces stays as it is and so still refuses everyone, never "no token".
+  if (token) token = token.trim() || token;
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
   if (header) {
     // Whatever was presented decides the kind of caller — never less checking because
