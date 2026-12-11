@@ -18,6 +18,10 @@ test("questions are numbered and checked", () => {
   assert.throws(() => questionsFrom([{ text: " " }]), /has no text/);
   for (const text of [{ en: "Is it open?" }, ["Is it open?"], 7]) assert.throws(() => questionsFrom([{ text }]), /must be text/, "no \"[object Object]\" question");
   assert.throws(() => questionsFrom([{ text: "x", kind: "essay" }]), /kind must be/);
+  for (const bad of [{ en: "red" }, ["red"], null, true]) {
+    assert.throws(() => questionsFrom([{ text: "Colour?", kind: "choice", options: ["blue", bad] }]), /each option must be text/, `${JSON.stringify(bad)} is not an option`);
+  }
+  assert.deepEqual(questionsFrom([{ text: "Floors?", kind: "choice", options: [1, 2, " 3 "] }])[0]!.options, ["1", "2", "3"], "numbers are options");
   assert.throws(() => questionsFrom([{ text: "x", kind: "choice", options: ["one"] }]), /2 to 8 options/);
   assert.throws(() => questionsFrom("q"), /must be a list/);
 });

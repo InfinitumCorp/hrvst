@@ -365,6 +365,10 @@ export function questionsFrom(input: unknown): Question[] {
     if (!QUESTION_KINDS.includes(kind)) throw new HrvstError(`question ${i + 1}: kind must be yesno, number, choice or text`);
     const question: Question = { id: `q${i + 1}`, text, kind, required: q.required !== false };
     if (kind === "choice") {
+      // Each option is text (or a number); an object or list would be offered to contributors as "[object Object]".
+      if (Array.isArray(q.options) && q.options.some((o) => typeof o !== "string" && !(typeof o === "number" && Number.isFinite(o)))) {
+        throw new HrvstError(`question ${i + 1}: each option must be text`);
+      }
       const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => String(o).trim()).filter(Boolean))] : [];
       if (options.length < 2 || options.length > 8) throw new HrvstError(`question ${i + 1}: a choice needs 2 to 8 options`);
       for (const o of options) bounded(o, 60, "option");
