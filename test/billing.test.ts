@@ -202,3 +202,13 @@ test("an entitlement answer that is not a list of products reads as no plan", as
     assert.equal(await createRevenueClient("https://revenue.example", fetchImpl).entitlement("t"), null);
   }
 });
+
+test("a revenue Worker address with stray spaces is called at the right URL", async () => {
+  const asked: string[] = [];
+  const client = createRevenueClient(" https://revenue.example/ \n", async (url: string) => {
+    asked.push(url);
+    return new Response(JSON.stringify({ url: "https://billing.example/p" }), { status: 200 });
+  });
+  await client.portal("t", "https://hrvst.example/");
+  assert.deepEqual(asked, ["https://revenue.example/v1/billing/portal"]);
+});

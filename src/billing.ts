@@ -118,8 +118,9 @@ function isPlan(p: unknown): p is Plan {
     (plan.features === undefined || (Array.isArray(plan.features) && plan.features.every((f) => typeof f === "string")));
 }
 
-export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
-  const root = base.replace(/\/+$/, "");
+export function createRevenueClient(base = process.env.REVENUE_URL?.trim() || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
+  // A stray space or line end from a .env file is not part of the address.
+  const root = base.trim().replace(/\/+$/, "");
   async function call<T>(path: string, token: string | null, body?: Record<string, unknown>): Promise<T> {
     let res: Response;
     try {
