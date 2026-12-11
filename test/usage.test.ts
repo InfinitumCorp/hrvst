@@ -241,6 +241,13 @@ test("over HTTP: a signed-in product collects without a toggle, including VEIL, 
     assert.equal((await blank.json()).days, 14);
     assert.equal((await call("/v1/usage/summary?app=cumulus-notes&days=0", "t-ada")).status, 400, "a days of 0 is still refused");
     assert.equal((await call("/v1/usage/package", "t-ada", { app: "cumulus-notes" })).status, 409, "not enough usage yet");
+    // A days field sent as null or blank means the default 14, like a blank ?days=; it was a 400.
+    for (const days of [null, "", " "]) {
+      assert.equal((await call("/v1/usage/package", "t-ada", { app: "cumulus-notes", days })).status, 409, `package days ${JSON.stringify(days)}`);
+      assert.equal((await call("/v1/usage/cohorts/cumulus-notes/buy", "t-ada", { days })).status, 409, `cohort days ${JSON.stringify(days)}`);
+    }
+    assert.equal((await call("/v1/usage/package", "t-ada", { app: "cumulus-notes", days: 0 })).status, 400, "a days of 0 is still refused");
+    assert.equal((await call("/v1/usage/cohorts/cumulus-notes/buy", "t-ada", { days: 0 })).status, 400, "a days of 0 is still refused");
     assert.deepEqual(await (await call("/v1/usage/consents/cumulus-notes/revoke", "t-ada", {})).json(), { eventsDeleted: 3 });
     assert.equal(getBackend().usage.events("cid:usage-ada", "cumulus-notes").length, 0);
     assert.equal(getBackend().usage.events("cid:usage-ada", "veil").length, 1);

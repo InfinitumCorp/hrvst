@@ -204,6 +204,11 @@ function actorOf(who: Caller): string | undefined {
 }
 
 /** ?days= for usage reports: missing or blank means the default of 14 days, like other blank query values. */
+/** A days field left out, null or blank in a body means the default 14, as a blank ?days= does. */
+function blankDays(v: unknown): boolean {
+  return v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+}
+
 function daysParam(params: URLSearchParams): number {
   const raw = params.get("days");
   return raw === null || raw.trim() === "" ? 14 : Number(raw);
@@ -580,7 +585,7 @@ export function createHrvstServer(
         if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
         if (action && parts[4] === "buy" && req.method === "POST") {
           const body = await readBody(req);
-          const buyDays = body.days === undefined ? 14 : numberFrom(body.days);
+          const buyDays = blankDays(body.days) ? 14 : numberFrom(body.days);
           return saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
         }
         throw new HrvstError("not found", 404);
@@ -610,7 +615,7 @@ export function createHrvstServer(
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);
-          const days = body.days === undefined ? 14 : numberFrom(body.days);
+          const days = blankDays(body.days) ? 14 : numberFrom(body.days);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
           return saved(201, store.packageUsage(actor, checkApp(body.app), days));
         }
