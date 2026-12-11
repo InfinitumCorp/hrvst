@@ -270,12 +270,14 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [new RegExp(`(?<=${SECRET_NAME}(?:\\s?[:=]\\s?|\\s[\\u2010-\\u2015\\u2212-]\\s))${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
     [new RegExp(`(?<=${SECRET_NAME}\\s)(?=[^\\s,;]{0,63}\\d)(?=[^\\s,;]{3})${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
+    // Each address rule starts only where a run of address characters starts: a match inside a run could start at
+    // the run's start just as well, and trying every position made one long word cost quadratic time.
     // The top-level name may be in letters or in its punycode form (ivan@xn--80a1acny.xn--p1ai, which is почта.рф).
-    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})/giu, "[email]", "email"],
+    [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})/giu, "[email]", "email"],
     // The same with the @ (and maybe the dots) written in brackets, the usual way to dodge a filter:
     // ivan[at]mail.ru, ivan (at) mail (dot) ru, ivan(собака)mail.ru. Only the bracketed word counts, so
     // "meet at mail.ru's office" stays; a plain dot must touch both labels, so a sentence's full stop is not one.
-    [/[\p{L}\p{N}._%+-]+\s?[\[({<]\s?(?:at|собака|sobaka)\s?[\])}>]\s?[\p{L}\p{N}-]+(?:(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)[\p{L}\p{N}-]+)*(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})(?![\p{L}\p{N}])/giu, "[email]", "email"],
+    [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+\s?[\[({<]\s?(?:at|собака|sobaka)\s?[\])}>]\s?[\p{L}\p{N}-]+(?:(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)[\p{L}\p{N}-]+)*(?:\.|\s?[\[({<]\s?(?:dot|точка|tochka)\s?[\])}>]\s?)(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})(?![\p{L}\p{N}])/giu, "[email]", "email"],
     // An address with a space around the @ (ivan @ mail.ru, ivan @mail.ru). The local part and the domain are
     // both needed for that, so "meet @ the gate" or "price @ 50" stays. With the space only before the @, the ending must
     // be a common one, so a dotted handle after a word (Инстаграм @ivan.petrov) is left to the handle rule.
