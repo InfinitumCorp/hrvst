@@ -270,3 +270,28 @@ test("an email with a space around the @ or the last dot is removed; an @ in ord
   }
   for (const note of ["price @ 50 rub", "meet @ the gate", "ivan@home. Then we left", "lunch @ cafe. Me too", "Queue @ 5pm. Then"]) assert.equal(privacyFilter(note).text, note, note);
 });
+
+test("crypto wallet addresses (Ethereum, Bitcoin, Litecoin, TRON, TON) are removed whole; a near miss or a long word stays", () => {
+  for (const addr of [
+    "0x52908400098527886E0F7030069857D2E4169EE7",
+    "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa",
+    "3J98t1WpEZ73CNmQviecrnyiWrnqRhWNLy",
+    "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq",
+    "BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4",
+    "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0",
+    "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7",
+    "EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2N",
+  ]) {
+    const out = privacyFilter(`Кошелёк ${addr}, спросить Ивана.`);
+    assert.equal(out.text, "Кошелёк [id], спросить Ивана.", addr);
+    assert.deepEqual(out.redactions, ["crypto-wallet"], addr);
+  }
+  for (const note of [
+    "Кошелёк 1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb",
+    "Кошелёк bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdx",
+    "Кошелёк EQCD39VS5jcptHL8vMjEXrzGaRcCVYto7HUn4bpAOg8xqB2M",
+    "Supercalifragilisticexpialidocious, 0xdeadbeef",
+  ]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

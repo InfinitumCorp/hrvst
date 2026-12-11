@@ -267,6 +267,14 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // stays and the handle goes: 5 to 32 Latin letters, digits, _ or dots, starting with a letter and holding a digit,
     // _ or dot, so "telegram channel" or "telegram: down" stays. (A handle of plain letters is too like a word to tell.)
     [/(?<=(?<![\p{L}\p{N}])(?:telegram|tg|телеграмм?|телега|тг|vk|вк|vkontakte|вконтакте|instagram|insta|инстаграмм?|инста|whatsapp|ватсап|вотсап|viber|вайбер|discord|дискорд|skype|скайп)(?:\s?[:\u2010-\u2015\u2212-]\s?|\s))[A-Za-z](?=[A-Za-z0-9_.]*[0-9_.][A-Za-z0-9_])(?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){4,31}(?![\p{L}\p{N}_])/giu, "[handle]", "handle"],
+    // A crypto wallet address names whoever holds it, and every payment to or from it is public. Before the
+    // card and digit rules, which would cut an Ethereum address into a [card] and a readable rest. Each form
+    // must pass its own checksum (Ethereum has none that every wallet writes, but "0x" and 40 hex digits is
+    // nothing else), so a long word or code is not taken for one.
+    [/(?<![\p{L}\p{N}])0x[0-9a-f]{40}(?![\p{L}\p{N}])/giu, "[id]", "crypto-wallet"],
+    [/(?<![\p{L}\p{N}])(?:bc|tb|ltc)1[02-9ac-hj-np-z]{6,87}(?![\p{L}\p{N}])/giu, "[id]", "crypto-wallet", bech32],
+    [/(?<![\p{L}\p{N}])[1-9A-HJ-NP-Za-km-z]{26,35}(?![\p{L}\p{N}])/gu, "[id]", "crypto-wallet", base58Check],
+    [/(?<![\p{L}\p{N}_+\/-])[A-Za-z0-9_+\/-]{48}(?![\p{L}\p{N}_+\/=-])/gu, "[id]", "crypto-wallet", tonAddress],
     // A network address points at one home connection or one device: a MAC address (00:1A:2B:3C:4D:5E,
     // 00-1a-2b-3c-4d-5e), an IPv6 address (2001:db8::8a2e:370:7334) or an IPv4 one (192.168.1.15). Not after a
     // letter, digit or dot, or after "version" or "build", so a version (v1.2.3.4, Version 1.123.45.67) stays; an IPv4 part must be 0 to 255, so a date (10.12.2026)
@@ -389,6 +397,53 @@ function luhn(match: string): boolean {
     sum += d;
   }
   return sum % 10 === 0;
+}
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+/**
+ * A Base58Check wallet address (Bitcoin 1… and 3…, Litecoin, Dogecoin, TRON T…): 25 bytes once decoded, the
+ * last four the start of a double SHA-256 of the rest. A word or code that merely looks like one fails the
+ * checksum all but once in four billion tries.
+ */
+function base58Check(match: string): boolean {
+  let n = 0n;
+  for (const ch of match) n = n * 58n + BigInt(BASE58.indexOf(ch));
+  const hex = n.toString(16).padStart(50, "0");
+  const lead = match.length - match.replace(/^1+/, "").length;
+  if (hex.length !== 50 || lead !== (hex.match(/^(?:00)*/)![0].length / 2)) return false;
+  const bytes = Buffer.from(hex, "hex");
+  const sum = createHash("sha256").update(createHash("sha256").update(bytes.subarray(0, 21)).digest()).digest();
+  return sum.subarray(0, 4).equals(bytes.subarray(21));
+}
+
+/** A Bech32 or Bech32m address (bc1…, ltc1…): one case throughout and a valid checksum. */
+function bech32(match: string): boolean {
+  if (match !== match.toLowerCase() && match !== match.toUpperCase()) return false;
+  const s = match.toLowerCase();
+  const sep = s.lastIndexOf("1");
+  const values = [...s.slice(0, sep)].map((c) => c.charCodeAt(0) >> 5).concat(0, [...s.slice(0, sep)].map((c) => c.charCodeAt(0) & 31));
+  for (const c of s.slice(sep + 1)) values.push("qpzry9x8gf2tvdw0s3jn54khce6mua7l".indexOf(c));
+  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+  let chk = 1;
+  for (const v of values) {
+    const top = chk >>> 25;
+    chk = ((chk & 0x1ffffff) << 5) ^ v;
+    for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= gen[i]!;
+  }
+  return chk === 1 || chk === 0x2bc830a3;
+}
+
+/** A TON wallet address in its 48-character form (EQ…, UQ…): 36 bytes, a known flag byte, a CRC-16 at the end. */
+function tonAddress(match: string): boolean {
+  const bytes = Buffer.from(match.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  if (bytes.length !== 36 || ![0x11, 0x51, 0x91, 0xd1].includes(bytes[0]!)) return false;
+  let crc = 0;
+  for (const b of bytes.subarray(0, 34)) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc === bytes.readUInt16BE(34);
 }
 
 /** Upper bounds that keep one request from bloating the store. */
