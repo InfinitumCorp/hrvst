@@ -203,6 +203,12 @@ function actorOf(who: Caller): string | undefined {
   return who.kind === "person" ? who.profile.cid : undefined;
 }
 
+/** ?days= for usage reports: missing or blank means the default of 14 days, like other blank query values. */
+function daysParam(params: URLSearchParams): number {
+  const raw = params.get("days");
+  return raw === null || raw.trim() === "" ? 14 : Number(raw);
+}
+
 /** ?q=&minQuality=&maxPrice=&use=&sort= — blank values are ignored; bad ones are a 400. */
 function marketFilter(params: URLSearchParams): MarketFilter {
   const num = (name: string, min: number, max: number) => {
@@ -568,7 +574,7 @@ export function createHrvstServer(
       // creates the collection record by sending events. A service token cannot collect for them.
       // Group reports on pooled usage: anyone signed in sees which exist; a buyer (or a service for one) buys.
       if (resource === "usage" && id === "cohorts") {
-        const days = Number(url.searchParams.get("days") ?? 14);
+        const days = daysParam(url.searchParams);
         if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
         if (action && parts[4] === "buy" && req.method === "POST") {
           const body = await readBody(req);
@@ -597,7 +603,7 @@ export function createHrvstServer(
           return saved(202, store.usage.record(actor, checkApp(body.app), body.events));
         }
         if (sub === "summary" && req.method === "GET") {
-          const days = Number(url.searchParams.get("days") ?? 14);
+          const days = daysParam(url.searchParams);
           return json(res, 200, store.usage.summarise(actor, checkApp(url.searchParams.get("app")), days));
         }
         if (sub === "package" && req.method === "POST") {

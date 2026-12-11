@@ -236,6 +236,10 @@ test("over HTTP: a signed-in product collects without a toggle, including VEIL, 
     assert.ok(overview.apps.some((a: { app: string }) => a.app === "veil-vpn"));
     const summary = await (await call("/v1/usage/summary?app=cumulus-notes&days=7", "t-ada")).json();
     assert.equal(summary.events, 3);
+    const blank = await call("/v1/usage/summary?app=cumulus-notes&days=", "t-ada");
+    assert.equal(blank.status, 200, "a blank days means the default, like other blank query values");
+    assert.equal((await blank.json()).days, 14);
+    assert.equal((await call("/v1/usage/summary?app=cumulus-notes&days=0", "t-ada")).status, 400, "a days of 0 is still refused");
     assert.equal((await call("/v1/usage/package", "t-ada", { app: "cumulus-notes" })).status, 409, "not enough usage yet");
     assert.deepEqual(await (await call("/v1/usage/consents/cumulus-notes/revoke", "t-ada", {})).json(), { eventsDeleted: 3 });
     assert.equal(getBackend().usage.events("cid:usage-ada", "cumulus-notes").length, 0);
