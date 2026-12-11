@@ -88,7 +88,7 @@ A capture can carry an approximate area, but only when the contributor asks for 
 - The server snaps whatever it receives to a 0.01-degree grid (about 1 km) with `coarseArea`, so a precise point is never stored.
 - A restricted place (home, school, hospital, military site, home interior) can never carry an area, even with an opt-in.
 
-The area travels to the packet and its listing. Buyers search with `near=lat,lon` and `within` (1 to 100 km, default 5). The search point is snapped the same way, and packets without an area are left out of a near search. Erasing removes the area from captures and from packets nobody licensed. A buyer who already paid keeps the copy they bought. The area is not part of the proof hash.
+The area travels to the packet and its listing. Buyers search with `near=lat,lon` and `within` (1 to 100 km, default 5). The search point is snapped the same way, and packets without an area are left out of a near search. `within` without `near` is a `400`, not ignored. Erasing removes the area from captures and from packets nobody licensed. A buyer who already paid keeps the copy they bought. The area is not part of the proof hash.
 
 ## Mission questionnaires
 

@@ -296,7 +296,11 @@ function factFilter(value: string | null): Pick<MarketFilter, "fact"> {
 /** near=lat,lon and within=km (1 to 100, default 5). The point is snapped to the area grid like any area. */
 function nearFilter(params: URLSearchParams, num: (name: string, min: number, max: number) => number | undefined): Pick<MarketFilter, "near" | "withinKm"> {
   const near = params.get("near");
-  if (!near) return {};
+  if (!near) {
+    // within alone would be ignored, giving a buyer results from everywhere while they asked for a radius.
+    if (params.get("within")?.trim()) throw new HrvstError("within needs near=lat,lon");
+    return {};
+  }
   const [lat, lon, extra] = near.split(",");
   if (extra !== undefined || lon === undefined) throw new HrvstError("near must be lat,lon");
   return { near: coarseArea(lat, lon), withinKm: num("within", 1, 100) ?? 5 };

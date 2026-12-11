@@ -82,7 +82,7 @@ test("the API snaps an area and validates near and within", async () => {
 
     const market = (q: string) => fetch(`${base}/v1/market?${q}`, { headers });
     assert.equal((await market("near=48.86,2.29&within=10")).status, 200);
-    for (const q of ["near=48.86", "near=1,2,3", "near=95,0", "near=48.86,2.29&within=500"]) assert.equal((await market(q)).status, 400, q);
+    for (const q of ["near=48.86", "near=1,2,3", "near=95,0", "near=48.86,2.29&within=500", "within=10", "near=&within=10"]) assert.equal((await market(q)).status, 400, q);
   } finally {
     await new Promise((r) => server.close(r));
   }
