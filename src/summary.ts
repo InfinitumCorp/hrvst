@@ -51,11 +51,13 @@ const PRICE_CURRENCIES = ["RUB", "USD", "EUR"];
 
 /**
  * Prices in different currencies cannot share one median. When priced packets name a currency, the
- * figures use only the most common one (ties go to the earlier in PRICE_CURRENCIES).
+ * figures use only the most common one (ties go to the earlier in PRICE_CURRENCIES). With none named,
+ * only prices that give no currency count: "other" prices may each be a different currency, so they
+ * never join a median.
  */
 function priceGroup(packets: Packet[]): { currency?: string; packets: Packet[] } {
   const priced = packets.filter((p) => p.facts?.price !== undefined);
-  let best: { currency?: string; packets: Packet[] } = { packets: priced };
+  let best: { currency?: string; packets: Packet[] } = { packets: priced.filter((p) => p.facts?.currency === undefined) };
   let bestCount = 0;
   for (const c of PRICE_CURRENCIES) {
     const group = priced.filter((p) => p.facts?.currency === c);
