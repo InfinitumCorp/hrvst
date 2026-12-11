@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { checkApp, cleanProps, UsageLedger, USAGE_APPS_PER_PERSON, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
-import { createHrvstServer } from "../src/server.ts";
+import { createHrvstServer, usageOrigins } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -288,4 +288,16 @@ test("one person's collection records are capped, so made-up app ids cannot grow
   assert.equal(u.events("cid:a", "app-extra").length, 0, "nothing kept for the refused app");
   assert.equal(u.record("cid:a", "app-0", [{ name: "open" }]).accepted, 1, "apps already collected for still work");
   assert.equal(u.record("cid:b", "app-extra", [{ name: "open" }]).accepted, 1, "the cap is per person");
+});
+
+test("HRVST_USAGE_ORIGINS entries match the Origin a browser sends; entries that are not http(s) origins are ignored", () => {
+  const err = console.error;
+  console.error = () => {};
+  try {
+    const origins = usageOrigins({ HRVST_USAGE_ORIGINS: " https://Notes.Example:443/ , http://localhost:5173, notes.example, ftp://files.example, https://a.example/path, " });
+    assert.deepEqual([...origins], ["https://notes.example", "http://localhost:5173", "https://a.example"]);
+    assert.equal(usageOrigins({}).size, 0);
+  } finally {
+    console.error = err;
+  }
 });

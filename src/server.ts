@@ -307,7 +307,26 @@ function nearFilter(params: URLSearchParams, num: (name: string, min: number, ma
  * HRVST_USAGE_ORIGINS (comma separated, exact) get CORS headers, and only on /v1/usage/ paths.
  */
 export function usageOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
-  return new Set((env.HRVST_USAGE_ORIGINS ?? "").split(",").map((o) => o.trim().replace(/\/+$/, "")).filter(Boolean));
+  // Each entry is compared in the form a browser sends it (lower-case host, no default port, no path),
+  // so "https://Notes.example:443/" still matches the Origin "https://notes.example".
+  const origins = new Set<string>();
+  for (const raw of (env.HRVST_USAGE_ORIGINS ?? "").split(",")) {
+    const entry = raw.trim().replace(/\/+$/, "");
+    if (!entry) continue;
+    let origin: string;
+    try {
+      const url = new URL(entry);
+      origin = url.protocol === "https:" || url.protocol === "http:" ? url.origin : "null";
+    } catch {
+      origin = "null";
+    }
+    if (origin === "null") {
+      console.error(`HRVST: ignoring usage origin "${entry}" (must be an http(s) origin such as https://app.example)`);
+      continue;
+    }
+    origins.add(origin);
+  }
+  return origins;
 }
 
 /** thread=<packet id>: every listed packet in that line of observations. */

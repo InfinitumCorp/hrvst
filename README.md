@@ -297,7 +297,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 
 These calls take a person's Cumulus ID token. The service token cannot collect for them.
 
-**Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated, exact). Only those get CORS headers, and only on `/v1/usage/`.
+**Browser apps on other origins.** List the origins in `HRVST_USAGE_ORIGINS` (comma separated; each is compared as a browser sends it, so case, a trailing slash or a default port such as :443 do not matter, and an entry that is not an http(s) origin is ignored with a warning). Only those get CORS headers, and only on `/v1/usage/`.
 
 **For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`.
 - `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action.
