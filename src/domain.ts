@@ -690,7 +690,9 @@ export class HrvstBackend {
     const capture = this.capture({
       owner: earlier.owner,
       note: input.note,
-      placeLabel: earlier.placeLabel,
+      // The place as the owner typed it (kept on their capture); the packet's label is the filtered copy,
+      // and refining the follow-up filters it again for the market.
+      placeLabel: before.placeLabel,
       placeClass: before.placeClass,
       mediaKind: "note",
       category: input.category ?? earlier.category,

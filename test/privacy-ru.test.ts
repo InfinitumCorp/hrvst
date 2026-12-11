@@ -79,6 +79,10 @@ test("a place label goes through the filter before it reaches the market, keepin
   s.decide(packet!.id, "list", 30);
   assert.doesNotMatch(JSON.stringify(s.market()), /912|ivan@/);
   assert.equal(s.verifyChain().ok, true);
+  // A follow-up starts from the place the owner typed, not the filtered copy, and is filtered again for the market.
+  const later = s.followUp(packet!.id, { note: "Step fixed now.", status: "fixed" });
+  assert.equal(later.placeLabel, capture.placeLabel);
+  assert.equal(s.refine(later.id).packet!.placeLabel, "Ivan's porch, call [phone] or [email]");
 
   for (const label of ["Gate B12", "M25 junction 4", "Aisle 6", "Building C3"]) {
     const c = s.capture({ owner: "cid:field", note: `Queue at ${label}.`, placeLabel: label, placeClass: "street" });
