@@ -185,9 +185,9 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
   };
 }
 
-/** True unless this deployment turned billing off (MIL and defense editions). */
+/** True unless this deployment turned billing off (MIL and defense editions). Spaces around the value ("off " from a .env or shell) still turn it off. */
 export function billingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env.HRVST_BILLING ?? "").toLowerCase() !== "off";
+  return (env.HRVST_BILLING ?? "").trim().toLowerCase() !== "off";
 }
 
 /** Buyer Access: switch to a business org, then try Checkout. Before approval this is a pending answer, not an error. */
