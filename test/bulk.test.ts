@@ -5,6 +5,21 @@ import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { parseCsv } from "../src/bulk.ts";
 import { createHrvstServer } from "../src/server.ts";
 
+test("CSV saved by Excel with Russian or European settings (semicolons between fields) is read too", () => {
+  const rows = parseCsv(
+    "﻿\r\nNote;Place label;Place class;Tags\r\n" +
+      'Очередь 12 человек, 2 кассы;Магазин;retail;"queue;tills"\r\n' +
+      '"Цена 89,50 руб; акция";Рынок;retail;\r\n',
+  );
+  assert.deepEqual(rows, [
+    { note: "Очередь 12 человек, 2 кассы", placeLabel: "Магазин", placeClass: "retail", tags: "queue;tills" },
+    { note: "Цена 89,50 руб; акция", placeLabel: "Рынок", placeClass: "retail" },
+  ]);
+  // Only the header decides: a one-column file keeps a semicolon typed in a note, and a comma header stays commas.
+  assert.deepEqual(parseCsv("note\nQueue long; two tills\nfine"), [{ note: "Queue long; two tills" }, { note: "fine" }]);
+  assert.deepEqual(parseCsv("note,tags\nA;B,x;y"), [{ note: "A;B", tags: "x;y" }]);
+});
+
 test("CSV: quotes, doubled quotes, CRLF, blank lines and loose column names", () => {
   const rows = parseCsv(
     '﻿Note,Place label,place_class,Tags\r\n' +

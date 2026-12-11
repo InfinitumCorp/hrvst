@@ -11,7 +11,9 @@ export type ImportRow = Partial<Record<(typeof IMPORT_COLUMNS)[number], string>>
 /**
  * Parse CSV text (RFC 4180: commas, double-quoted fields, "" for a quote, CRLF or LF) into rows keyed
  * by the header line. Column names are matched without regard to case, spaces or underscores, so
- * "Place class" and "place_class" both mean placeClass. Blank lines are skipped.
+ * "Place class" and "place_class" both mean placeClass. Blank lines are skipped. A file whose header line
+ * has semicolons and no commas is read with ";" between fields: Excel saves CSV that way where the comma
+ * is the decimal mark (Russian and most European settings).
  */
 export function parseCsv(text: string): ImportRow[] {
   const records: string[][] = [];
@@ -25,6 +27,7 @@ export function parseCsv(text: string): ImportRow[] {
   let quoted = false;
   let i = 0;
   const src = text.replace(/^﻿/, "");
+  const sep = delimiterOf(src);
   const endRecord = () => {
     record.push(field);
     field = "";
@@ -42,7 +45,7 @@ export function parseCsv(text: string): ImportRow[] {
       continue;
     }
     if (ch === '"' && field === "") { quoted = true; i++; continue; }
-    if (ch === ",") { record.push(field); field = ""; i++; continue; }
+    if (ch === sep) { record.push(field); field = ""; i++; continue; }
     if (ch === "\r" && src[i + 1] === "\n") { endRecord(); i += 2; recordLine = ++line; continue; }
     if (ch === "\n" || ch === "\r") { endRecord(); i++; recordLine = ++line; continue; }
     field += ch;
@@ -71,6 +74,25 @@ export function parseCsv(text: string): ImportRow[] {
   });
   if (rows.length > IMPORT_MAX_ROWS) throw new HrvstError(`at most ${IMPORT_MAX_ROWS} rows in one import`);
   return rows;
+}
+
+/** "," unless the header line (the first that is not blank; outside quotes) has semicolons and no commas. */
+function delimiterOf(src: string): "," | ";" {
+  let quoted = false;
+  let started = false;
+  let commas = 0;
+  let semicolons = 0;
+  for (const ch of src) {
+    if (ch === '"') quoted = !quoted;
+    else if (quoted) continue;
+    else if (ch === "\n" || ch === "\r") {
+      // Only the header decides: a one-column file ("note") must not take a semicolon typed in a note.
+      if (started) break;
+    } else if (ch === ",") commas++;
+    else if (ch === ";") semicolons++;
+    if (ch.trim()) started = true;
+  }
+  return semicolons && !commas ? ";" : ",";
 }
 
 const squash = (s: string) => s.toLowerCase().replace(/[\s_-]/g, "");
