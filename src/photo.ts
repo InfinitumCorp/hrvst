@@ -46,6 +46,16 @@ function stripJpeg(src: Buffer): StrippedPhoto {
   const scanned = new Set<number>();
   /** A sequential picture whose every component has been scanned: decoders read nothing more before EOI. */
   let complete = false;
+  /**
+   * Tables (quantization, Huffman, arithmetic, restart interval) defined since the last scan, by table, with the
+   * kept segment that defines it. A scan uses what is defined; a table defined again before any scan, or never
+   * followed by a scan, is never used, so a segment holding only such tables is cut.
+   */
+  const unused = new Map<string, { at: number; keys: Set<string> }>();
+  const cutUnused = (owner: { at: number; keys: Set<string> }) => {
+    out[owner.at] = Buffer.alloc(0);
+    removed.add("unused tables");
+  };
   let i = 2;
   for (;;) {
     if (i + 1 >= src.length || src[i] !== 0xff) throw bad();
@@ -54,6 +64,7 @@ function stripJpeg(src: Buffer): StrippedPhoto {
     if (marker === 0xd9) {
       // An end with no scan holds no picture.
       if (!scanned.size) throw bad();
+      for (const owner of new Set(unused.values())) cutUnused(owner);
       out.push(src.subarray(i, i + 2));
       if (i + 2 < src.length) removed.add("trailing data");
       break;
@@ -119,6 +130,16 @@ function stripJpeg(src: Buffer): StrippedPhoto {
         scanned.add(id);
       }
       if (!progressive && scanned.size === components.length) complete = true;
+      unused.clear();
+    }
+    const keys = jpegTableKeys(marker, src.subarray(i + 4, end));
+    if (keys.size) {
+      const owner = { at: out.length, keys };
+      for (const key of keys) {
+        const before = unused.get(key);
+        if (before && before.keys.delete(key) && !before.keys.size) cutUnused(before);
+        unused.set(key, owner);
+      }
     }
     out.push(src.subarray(i, end));
     i = end;
@@ -129,6 +150,24 @@ function stripJpeg(src: Buffer): StrippedPhoto {
     }
   }
   return finish("image/jpeg", Buffer.concat(out), width, height, removed);
+}
+
+/** The tables a quantization, Huffman, arithmetic conditioning or restart interval segment defines. */
+function jpegTableKeys(marker: number, data: Buffer): Set<string> {
+  const keys = new Set<string>();
+  if (marker === 0xdd) keys.add("restart");
+  else if (marker === 0xcc) for (let p = 0; p + 1 < data.length; p += 2) keys.add(`arithmetic ${data[p]}`);
+  else if (marker === 0xdb) {
+    for (let p = 0; p < data.length; p += 1 + (data[p]! >> 4 ? 128 : 64)) keys.add(`quantization ${data[p]! & 0x0f}`);
+  } else if (marker === 0xc4) {
+    for (let p = 0; p + 17 <= data.length;) {
+      keys.add(`huffman ${data[p]}`);
+      let codes = 0;
+      for (let k = 1; k <= 16; k++) codes += data[p + k]!;
+      p += 17 + codes;
+    }
+  }
+  return keys;
 }
 
 /** Where the entropy-coded data starting at `from` ends: at a marker other than a stuffed 0xFF00 or a restart marker. */

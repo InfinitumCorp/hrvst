@@ -482,3 +482,31 @@ test("JPEG: one frame, scans that belong to it, and nothing kept after a sequent
     assert.throws(() => stripPhoto(bad), /damaged/, name);
   }
 });
+
+test("JPEG: tables defined again before any scan uses them, or never used, are cut", () => {
+  const sos = seg(0xda, Buffer.from([1, 1, 0, 0, 0x3f, 0]));
+  const data = Buffer.from([0x12, 0x34]);
+  const soi = Buffer.from([0xff, 0xd8]);
+  const eoi = Buffer.from([0xff, 0xd9]);
+  const hiddenQ = (n: number) => seg(0xdb, Buffer.concat([Buffer.from([0x00]), Buffer.from(`GPS 55.75 ${n} `.padEnd(64, "x"), "latin1")]));
+  const dqt0 = seg(0xdb, Buffer.concat([Buffer.from([0x00]), Buffer.alloc(64, 1)])); // table 0
+  const dri = (n: number) => seg(0xdd, Buffer.from([0, n]));
+
+  // 100 quantization tables with id 0, each overwriting the last: only the one the scan uses is kept.
+  const spam = Buffer.concat([soi, ...Array.from({ length: 100 }, (_, n) => hiddenQ(n)), dqt0, dri(9), dri(4), sof(100, 50), dht, sos, data, eoi]);
+  const out = stripPhoto(spam);
+  assert.deepEqual(out.bytes, Buffer.concat([soi, dqt0, dri(4), sof(100, 50), dht, sos, data, eoi]));
+  assert.ok(out.removed.includes("unused tables"));
+  assert.ok(!out.bytes.includes(Buffer.from("GPS")));
+
+  // A segment holding a table still in use alongside a superseded one is kept whole.
+  const both = seg(0xdb, Buffer.concat([Buffer.from([0x00]), Buffer.alloc(64, 1), Buffer.from([0x01]), Buffer.alloc(64, 2)]));
+  const keep = Buffer.concat([soi, both, dqt0, sof(100, 50), dht, sos, data, eoi]);
+  assert.deepEqual(stripPhoto(keep).bytes, keep);
+
+  // A progressive picture: tables between scans are used by the next scan; tables after the last scan are cut.
+  const prog = sof(100, 50);
+  prog[1] = 0xc2;
+  const used = Buffer.concat([soi, dqt0, prog, dht, sos, data, dht, sos, data]);
+  assert.deepEqual(stripPhoto(Buffer.concat([used, hiddenQ(1), dht, eoi])).bytes, Buffer.concat([used, eoi]));
+});
