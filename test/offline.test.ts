@@ -78,6 +78,12 @@ test("POST /v1/captures: 201 the first time, 200 with the same capture on a rese
     assert.equal((await one.json()).id, (await two.json()).id);
     assert.equal((await send({ ...body, clientRef: "nope" })).status, 400);
     assert.equal((await send({ ...body, clientRef: "zz12cd34ef56", observedAt: "2001-01-01T00:00:00Z" })).status, 400);
+    // null is "not given", as for area, not a bad clientRef or time.
+    const plain = await send({ ...base, owner: "cid:offline", note: "Bench broken by the pond.", clientRef: null, observedAt: null, area: null });
+    assert.equal(plain.status, 201);
+    const got = await plain.json();
+    assert.equal(got.clientRef, undefined);
+    assert.equal(got.observedAt, undefined);
   } finally {
     await new Promise((r) => server.close(r));
   }

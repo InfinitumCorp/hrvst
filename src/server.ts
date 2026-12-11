@@ -627,8 +627,9 @@ export function createHrvstServer(
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
           ...(body.area !== undefined && body.area !== null ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
-          ...(body.clientRef !== undefined ? { clientRef: body.clientRef as string } : {}),
-          ...(body.observedAt !== undefined ? { observedAt: body.observedAt as string } : {}),
+          // null means not given, like area: a client that sends every field with null for "none" is not refused.
+          ...(body.clientRef !== undefined && body.clientRef !== null ? { clientRef: body.clientRef as string } : {}),
+          ...(body.observedAt !== undefined && body.observedAt !== null ? { observedAt: body.observedAt as string } : {}),
         });
         // A resend of a capture HRVST already has answers 200 with the first one.
         return saved(created ? 201 : 200, capture);
