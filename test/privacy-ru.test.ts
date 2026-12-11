@@ -252,3 +252,12 @@ test("network addresses (MAC, IPv6, IPv4) are removed; versions, dates, times an
   }
   assert.deepEqual(privacyFilter("Call 8.912.345.67.89").redactions, ["phone"]);
 });
+
+test("a bare handle named by its site goes and the site name stays; a plain word after the site name stays", () => {
+  for (const [note, want] of [["telegram: ivan_petrov", "telegram: [handle]"], ["Telegram - ivan.petrov, call", "Telegram - [handle], call"], ["skype ivan.petrov88", "skype [handle]"], ["вк ivan_99", "вк [handle]"], ["whatsapp:ivan_99", "whatsapp:[handle]"]] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["handle"], note);
+  }
+  for (const note of ["telegram channel is busy", "Telegram: down", "VK: 2 reviews", "tg: v1.2"]) assert.equal(privacyFilter(note).text, note, note);
+});

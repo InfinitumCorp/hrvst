@@ -256,6 +256,10 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     // A dot between them counts too (Instagram's @ivan.petrov); a full stop at the end of a sentence does not.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z](?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
+    // A bare handle named by its site ("telegram: ivan_petrov", "тг - ivan.petrov", "skype ivan88"). The site name
+    // stays and the handle goes: 5 to 32 Latin letters, digits, _ or dots, starting with a letter and holding a digit,
+    // _ or dot, so "telegram channel" or "telegram: down" stays. (A handle of plain letters is too like a word to tell.)
+    [/(?<=(?<![\p{L}\p{N}])(?:telegram|tg|телеграмм?|телега|тг|vk|вк|vkontakte|вконтакте|instagram|insta|инстаграмм?|инста|whatsapp|ватсап|вотсап|viber|вайбер|discord|дискорд|skype|скайп)(?:\s?[:\u2010-\u2015\u2212-]\s?|\s))[A-Za-z](?=[A-Za-z0-9_.]*[0-9_.][A-Za-z0-9_])(?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){4,31}(?![\p{L}\p{N}_])/giu, "[handle]", "handle"],
     // A network address points at one home connection or one device: a MAC address (00:1A:2B:3C:4D:5E,
     // 00-1a-2b-3c-4d-5e), an IPv6 address (2001:db8::8a2e:370:7334) or an IPv4 one (192.168.1.15). Not after a
     // letter, digit or dot, or after "version" or "build", so a version (v1.2.3.4, Version 1.123.45.67) stays; an IPv4 part must be 0 to 255, so a date (10.12.2026)
