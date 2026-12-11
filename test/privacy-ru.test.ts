@@ -360,3 +360,20 @@ test("an INN or OGRN after its name goes as a document number, not a phone; a 12
     assert.deepEqual(privacyFilter(note).redactions, [label], note);
   }
 });
+
+test("a document number after its name goes whole, spaced or not: SNILS, OMS policy, passport", () => {
+  for (const [note, want] of [
+    ["полис ОМС 7700 0000 1234 5678", "полис ОМС [id]"],
+    ["паспорт 4510№123456", "паспорт [id]"],
+    ["паспорт серия 4510 номер 123456, выдан 12.03.2015", "паспорт серия [id], выдан 12.03.2015"],
+    ["снилс 11223344595", "снилс [id]"],
+    ["Passport no. 4510123456", "Passport no. [id]"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["national-id"], note);
+  }
+  for (const note of ["полис на 2 года", "ОМС 12 шт по 300 р", "полис до 2027 года 15 000 руб", "passport photos 3 x 4 cm 100 руб"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

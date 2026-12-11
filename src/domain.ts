@@ -329,11 +329,12 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // A vehicle identification number names a car and so its owner: 17 characters without I, O or Q, the last
     // four digits (XTA210990Y2766389, 1HGCM82633A004352). At least one letter, so a plain digit run is left to the rules below.
     [/(?<![\p{L}\p{N}])[A-HJ-NPR-Z0-9]{13}\d{4}(?![\p{L}\p{N}])/giu, "[id]", "vehicle-id", (m) => /[A-Z]/i.test(m)],
-    // A Russian taxpayer or registration number after its name (ИНН 7707083893, ИНН: 500100732259, ОГРН
-    // 1027700132195, ОГРНИП …, INN …): the name stays and the number goes as a document number, not as the
-    // phone the digit rules below would call it. A 12-digit personal INN passes its two check digits even
-    // without the name; no phone or card has 12 bare digits, so it is nothing else.
-    [/(?<=(?<![\p{L}\p{N}])(?:ИНН|INN|ОГРНИП|ОГРН|OGRNIP|OGRN)\s?(?:[:№#\u2010-\u2015\u2212-]\s?)?)\d{10,15}(?!\d)/giu, "[id]", "national-id"],
+    // A document number after its name (ИНН 7707083893, ОГРН 1027700132195, СНИЛС 11223344595, полис ОМС 7700 0000
+    // 1234 5678, паспорт серия 4510 номер 123456, passport no. 4510123456): the name stays and the number goes as a
+    // document number, spaced or not, rather than as the phone the digit rules below would call it or, where no rule
+    // knows its layout, not at all. Nine digits at least, so "полис на 2 года" stays. A 12-digit personal INN also
+    // goes by its two check digits without the name; no phone or card has 12 bare digits, so it is nothing else.
+    [/(?<=(?<![\p{L}\p{N}])(?:ИНН|INN|ОГРНИП|ОГРН|OGRNIP|OGRN|СНИЛС|SNILS|ОМС|ДМС|OMS|полис\p{L}{0,2}|policy|паспорт\p{L}{0,2}|passport)(?:\s?(?:[:№#\u2010-\u2015\u2212-]|ОМС|ДМС|серия|series|номер|no\.?|number))*\s?)\d(?:(?:\s?(?:№|номер|no\.?|number)\s?|[\s\u2010-\u2015\u2212-])?\d){8,19}(?!\d)/giu, "[id]", "national-id"],
     [/(?<![\d+])\d{12}(?!\d)/g, "[id]", "national-id", inn12],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
