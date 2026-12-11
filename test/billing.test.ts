@@ -150,6 +150,16 @@ test("the return address after checkout is an http(s) URL, on HRVST_RETURN_URL's
   assert.throws(() => billingReturnUrl("https://hrvst.example/" + "a".repeat(2100), "https://hrvst.example/"), /at most 2048/);
 });
 
+test("a malformed HRVST_RETURN_URL refuses checkout returns instead of allowing any origin", () => {
+  for (const configured of ["hrvst.example/account", "ftp://hrvst.example/", "not a url"]) {
+    assert.throws(() => billingReturnUrl("https://evil.example/x", configured), (e: unknown) => (e as { status?: number }).status === 503, configured);
+    assert.throws(() => billingReturnUrl(undefined, configured), (e: unknown) => (e as { status?: number }).status === 503, configured);
+  }
+  // Blank or whitespace is the same as not set.
+  assert.equal(billingReturnUrl("https://evil.example/x", "   "), "https://evil.example/x");
+  assert.equal(billingReturnUrl(undefined, " https://hrvst.example/account "), "https://hrvst.example/account");
+});
+
 test("an odd answer from the revenue Worker is a clear 502, never a crash or a page without an address", async () => {
   const answers: Record<string, Response> = {};
   const fetchImpl = async (url: string) => answers[new URL(url).pathname] ?? new Response("{}", { status: 404 });

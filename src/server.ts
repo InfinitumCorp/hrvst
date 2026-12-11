@@ -138,6 +138,21 @@ async function webRequest(req: IncomingMessage): Promise<Request> {
  * read another way by Stripe or the revenue Worker.
  */
 export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
+  configured = configured?.trim() || undefined;
+  // A configured address that is not an http(s) URL must not quietly lift the same-origin rule.
+  let home: string | undefined;
+  if (configured) {
+    let parsed: URL | undefined;
+    try {
+      parsed = new URL(configured);
+    } catch {
+      parsed = undefined;
+    }
+    if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+      throw new HrvstError("the billing return page is not set up correctly", 503);
+    }
+    home = parsed.origin;
+  }
   const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : String(asked);
   let url: URL;
   try {
@@ -146,15 +161,7 @@ export function billingReturnUrl(asked: unknown, configured: string | undefined)
     throw new HrvstError("returnUrl is required");
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
-  if (configured) {
-    let home: string | undefined;
-    try {
-      home = new URL(configured).origin;
-    } catch {
-      home = undefined;
-    }
-    if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
-  }
+  if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
   if (url.href.length > 2048) throw new HrvstError("returnUrl must be at most 2048 characters");
   return url.href;
 }
