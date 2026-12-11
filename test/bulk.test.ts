@@ -114,6 +114,9 @@ test("POST /v1/captures/import takes CSV or rows", async () => {
     const rows = await (await post({ owner: "cid:bulk", rows: [{ note: "Default place is the street." }, "text", { note: "x", area: { lat: 1, lon: 1 } }] })).json();
     assert.equal(rows.imported, 1);
     assert.deepEqual(rows.errors.map((e: { error: string }) => e.error), ["a row must be an object", "an import cannot carry an area"]);
+    const odd = await (await post({ owner: "cid:bulk", rows: [{ note: { text: "hi" } }, { note: "Broken bench in the park.", placeLabel: ["Park"] }] })).json();
+    assert.equal(odd.imported, 0, "an object or list is not text, so no \"[object Object]\" capture is made");
+    assert.deepEqual(odd.errors.map((e: { error: string }) => e.error), ["note must be text", "placeLabel must be text"]);
 
     assert.equal((await post({ owner: "cid:bulk" })).status, 400);
     assert.equal((await post({ owner: "cid:bulk", csv: "note,ssn\nx,1" })).status, 400);

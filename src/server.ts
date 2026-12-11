@@ -557,8 +557,9 @@ export function createHrvstServer(
             if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
             const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
             return {
-              note: String(r.note ?? ""),
-              placeLabel: String(r.placeLabel ?? ""),
+              // Text or a number as given; an object or list is that row's error, not "[object Object]".
+              note: text(r, "note"),
+              placeLabel: text(r, "placeLabel"),
               placeClass: place(r.placeClass ?? "street"),
               mediaKind: "note" as const,
               ...captureDetails({ ...r, tags }),
