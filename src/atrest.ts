@@ -119,3 +119,48 @@ export function openValue(key: Uint8Array | null, purpose: string, id: string, s
   }
   return Buffer.from(inf5.openGcm(key, info(purpose, id), Buffer.from(stored.slice(SEALED_MARKER.length), "base64"))).toString("utf8");
 }
+
+/**
+ * The stored form of each value, kept between saves so only what changed is sealed again. Sealing costs a
+ * key derivation per value: without this, one write to a store of 20,000 captures blocked the server for
+ * seconds. An unchanged value keeps its envelope byte for byte (nothing is encrypted twice under one
+ * nonce). A save keeps only the values it wrote, so erased text does not linger here.
+ */
+export class SealCache {
+  private key: Uint8Array | null = null;
+  private kept = new Map<string, { from: string | Uint8Array; stored: string }>();
+  private next = new Map<string, { from: string | Uint8Array; stored: string }>();
+
+  /** Start a save under this key. A different key (or none) seals everything afresh. */
+  begin(key: Uint8Array | null): void {
+    if (key !== this.key) this.kept = new Map();
+    this.key = key;
+    this.next = new Map();
+  }
+
+  /**
+   * `from` is what the value is made of: the text itself, or bytes (compared by identity, so they must be
+   * replaced rather than changed in place) with `text` to turn them into the text that is sealed.
+   */
+  seal(purpose: string, id: string, from: string | Uint8Array, text: () => string = () => String(from)): string {
+    const slot = `${purpose}|${id}`;
+    const hit = this.kept.get(slot);
+    const entry = hit && hit.from === from ? hit : { from, stored: sealValue(this.key, purpose, id, text()) };
+    this.next.set(slot, entry);
+    return entry.stored;
+  }
+
+  /** The save is complete: what it did not write is forgotten. */
+  end(): void {
+    this.kept = this.next;
+    this.next = new Map();
+  }
+
+  /** A sealed value just read from the file, so the first save after a start does not seal it all again. */
+  remember(key: Uint8Array | null, purpose: string, id: string, from: string | Uint8Array, stored: string): void {
+    if (!key || !stored.startsWith(SEALED_MARKER)) return;
+    if (key !== this.key) this.kept = new Map();
+    this.key = key;
+    this.kept.set(`${purpose}|${id}`, { from, stored });
+  }
+}

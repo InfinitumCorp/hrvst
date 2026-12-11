@@ -128,3 +128,17 @@ test("the server writes each change to HRVST_DATA_FILE", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("place names stored before they were filtered are filtered on load, and the proof chain holds", () => {
+  const store = new HrvstBackend();
+  const refined = store.capture({ owner: "cid:field", note: "Broken lamp.", placeLabel: "Lamp post", placeClass: "street" });
+  const packet = store.refine(refined.id).packet!;
+  const waiting = store.capture({ owner: "cid:field", note: "Pothole.", placeLabel: "Call +7 912 345-67-89", placeClass: "street" });
+  // As an older version left them.
+  refined.placeLabel = packet.placeLabel = "Gate A12, call +7 912 345-67-89";
+  const loaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(store.toJSON())));
+  assert.equal(loaded.packets.get(packet.id)!.placeLabel, "Gate A12, call [phone]");
+  assert.equal(loaded.captures.get(refined.id)!.placeLabel, "Gate A12, call [phone]");
+  assert.equal(loaded.captures.get(waiting.id)!.placeLabel, "Call +7 912 345-67-89", "not refined yet: still the owner's own words");
+  assert.equal(loaded.verifyChain().ok, true);
+});

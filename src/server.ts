@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, textFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
@@ -8,7 +8,7 @@ import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, setti
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
-import { purchasesCsv } from "./export-csv.ts";
+import { purchasesCsv, statementCsv } from "./export-csv.ts";
 
 /** A photo comes as base64, a third larger than the file, plus a little JSON. */
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
@@ -46,6 +46,26 @@ const API_HEADERS = {
 function json(res: ServerResponse, status: number, data: unknown) {
   res.writeHead(status, API_HEADERS);
   res.end(JSON.stringify(data));
+}
+
+/** A spreadsheet download. The byte-order mark makes spreadsheet programs read Cyrillic text as UTF-8. */
+function csvFile(res: ServerResponse, name: string, csv: string) {
+  res.writeHead(200, {
+    ...API_HEADERS,
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${name}"`,
+  });
+  res.end(`\uFEFF${csv}`);
+}
+
+/** A `from` or `to` day (YYYY-MM-DD, UTC) as the first or last millisecond of it; undefined when not given. */
+function dayBound(params: URLSearchParams, name: "from" | "to"): number | undefined {
+  const raw = params.get(name);
+  if (!raw) return undefined;
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? Date.parse(`${raw}T00:00:00.000Z`) : NaN;
+  // Date.parse rolls 31 February over into March, so the day must read back as written.
+  if (!Number.isFinite(start) || !new Date(start).toISOString().startsWith(raw)) throw new HrvstError(`${name} must be a date like 2026-01-31`);
+  return name === "from" ? start : start + 86_400_000 - 1;
 }
 
 /** A stored photo, as an image. Same no-store rules as the API; never run as anything but an image. */
@@ -138,7 +158,7 @@ async function webRequest(req: IncomingMessage): Promise<Request> {
  * read another way by Stripe or the revenue Worker.
  */
 export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
-  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : String(asked);
+  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : textFrom(asked, "returnUrl");
   let url: URL;
   try {
     url = new URL(raw);
@@ -237,22 +257,38 @@ function marketFilter(params: URLSearchParams): MarketFilter {
   };
 }
 
+/**
+ * limit (1 to 500) and offset for a long list. Without them the whole list goes out, as before; with
+ * either, x-total-count says how many there are in all.
+ */
+function page<T>(res: ServerResponse, params: URLSearchParams, all: T[]): T[] {
+  const whole = (name: string, min: number, max: number) => {
+    const raw = params.get(name);
+    if (raw === null || raw.trim() === "") return undefined;
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value < min || value > max) throw new HrvstError(`${name} must be a whole number from ${min} to ${max}`);
+    return value;
+  };
+  const limit = whole("limit", 1, 500);
+  const offset = whole("offset", 0, 1_000_000);
+  if (limit === undefined && offset === undefined) return all;
+  res.setHeader("x-total-count", String(all.length));
+  const from = offset ?? 0;
+  return all.slice(from, limit === undefined ? undefined : from + limit);
+}
+
 /** A text field from a request body: text or a number as given, missing or null as "", anything else a 400. */
 function text(body: Record<string, unknown>, key: string): string {
-  const v = body[key];
-  if (v === undefined || v === null) return "";
-  if (typeof v === "string") return v;
-  if (typeof v === "number" && Number.isFinite(v)) return String(v);
-  throw new HrvstError(`${key} must be text`);
+  return textFrom(body[key], key);
 }
 
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
-  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
+  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = text(body, "category") as Category;
   if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
-    out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
+    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
@@ -470,6 +506,13 @@ export function createHrvstServer(
         res.setHeader("content-disposition", 'attachment; filename="hrvst-export.json"');
         return json(res, 200, store.exportFor(owner));
       }
+      // Your credit statement as a spreadsheet: every earning, purchase, hold and refund, with the balance.
+      if (resource === "me" && id === "statement.csv" && !action && req.method === "GET") {
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined);
+        if (!owner) throw new HrvstError("owner is required");
+        const range = { from: dayBound(url.searchParams, "from"), to: dayBound(url.searchParams, "to") };
+        return csvFile(res, "hrvst-statement.csv", statementCsv(store.ledgerFor(owner), range));
+      }
       if (resource === "me" && id === "erase" && !action && req.method === "POST") {
         const body = await readBody(req);
         if (body.confirm !== "erase") throw new HrvstError('send { "confirm": "erase" } to erase your data');
@@ -482,7 +525,7 @@ export function createHrvstServer(
       if (resource === "board" && req.method === "GET") return json(res, 200, actor ? store.snapshotFor(actor) : store.snapshot());
 
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
-      if (resource === "market" && req.method === "GET" && !id) return json(res, 200, store.market(marketFilter(url.searchParams)));
+      if (resource === "market" && req.method === "GET" && !id) return json(res, 200, page(res, url.searchParams, store.market(marketFilter(url.searchParams))));
       // Checklist summaries over a market search (same query parameters; category required).
       if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
       if (resource === "summaries" && id === "buy" && req.method === "POST") {
@@ -492,18 +535,15 @@ export function createHrvstServer(
       // The checklist fields per category, for clients that build their own forms.
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, store.verifyChain());
+      if (resource === "books" && !id && req.method === "GET") {
+        serviceOnly(who);
+        return json(res, 200, store.checkBooks());
+      }
       // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
       if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
         const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
         if (!licensee) throw new HrvstError("licensee is required");
-        const csv = purchasesCsv(store.purchasesFor(licensee));
-        res.writeHead(200, {
-          ...API_HEADERS,
-          "content-type": "text/csv; charset=utf-8",
-          "content-disposition": 'attachment; filename="hrvst-purchases.csv"',
-        });
-        // A byte-order mark so spreadsheet programs read Cyrillic text as UTF-8.
-        return res.end(`﻿${csv}`);
+        return csvFile(res, "hrvst-purchases.csv", purchasesCsv(store.purchasesFor(licensee)));
       }
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
@@ -550,8 +590,8 @@ export function createHrvstServer(
             if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
             const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
             return {
-              note: String(r.note ?? ""),
-              placeLabel: String(r.placeLabel ?? ""),
+              note: text(r, "note"),
+              placeLabel: text(r, "placeLabel"),
               placeClass: place(r.placeClass ?? "street"),
               mediaKind: "note" as const,
               ...captureDetails({ ...r, tags }),

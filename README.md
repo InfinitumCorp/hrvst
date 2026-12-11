@@ -19,10 +19,11 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/captures` | `{ owner, note, placeLabel, placeClass }`, optionally `category`, `tags` (up to 5) and `severity` (1 to 5); see Structured captures. Opt-in `area: { lat, lon }`, snapped to about 1 km; see Approximate area |
 | POST | `/v1/captures/:id/refine` | filter, or exclude a restricted place unless `{ "optedIn": true }`; refining again returns the packet already made, never a second one |
 | POST | `/v1/packets/:id/decide` | `{ action: keep|list|delete, priceCredits? }` |
-| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5), `near=lat,lon` with `within` km; `sort` = `newest`, `cheapest`, `quality` or `urgent` |
+| GET | `/v1/market` | listed packets: place, category, tags, severity, quality, uses, price; no owner, no observation. Filters: `q` (place text), `minQuality` (0 to 1), `maxPrice`, `use`, `category`, `tag`, `minSeverity` (1 to 5), `near=lat,lon` with `within` km; `sort` = `newest`, `cheapest`, `quality` or `urgent`. For one page of results add `limit` (1 to 500) and `offset`; the `x-total-count` header then says how many match |
 | POST | `/v1/packets/:id/license` | `{ licensee }` |
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
+| GET | `/v1/books` | service only: do the money books hold? `{ ok, accounts, credits, escrow, held, problems }`: every balance must match its credit lines, and escrow the rewards still to be decided. The server also warns at startup if they do not |
 | POST | `/v1/packets/:id/signal` | queue an Architect fault |
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused; with `clientRef` (8 to 64 letters, digits, `-` or `_`) the same buyer sending it again gets what was posted (`200`), nothing escrowed twice |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed (not yet submitted) missions at a time, the 11th is `409` |
@@ -34,6 +35,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/missions/:id/reject` | buyer turns a submission down; the mission reopens, the reward stays held, and that packet cannot be sent again |
 | POST | `/v1/signals/:id/delivered` | service only: the Architect bridge marks a fault handed over, `{ architectScoreId? }` |
 | POST | `/v1/credits` | service only: issue Harvest Credits after payment, `{ account, credits, reason, ref? }`; with `ref` (the payment's reference, letters, digits, `.` `_` `:` `-`, up to 120) a repeat for the same account is not credited again and answers `duplicate: true` |
+| GET | `/v1/me/statement.csv` | your credit statement as a spreadsheet: every earning, purchase, hold and refund with the balance after it; `from` and `to` (`YYYY-MM-DD`, UTC, both included) narrow the dates. A service adds `?owner=` |
 | GET | `/v1/firm` | the FIRM Suite links (FIRM Wallet, Firmament Network) and settlement status; for a person (or a service with `?owner=`), their Harvest Credits awaiting settlement |
 | GET | `/v1/account/plan` | person only: the plan card, with the HRVST plans, the current plan, and a note after a return from Checkout (`?billing=success|cancelled`) |
 | POST | `/v1/account/plan/checkout` | person only: `{ planId, returnUrl, orgName? }` returns `{ status: "checkout", url }` for Stripe Checkout |
@@ -58,11 +60,11 @@ The page loads only its own files (`src/app/`) under `script-src 'self'; style-s
 
 ## Expiry
 
-A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text, but it leaves the market and cannot be used for a mission.
+A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: an open or claimed mission past its deadline is cancelled and the reward goes back to the buyer; a submitted one waits for the buyer to accept or reject. Claiming or submitting after the deadline is refused even before the sweep runs. A packet past its expiry (180 days after packaging) is retired: its owner keeps the text (and can still delete it), but it leaves the market and cannot be used for a mission.
 
 ## Your data
 
-- **Delete a packet** (`decide` with `delete`): the capture's note and the packet's observation are wiped; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
+- **Delete a packet** (`decide` with `delete`): the capture's note and place and the packet's observation, place and tags are wiped (also where an activity line repeats the place), a fault signal still waiting for Architect is dropped and the text of one already sent is blanked; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
 - **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON.
 - **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets and your app usage data, cancels the missions you posted that are open, claimed or awaiting your decision (reward refunded, the contributor told), stops your repeating missions, and gives back missions you claimed. Licences already sold, your credit balance and the ledger stay.
 
@@ -106,14 +108,14 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 
 ## Privacy filter
 
-Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
+Every note, place name, text answer and text fact goes through the privacy filter before it can be sold (number plates are not looked for in place names, where "Gate A12" is ordinary). It replaces:
 
 | What | Becomes |
 |---|---|
 | Email addresses, in Latin or Cyrillic (иван@почта.рф) | `[email]` |
-| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov) | `[handle]` |
+| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov), and links to their profile or chat (t.me/ivan_petrov, vk.com/id123456, wa.me/…) | `[handle]` |
 | Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
-| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89 and 89123456789, and any number written with a + and a country code (+44 20 7946 0958) | `[phone]` |
+| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89, 89123456789 and 912-345-67-89, and any number written with a + and a country code (+44 20 7946 0958) | `[phone]` |
 | US-style ID numbers, Russian SNILS (112-233-445 95) and passport series and number (4510 123456) | `[id]` |
 | Bank account numbers written as an IBAN (checked with its mod-97 check digits) | `[account]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
@@ -198,7 +200,7 @@ A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped 
 ## Bulk import
 
 `POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
-- `csv`: a header line, then one capture per line. The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
+- `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
 - `rows`: an array of objects with the same fields.
 
 How it behaves:

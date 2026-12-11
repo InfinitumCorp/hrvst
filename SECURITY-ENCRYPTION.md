@@ -16,6 +16,7 @@ document touches disk:
 |---|---|
 | Capture note (the raw observation text) | `inf512-v1\|hrvst\|capture-note\|<capture id>` |
 | Packet observation | `inf512-v1\|hrvst\|packet-observation\|<packet id>` |
+| Fault signal goal (it repeats the observation and place) | `inf512-v1\|hrvst\|signal-goal\|<signal id>` |
 | Mission answers (the contributor's paid answers) | `inf512-v1\|hrvst\|mission-answers\|<mission id>` |
 | Photo bytes | `inf512-v1\|hrvst\|photo\|<capture id>` |
 | Usage events per person | `inf512-v1\|hrvst\|usage-events\|<cumulus id>` |
@@ -23,6 +24,9 @@ document touches disk:
 - Each value gets its own fresh 32-byte salt → its own HKDF subkey → its own random 96-bit
   GCM nonce. The record id is bound into the info string and the AAD, so a sealed blob cannot
   be swapped between records.
+- A value is sealed when it changes. An unchanged value is written again as the same envelope
+  (kept in memory between saves, and taken from the file at start), so a save costs one
+  encryption per changed record, not per stored record. A different key seals everything afresh.
 - On disk a sealed value reads `"inf5:" + base64(envelope)`. In memory everything stays
   plaintext: the proof chain, market listings, exports, erasure and privacy filter are untouched.
 - On disk, non-sensitive structure stays plaintext **by design**: place labels, place classes,
@@ -30,7 +34,8 @@ document touches disk:
   metadata, checklist answers (`facts`, already through the privacy filter; barcodes included),
   the coarse area (snapped to about 1 km), `observedAt`, follow-up links, and missions' titles,
   briefs and questions. These are what makes the market searchable; sealing them would break search.
-  What is sealed: capture notes, packet observations, photos, mission answers and usage events.
+  What is sealed: capture notes, packet observations, fault signal goals, photos, mission answers
+  and usage events.
 
 ## Master key
 

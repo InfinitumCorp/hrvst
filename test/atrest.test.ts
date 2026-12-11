@@ -285,3 +285,76 @@ test("without a key, a note that starts with the sealed marker still loads back 
   });
   assert.equal(openValue(null, "capture-note", "cap_1", sealValue(null, "capture-note", "cap_1", "plain")), "plain");
 });
+
+test("a save seals only what changed: unchanged values keep their envelope, changed and erased ones get a new one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-seal-"));
+  const file = join(dir, "hrvst.json");
+  const read = () => JSON.parse(readFileSync(file, "utf8")) as StoredState;
+  try {
+    withKey(TEST_KEY_HEX, () => {
+      const s = openBackend(file, false);
+      const kept = s.capture({ owner: "cid:a", note: "Slab lifted by the library.", placeLabel: "Library", placeClass: "street" });
+      const edited = s.capture({ owner: "cid:a", note: "Lamp out.", placeLabel: "Corner", placeClass: "street" });
+      s.usage.record("cid:a", "cumulus-notes", [{ name: "note.create" }]);
+      s.save();
+      const first = read();
+      s.save();
+      assert.deepEqual(read(), first, "nothing changed, so the file is the same byte for byte");
+
+      edited.note = "Lamp fixed.";
+      s.usage.record("cid:a", "cumulus-notes", [{ name: "note.open" }]);
+      s.save();
+      const second = read();
+      const note = (state: StoredState, id: string) => state.captures.find((c) => c.id === id)!.note;
+      assert.equal(note(second, kept.id), note(first, kept.id));
+      assert.notEqual(note(second, edited.id), note(first, edited.id));
+      assert.notEqual(second.usage!.events["cid:a"], first.usage!.events["cid:a"]);
+
+      // A restart reuses what the file holds, and everything still opens.
+      const back = openBackend(file, false);
+      assert.equal(back.captures.get(edited.id)!.note, "Lamp fixed.");
+      assert.equal(back.usage.events("cid:a").length, 2);
+      back.save();
+      assert.deepEqual(read(), second);
+
+      back.eraseAccount("cid:a");
+      back.save();
+      assert.notEqual(note(read(), kept.id), note(first, kept.id));
+      assert.equal(openBackend(file, false).captures.get(kept.id)!.note, "");
+    });
+    // A different key seals everything afresh; nothing sealed under the old key is carried over.
+    withKey(TEST_KEY_HEX, () => {
+      const s = openBackend(file, false);
+      const c = s.capture({ owner: "cid:b", note: "Bin full.", placeLabel: "Gate", placeClass: "street" });
+      s.save();
+      const old = read().captures.find((x) => x.id === c.id)!.note;
+      process.env.INF512_MASTER_KEY = "ab".repeat(64);
+      s.save();
+      assert.notEqual(read().captures.find((x) => x.id === c.id)!.note, old);
+      assert.equal(openBackend(file, false).captures.get(c.id)!.note, "Bin full.");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fault signal's goal, which repeats the observation, is sealed on disk too", () => {
+  withKey(TEST_KEY_HEX, () => {
+    const dir = mkdtempSync(join(tmpdir(), "hrvst-signal-"));
+    const file = join(dir, "hrvst.json");
+    try {
+      const first = openBackend(file, false);
+      const cap = first.capture({ owner: "cid:ada", note: "Broken glass on the cycle lane.", placeLabel: "Underpass", placeClass: "street" });
+      const packet = first.refine(cap.id).packet!;
+      first.decide(packet.id, "keep");
+      const goal = first.signalArchitect(packet.id).goal;
+      first.save();
+      const raw = readFileSync(file, "utf8");
+      assert.ok(!raw.includes("Broken glass"));
+      assert.match((JSON.parse(raw) as StoredState).signals[0]!.goal, /^inf5:/);
+      assert.equal(openBackend(file).signals[0]!.goal, goal);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

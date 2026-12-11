@@ -70,7 +70,8 @@ test("a second tap on Post mission while the first post is under way does not po
     return p;
   };
   const values: Record<string, string> = { title: "Shelf check", brief: "Aisle 6", rewardCredits: "40", placeClass: "retail" };
-  new Function("$", "FormData", "act", "api", "roughPosition", "parseQuestions", "t", MISSION)(
+  let refs = 0;
+  new Function("$", "FormData", "act", "api", "roughPosition", "parseQuestions", "t", "newRef", MISSION)(
     () => form,
     class { get(k: string) { return values[k] ?? null; } },
     act,
@@ -78,6 +79,7 @@ test("a second tap on Post mission while the first post is under way does not po
     async () => null,
     () => [],
     (s: string) => s,
+    () => `missionref${++refs}`,
   );
   const ev = { preventDefault() {}, target: form };
   submit(ev);
@@ -129,4 +131,47 @@ test("a second tap on Save follow-up while the first is being saved does not mak
   assert.equal(sent.length, 2, "once it is saved, another follow-up can be sent");
   finish();
   await Promise.all(acts);
+});
+
+test("a post that got no answer is sent again with the same clientRef; a changed or answered one gets a new ref", async () => {
+  const MISSION = APP.slice(APP.indexOf("    let posting = false;"), APP.indexOf('    $("missions-near").addEventListener'));
+  let submit: (ev: unknown) => void = () => {};
+  const form = { addEventListener: (_e: string, fn: (ev: unknown) => void) => void (submit = fn), reset() {} };
+  const posted: { clientRef: string; area?: unknown }[] = [];
+  let lost = true;
+  const api = async (_path: string, body: { clientRef: string }) => {
+    posted.push(body);
+    if (lost) throw new TypeError("Failed to fetch");
+    return {};
+  };
+  const acts: Promise<unknown>[] = [];
+  const act = (_label: string, fn: () => Promise<unknown>) => void acts.push(fn().catch(() => {}));
+  const values: Record<string, string> = { title: "Shelf check", brief: "Aisle 6", rewardCredits: "40", placeClass: "retail", missionArea: "on", withinKm: "5" };
+  let refs = 0;
+  let drift = 0;
+  new Function("$", "FormData", "act", "api", "roughPosition", "parseQuestions", "t", "newRef", MISSION)(
+    () => form,
+    class { get(k: string) { return values[k] ?? null; } },
+    act,
+    api,
+    async () => ({ lat: 55.75 + drift++ / 100, lon: 37.62 }),
+    () => [],
+    (s: string) => s,
+    () => `missionref${++refs}`,
+  );
+  const post = async () => {
+    submit({ preventDefault() {}, target: form });
+    await Promise.all(acts);
+  };
+  await post();
+  await post();
+  assert.deepEqual(posted.map((p) => p.clientRef), ["missionref1", "missionref1"], "the retry is the same request");
+  assert.ok(posted[1]!.area, "the area still goes with it");
+  values.rewardCredits = "50";
+  await post();
+  assert.equal(posted[2]!.clientRef, "missionref2", "an edited mission is a new one");
+  lost = false;
+  await post();
+  await post();
+  assert.deepEqual(posted.slice(3).map((p) => p.clientRef), ["missionref2", "missionref3"], "once answered, the next post is new");
 });

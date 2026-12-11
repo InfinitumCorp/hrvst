@@ -37,7 +37,7 @@ const MAX_PROP_TEXT = 80;
  * This filter applies to collected events and to anything later packaged for sale. It is not a
  * product deny-list. Sold Infinitum products are collected.
  */
-const BLOCKED_WORDS = new Set([
+export const BLOCKED_WORDS = new Set([
   "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
   "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
   "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
@@ -225,10 +225,25 @@ export class UsageLedger {
 
   /** Apps with enough pooled people for a report right now; smaller groups are not mentioned at all. */
   cohortsAvailable(days = 14, now = Date.now()): Array<{ app: string; days: number; people: number; priceCredits: number }> {
-    const apps = new Set<string>();
-    for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
-    return [...apps].sort().flatMap((app) => {
-      const n = this.pooledPeople(app, days, now).length;
+    // One pass over everyone: counting app by app read every member's events once per app, and the web app
+    // asks for this list on every load.
+    const from = now - days * DAY;
+    const counts = new Map<string, number>();
+    for (const [cid, mine] of this.consentsBy) {
+      const pooled = new Set<string>();
+      for (const c of mine.values()) if (c.pooled) pooled.add(c.app);
+      if (!pooled.size) continue;
+      for (const e of this.eventsBy.get(cid) ?? []) {
+        // Deleting from the set counts each person once per app.
+        if (pooled.has(e.app) && Date.parse(e.at) >= from) {
+          pooled.delete(e.app);
+          counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+          if (!pooled.size) break;
+        }
+      }
+    }
+    return [...counts.keys()].sort().flatMap((app) => {
+      const n = counts.get(app)!;
       return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: cohortShownPeople(n), priceCredits: cohortPrice(n) }] : [];
     });
   }

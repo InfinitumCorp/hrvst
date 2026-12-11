@@ -356,3 +356,15 @@ export interface Board {
   /** The person's own repeating missions (a service sees all). */
   recurrences?: Recurrence[];
 }
+
+/** The answer of GET /v1/books: whether balances, credit lines and escrow agree. */
+export interface BooksReport {
+  ok: boolean;
+  accounts: number;
+  /** All Harvest Credits in every account, escrow and platform included. */
+  credits: number;
+  escrow: number;
+  /** What escrow should hold: the rewards of missions still to be decided. */
+  held: number;
+  problems: string[];
+}

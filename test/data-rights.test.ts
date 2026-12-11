@@ -17,6 +17,8 @@ test("deleting a packet wipes the words but keeps the proof", () => {
   store.decide(packet.id, "delete");
   assert.equal(packet.status, "retired");
   assert.equal(packet.observation, "");
+  assert.equal(packet.placeLabel, "deleted");
+  assert.equal(packet.tags, undefined);
   assert.equal(packet.proof, proof);
   assert.equal(cap.note, "");
   assert.equal(cap.placeLabel, "deleted");
@@ -174,4 +176,104 @@ test("refining the same capture twice gives back the one packet, never a second 
   assert.equal([...s.packets.values()].filter((p) => p.captureId === cap.id).length, 1);
   s.decide(first.id, "delete", undefined, "cid:a");
   assert.throws(() => s.refine(cap.id, false, "cid:a"), /deleted/);
+});
+
+test("the download holds every activity line kept, not only the 50 the board shows, and what the person bought", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < 60; i++) {
+    const p = s.refine(s.capture({ owner: "cid:me", note: `Bin ${i} is full`, placeLabel: "Gate", placeClass: "street" }).id).packet!;
+    s.decide(p.id, "list", 10);
+    s.license(p.id, "cid:buyer");
+  }
+  assert.equal(s.snapshotFor("cid:me").activity.length, 50);
+  assert.equal(s.exportFor("cid:me").activity.length, 60);
+
+  s.summarySales.push({ buyer: "cid:buyer", category: "queue", at: new Date().toISOString(), packets: ["pkt_a"], owners: ["cid:secret"] });
+  s.cohortSales.push({ buyer: "cid:buyer", app: "cumulus-notes", at: new Date().toISOString() });
+  const bought = s.exportFor("cid:buyer");
+  assert.deepEqual(bought.summariesBought.map((x) => x.packets), [["pkt_a"]]);
+  assert.deepEqual(bought.reportsBought.map((x) => x.app), ["cumulus-notes"]);
+  assert.equal(JSON.stringify(bought).includes("cid:secret"), false, "whose packets a summary covered is not given out");
+  assert.deepEqual(s.exportFor("cid:me").summariesBought, []);
+});
+
+test("deleting or erasing takes the words out of fault signals too", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const waiting = packetFor(store, "cid:field", "Cracked kerb by the bakery.").packet;
+  const sent = packetFor(store, "cid:field", "Lamp out over the crossing.").packet;
+  const sold = packetFor(store, "cid:ada", "Loose drain cover by the school gate.").packet;
+  const other = packetFor(store, "cid:other", "Bin overflowing at the stop.").packet;
+  for (const p of [waiting, sent, sold, other]) store.decide(p.id, "keep");
+  store.signalArchitect(waiting.id);
+  const delivered = store.markDelivered(store.signalArchitect(sent.id).id, "run-1");
+  store.decide(sold.id, "list", 10);
+  store.license(sold.id, "cid:buyer");
+  store.markDelivered(store.signalArchitect(sold.id).id);
+  store.signalArchitect(other.id);
+
+  store.decide(waiting.id, "delete");
+  store.decide(sent.id, "delete");
+  assert.equal(store.signals.some((s) => s.packetId === waiting.id), false, "a fault still waiting is dropped");
+  assert.deepEqual(store.signals.find((s) => s.id === delivered.id), { ...delivered, goal: "", delivered: true, architectScoreId: "run-1" });
+
+  // A sold packet retired before the erase is still the person's: its signal loses the words as well.
+  store.decide(sold.id, "delete");
+  store.eraseAccount("cid:ada");
+  const kept = JSON.stringify(store.signals);
+  for (const words of ["Cracked kerb", "Lamp out", "Loose drain"]) assert.ok(!kept.includes(words), words);
+  assert.ok(kept.includes("Bin overflowing"), "someone else's signal is untouched");
+});
+
+test("a data file that kept the words of a deleted observation in a signal drops them on load", () => {
+  const store = new HrvstBackend();
+  const { packet } = packetFor(store, "cid:field", "Cracked kerb by the bakery.");
+  store.decide(packet.id, "keep");
+  const signal = { ...store.signalArchitect(packet.id) };
+  store.decide(packet.id, "delete");
+  const state = store.toJSON();
+  state.signals = [signal];
+  assert.equal(HrvstBackend.fromJSON(state).signals.length, 0);
+  state.signals = [{ ...signal, delivered: true }];
+  assert.equal(HrvstBackend.fromJSON(state).signals[0]!.goal, "");
+});
+
+test("erasing a buyer drops the answers on a submission they never paid for", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Queue", brief: "", rewardCredits: 30, placeClass: "street", questions: [{ text: "How long?", kind: "text" }] });
+  store.claimMission(mission.id, "cid:field");
+  const { packet } = packetFor(store, "cid:field", "Queue out of the door.");
+  store.decide(packet.id, "keep");
+  store.submitMission(mission.id, packet.id, "cid:field", { q1: "About twenty minutes" });
+  store.eraseAccount("cid:buyer");
+  assert.equal(mission.status, "cancelled");
+  assert.equal(mission.answers, undefined);
+});
+
+test("deleting an unsold packet also takes its place name off activity lines, in older files too", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const { packet: sold } = packetFor(store, "cid:field", "Cracked kerb by the bakery.");
+  store.decide(sold.id, "list");
+  const grant = store.license(sold.id, "cid:buyer");
+  store.askFollowUp(grant.id);
+  const later = store.followUp(sold.id, { note: "Still cracked.", status: "same" });
+  const packet = store.refine(later.id).packet!;
+  store.decide(packet.id, "list"); // the buyer is told a follow-up is on the market
+  store.remindMe(packet.id, 1);
+  store.sweep(Date.now() + 2 * 86_400_000);
+  const titles = (s: HrvstBackend, id: string) => s.activity.filter((a) => a.packetId === id).map((a) => `${a.kind}:${a.title}`).sort();
+  assert.deepEqual(titles(store, packet.id), ["follow_up_listed:Corner of 4th", "look_again:Corner of 4th"]);
+  // As a file written before this: deleted, with the place still on the lines.
+  const before = store.activity.map((a) => ({ ...a }));
+  store.decide(packet.id, "delete");
+  const wiped = ["follow_up_listed:deleted", "look_again:deleted"];
+  assert.deepEqual(titles(store, packet.id), wiped);
+  const old = HrvstBackend.fromJSON(JSON.parse(JSON.stringify({ ...store.toJSON(), activity: before })));
+  assert.deepEqual(titles(old, packet.id), wiped);
+  // A packet someone bought keeps its place, so its lines do too.
+  store.decide(sold.id, "delete");
+  assert.deepEqual(titles(store, sold.id), ["follow_up_asked:Corner of 4th", "sold:Corner of 4th"]);
 });

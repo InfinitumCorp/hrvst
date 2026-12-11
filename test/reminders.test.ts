@@ -86,3 +86,15 @@ test("POST /v1/packets/:id/remind and /v1/grants/:id/ask-follow-up", async () =>
     await new Promise((r) => server.close(r));
   }
 });
+
+test("a buyer who erased their data is not written to again when a follow-up they asked for is listed", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:bob", 500, "top up");
+  const p = packetOf(s);
+  s.decide(p.id, "list", 40, "cid:ann");
+  s.askFollowUp(s.license(p.id, "cid:bob").id, "cid:bob");
+  s.eraseAccount("cid:bob");
+  const next = s.followUp(p.id, { note: "Pothole patched.", status: "fixed" }, "cid:ann");
+  s.decide(s.refine(next.id, false, "cid:ann").packet!.id, "list", 40, "cid:ann");
+  assert.deepEqual(s.snapshotFor("cid:bob").activity, []);
+});

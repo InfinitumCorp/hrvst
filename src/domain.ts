@@ -43,9 +43,10 @@ import {
   type ProofCheck,
   type SubmissionPreview,
   type FactValue,
+  type BooksReport,
 } from "./types.ts";
 import { CHECKLISTS } from "./checklists.ts";
-import { getMasterKey, openValue, sealValue } from "./atrest.ts";
+import { getMasterKey, openValue, SealCache } from "./atrest.ts";
 import {
   SUMMARY_MAX_PACKETS,
   SUMMARY_MIN_PACKETS,
@@ -143,6 +144,9 @@ function restrictedSalePlace(packet: { permittedUses: string[] }): string | null
   return mark ? mark.slice("restricted:".length) : null;
 }
 
+/** Activity lines whose title is a packet's place name (the others carry a mission title, a category or an app). */
+const PLACE_TITLED = new Set<ActivityKind>(["sold", "packet_expired", "look_again", "follow_up_asked", "follow_up_listed"]);
+
 export class HrvstError extends Error {
   readonly status: number;
   constructor(message: string, status = 400) {
@@ -199,13 +203,19 @@ function iso(ms = Date.now()): string {
   return new Date(ms).toISOString();
 }
 
-export function privacyFilter(raw: string): { text: string; redactions: string[] } {
+/** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
+export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
-  let text = raw;
+  // Full-width digits (an East Asian keyboard) become ordinary ones, or no number rule would see them.
+  // Phone keyboards also turn a hyphen into a dash, so the phone and ID rules accept those (\u2010-\u2015, \u2212).
+  let text = raw.replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
     [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
+    // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
+    // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
@@ -215,14 +225,19 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
     // would otherwise take a piece of the number.
     [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
-    [/(?:\+7|(?<!\d)8)[\s-]*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, "[phone]", "phone"],
-    [/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}\b/g, "[phone]", "phone"],
+    [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
+    [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],
+    // A Russian mobile without the 8 or +7, grouped 3-3-2-2 and starting with 9 (912-345-67-89).
+    [/(?<![\d\u2010-\u2015\u2212-])(?:\(9\d{2}\)\s?|9\d{2}[\s\u2010-\u2015\u2212-])\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
+    // A Russian landline without the 8 or +7: (495) 123-45-67 or 495 123-45-67. Without brackets the last
+    // two groups need their dashes, so a row of prices is not taken for one.
+    [/(?<![\d\u2010-\u2015\u2212-])(?:\([348]\d{2}\)\s?\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}|[348]\d{2}[\s\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{2})(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
     // Any other number written in international form (+44 20 7946 0958, +375 29 123-45-67): a plus,
     // then 8 to 15 digits in groups.
-    [/(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
-    [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
+    [/(?<![\w+])\+\d{1,3}(?:[\s.\u2010-\u2015\u2212-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
+    [/\b\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{4}\b/g, "[id]", "national-id"],
     // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
-    [/(?<![\d-])\d{3}-\d{3}-\d{3}[\s-]\d{2}(?![\d-])/g, "[id]", "national-id"],
+    [/(?<![\d\u2010-\u2015\u2212-])\d{3}[\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{3}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[id]", "national-id"],
     [/(?<![\d-])\d{2}\s?\d{2}\s(?:№\s?)?\d{6}(?![\d-])/g, "[id]", "national-id"],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
@@ -230,6 +245,7 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
     [/\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
   ];
   for (const [pattern, token, label, check] of rules) {
+    if (!plates && label === "plate-like") continue;
     let hit = false;
     text = text.replace(pattern, (match) => {
       if (check && !check(match)) return match;
@@ -290,6 +306,17 @@ function bounded(value: string, max: number, what: string): string {
   const text = value.trim();
   if (text.length > max) throw new HrvstError(`${what} is too long (at most ${max} characters)`);
   return text;
+}
+
+/**
+ * Text, or a number written out; missing or null is "". Anything else is refused: String() would keep an object as
+ * "[object Object]", and one carrying its own "toString" key would throw instead of being a 400.
+ */
+export function textFrom(value: unknown, what: string): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  throw new HrvstError(`${what} must be text`);
 }
 
 function creditsIn(value: number, what: string): number {
@@ -358,13 +385,13 @@ export function questionsFrom(input: unknown): Question[] {
   if (input.length > 10) throw new HrvstError("at most 10 questions");
   return input.map((raw, i) => {
     const q = (raw ?? {}) as Record<string, unknown>;
-    const text = bounded(String(q.text ?? ""), LIMITS.title + 80, "question").trim();
+    const text = bounded(textFrom(q.text, "question"), LIMITS.title + 80, "question").trim();
     if (!text) throw new HrvstError(`question ${i + 1} has no text`);
-    const kind = String(q.kind ?? "text") as QuestionKind;
+    const kind = (textFrom(q.kind, "kind") || "text") as QuestionKind;
     if (!QUESTION_KINDS.includes(kind)) throw new HrvstError(`question ${i + 1}: kind must be yesno, number, choice or text`);
     const question: Question = { id: `q${i + 1}`, text, kind, required: q.required !== false };
     if (kind === "choice") {
-      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => String(o).trim()).filter(Boolean))] : [];
+      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => textFrom(o, "option").trim()).filter(Boolean))] : [];
       if (options.length < 2 || options.length > 8) throw new HrvstError(`question ${i + 1}: a choice needs 2 to 8 options`);
       for (const o of options) bounded(o, 60, "option");
       question.options = options;
@@ -398,10 +425,11 @@ export function answersFor(questions: Question[], input: unknown): Record<string
       if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
       out[q.id] = n;
     } else if (q.kind === "choice") {
-      if (!q.options!.includes(String(value))) throw new HrvstError(`${q.id}: pick one of the options`);
-      out[q.id] = String(value);
+      const picked = textFrom(value, q.id);
+      if (!q.options!.includes(picked)) throw new HrvstError(`${q.id}: pick one of the options`);
+      out[q.id] = picked;
     } else {
-      const text = bounded(String(value), 300, "answer");
+      const text = bounded(textFrom(value, q.id), 300, "answer");
       out[q.id] = privacyFilter(text).text;
     }
   }
@@ -420,7 +448,7 @@ export function details(input: Details): Details {
   }
   if (input.tags !== undefined) {
     if (!Array.isArray(input.tags) || input.tags.length > 5) throw new HrvstError("at most 5 tags");
-    const tags = [...new Set(input.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+    const tags = [...new Set(input.tags.map((t) => textFrom(t, "a tag").trim().toLowerCase()).filter(Boolean))];
     for (const tag of tags) {
       if (!TAG.test(tag)) throw new HrvstError("a tag is up to 24 letters, digits or hyphens");
       if (/\d{5,}/.test(tag)) throw new HrvstError("a tag cannot hold a long number");
@@ -512,6 +540,8 @@ export class HrvstBackend {
   photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
   private chainTip: string | null = null;
+  /** Sealed values from the last save; see SealCache. */
+  private seals = new SealCache();
 
   constructor() {
     this.credit("platform", 0, "open");
@@ -554,6 +584,37 @@ export class HrvstBackend {
 
   balance(account: string): number {
     return this.balances.get(account) ?? 0;
+  }
+
+  /**
+   * Do the money books hold? Every balance must equal the sum of that account's credit lines and not be
+   * below zero, and escrow must hold exactly the rewards of missions still to be decided. At most 20
+   * problems are listed.
+   */
+  checkBooks(): BooksReport {
+    const sums = new Map<string, number>();
+    for (const e of this.ledger) sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+    const problems: string[] = [];
+    let credits = 0;
+    for (const account of new Set([...this.balances.keys(), ...sums.keys()])) {
+      const balance = this.balance(account);
+      const sum = sums.get(account) ?? 0;
+      credits += balance;
+      if (balance !== sum) problems.push(`${account}: balance ${balance}, but its credit lines add up to ${sum}`);
+      else if (balance < 0) problems.push(`${account}: balance ${balance} is below zero`);
+    }
+    let held = 0;
+    for (const m of this.missions.values()) {
+      if (m.escrowed && (m.status === "open" || m.status === "claimed" || m.status === "submitted")) held += m.rewardCredits;
+    }
+    const escrow = this.balance(ESCROW);
+    if (escrow !== held) problems.push(`escrow holds ${escrow}, but missions still to be decided add up to ${held}`);
+    return { ok: problems.length === 0, accounts: this.balances.size, credits, escrow, held, problems: problems.slice(0, 20) };
+  }
+
+  /** One account's credit lines, oldest first. */
+  ledgerFor(account: string): CreditEntry[] {
+    return this.ledger.filter((e) => e.account === account);
   }
 
   capture(input: {
@@ -800,8 +861,11 @@ export class HrvstBackend {
       return { capture };
     }
     const filtered = privacyFilter(capture.note);
+    // Every buyer sees the place on the market before paying, so it is filtered like the note.
+    const place = privacyFilter(capture.placeLabel, { plates: false });
     capture.note = filtered.text;
-    capture.redactions = filtered.redactions;
+    capture.placeLabel = place.text.slice(0, LIMITS.label);
+    capture.redactions = [...new Set([...filtered.redactions, ...place.redactions])];
     capture.status = "refined";
     const packet = this.packagePacket(capture);
     if (RESTRICTED.has(capture.placeClass)) packet.permittedUses = [`restricted:${capture.placeClass}`];
@@ -840,7 +904,9 @@ export class HrvstBackend {
   decide(packetId: string, action: "keep" | "list" | "delete", priceCredits?: number, actor?: string): Packet {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
-    if (packet.status === "retired") throw new HrvstError("packet is retired", 409);
+    // A packet retired at expiry still holds the owner's words, so they can still delete it.
+    const deletable = action === "delete" && this.captures.get(packet.captureId)?.status !== "deleted";
+    if (packet.status === "retired" && !deletable) throw new HrvstError("packet is retired", 409);
     if (action === "delete") {
       this.erasePacket(packet);
       return packet;
@@ -1579,13 +1645,35 @@ export class HrvstBackend {
     packet.status = "retired";
     if (!licensed) {
       packet.observation = "";
+      // The place and tags are the owner's own words too.
+      packet.placeLabel = "deleted";
+      delete packet.tags;
       delete packet.area;
       delete packet.photo;
       delete packet.facts;
+      this.erasePlaceTitles(new Set([packet.id]));
     }
     delete packet.remindAt;
+    this.eraseSignals(new Set([packet.id]));
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
+  }
+
+  /**
+   * A fault signal's goal repeats the observation and the place, so it goes with them: a fault still
+   * waiting is dropped (Architect must not be sent words their owner deleted), and one already handed
+   * over keeps its record without the words.
+   */
+  private eraseSignals(packetIds: Set<string>) {
+    if (!packetIds.size) return;
+    this.signals = this.signals.filter((s) => s.delivered || !packetIds.has(s.packetId));
+    for (const s of this.signals) if (packetIds.has(s.packetId)) s.goal = "";
+  }
+
+  /** Activity lines that repeat a deleted packet's place name lose it too, in anyone's feed. */
+  private erasePlaceTitles(packetIds: Set<string>) {
+    if (!packetIds.size) return;
+    for (const a of this.activity) if (a.packetId && packetIds.has(a.packetId) && PLACE_TITLED.has(a.kind)) a.title = "deleted";
   }
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
@@ -1610,12 +1698,20 @@ export class HrvstBackend {
     owner: string;
     exportedAt: string;
     usage: { consents: ReturnType<UsageLedger["consents"]>; events: UsageEvent[] };
+    /** Group reports and checklist summaries this person bought in the last 30 days. Never who is in them. */
+    reportsBought: Array<{ app: string; at: string; report?: CohortReport }>;
+    summariesBought: Array<{ category: Category; at: string; packets: string[] }>;
     photos: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   } {
     return {
       owner: cid,
       exportedAt: iso(),
       ...this.snapshotFor(cid),
+      // The board shows the latest 50 lines; the download holds every one kept.
+      activity: this.activity.filter((a) => a.account === cid).reverse(),
+      reportsBought: this.cohortSales.filter((s) => s.buyer === cid).map(({ app, at, report }) => ({ app, at, ...(report ? { report } : {}) })),
+      // Without `owners`: whose packets a summary covered is not the buyer's to know.
+      summariesBought: this.summarySales.filter((s) => s.buyer === cid).map(({ category, at, packets }) => ({ category, at, packets: [...packets] })),
       usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
       photos: [...this.captures.values()]
         .filter((c) => c.owner === cid && c.photo && this.photos.has(c.id))
@@ -1805,8 +1901,10 @@ export class HrvstBackend {
     // Captures behind a licensed packet keep their photo: the buyer paid for it (a packet retired at expiry
     // is skipped below, so its capture is only reached by the capture loop).
     const soldCaptures = new Set<string>();
+    const theirs = new Set<string>();
     for (const packet of this.packets.values()) {
       if (packet.owner !== cid) continue;
+      theirs.add(packet.id);
       if (licensed.has(packet.id)) soldCaptures.add(packet.captureId);
       if (packet.status === "retired" && (!packet.observation || licensed.has(packet.id))) continue;
       this.erasePacket(packet, licensed.has(packet.id));
@@ -1817,6 +1915,8 @@ export class HrvstBackend {
       this.eraseCapture(capture, soldCaptures.has(capture.id));
       captures++;
     }
+    // Every packet of theirs, including those skipped above because a buyer holds them.
+    this.eraseSignals(theirs);
     for (const recurrence of this.recurrences.values()) {
       if (recurrence.buyer === cid && recurrence.status === "active") this.endRecurrence(recurrence, "erased");
     }
@@ -1833,6 +1933,8 @@ export class HrvstBackend {
         }
         if (mission.claimer) this.notify(mission.claimer, "claim_cancelled", mission.title, { missionId: mission.id });
         mission.status = "cancelled";
+        // Answers nobody paid for are not kept on a mission that can no longer be accepted.
+        delete mission.answers;
         missionsCancelled++;
       } else if (mission.claimer === cid && (mission.status === "claimed" || mission.status === "submitted")) {
         // Their work (submitted or not) goes back; the buyer must not pay for an emptied packet.
@@ -1841,6 +1943,8 @@ export class HrvstBackend {
         missionsReleased++;
       }
     }
+    // A follow-up they asked for is no longer awaited: listing one later must not write to their erased feed.
+    for (const grant of this.grants) if (grant.licensee === cid) delete grant.followUpAskedAt;
     this.activity = this.activity.filter((a) => a.account !== cid);
     this.usage.erase(cid);
     return { captures, packets, missionsCancelled, missionsReleased };
@@ -1888,26 +1992,32 @@ export class HrvstBackend {
    */
   toJSON(): StoredState {
     const key = getMasterKey();
+    const seals = this.seals;
+    seals.begin(key);
     const photos = [...this.photos].map(([captureId, p]) => ({
       captureId,
       type: p.type,
-      data: sealValue(key, "photo", captureId, p.bytes.toString("base64")),
+      data: seals.seal("photo", captureId, p.bytes, () => p.bytes.toString("base64")),
     }));
     // Sealed COPIES: snapshot() hands out the live records, and sealing must never
     // mutate them — the store stays plaintext in memory across any number of saves.
     const board = this.snapshot();
-    return {
+    const state: StoredState = {
       version: 1,
       ...board,
-      captures: board.captures.map((c) => ({ ...c, note: sealValue(key, "capture-note", c.id, c.note) })),
-      packets: board.packets.map((p) => ({ ...p, observation: sealValue(key, "packet-observation", p.id, p.observation) })),
-      missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(key, m.id, m.answers) } : m)),
+      captures: board.captures.map((c) => ({ ...c, note: seals.seal("capture-note", c.id, c.note) })),
+      packets: board.packets.map((p) => ({ ...p, observation: seals.seal("packet-observation", p.id, p.observation) })),
+      signals: board.signals.map((s) => ({ ...s, goal: seals.seal("signal-goal", s.id, s.goal) })),
+      // Without a key too: answers are always written as one envelope string (plain text when unsealed).
+      missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(seals, m.id, m.answers) } : m)),
       chainTip: this.chainTip,
-      usage: key ? sealedUsage(key, this.usage.toJSON()) : this.usage.toJSON(),
+      usage: key ? sealedUsage(seals, this.usage.toJSON()) : this.usage.toJSON(),
       cohortSales: this.cohortSales,
       summarySales: this.summarySales,
       photos,
     };
+    seals.end();
+    return state;
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
@@ -1917,22 +2027,50 @@ export class HrvstBackend {
     store.balances = new Map(Object.entries(state.balances));
     // Values without the "inf5:" marker are legacy plaintext from before inf512-v1; they
     // load unchanged and are sealed on the next save (migration on read).
-    store.captures = new Map(state.captures.map((c) => [c.id, { ...c, note: openValue(key, "capture-note", c.id, c.note) }]));
-    store.packets = new Map(state.packets.map((p) => [p.id, { ...p, observation: openValue(key, "packet-observation", p.id, p.observation) }]));
-    store.missions = new Map(state.missions.map((m) => [m.id, openedMission(key, m)]));
+    const open = (purpose: string, id: string, stored: string) => {
+      const text = openValue(key, purpose, id, stored);
+      store.seals.remember(key, purpose, id, text, stored);
+      return text;
+    };
+    store.captures = new Map(state.captures.map((c) => [c.id, { ...c, note: open("capture-note", c.id, c.note) }]));
+    store.packets = new Map(state.packets.map((p) => [p.id, { ...p, observation: open("packet-observation", p.id, p.observation) }]));
+    store.missions = new Map(state.missions.map((m) => [m.id, openedMission(open, m)]));
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
-    store.signals = state.signals;
+    store.signals = state.signals.map((s) => ({ ...s, goal: open("signal-goal", s.id, s.goal) }));
     store.activity = state.activity ?? [];
-    store.usage = UsageLedger.fromJSON(openedUsage(key, state.usage));
+    store.usage = UsageLedger.fromJSON(openedUsage(open, state.usage));
     store.cohortSales = state.cohortSales ?? [];
     store.summarySales = state.summarySales ?? [];
     store.photos = new Map(
-      (state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64") }]),
+      (state.photos ?? []).map((p) => {
+        const bytes = Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64");
+        store.seals.remember(key, "photo", p.captureId, bytes, p.data);
+        return [p.captureId, { type: p.type, bytes }];
+      }),
     );
     store.chainTip = state.chainTip;
+    store.filterPlaceLabels();
+    // Files written before deleting reached the signals may still hold the words of deleted observations.
+    store.eraseSignals(new Set(store.signals.map((s) => s.packetId).filter((id) => store.captures.get(store.packets.get(id)?.captureId ?? "")?.status === "deleted")));
+    // The same for activity lines: older files kept the place name there after the packet was deleted.
+    store.erasePlaceTitles(new Set([...store.packets.values()].filter((p) => !p.observation && p.placeLabel === "deleted").map((p) => p.id)));
     return store;
+  }
+
+  /**
+   * Packets made before place names went through the privacy filter may still show a phone number or a
+   * profile link to every buyer, so refined captures and their packets are filtered again on load. The
+   * proof does not cover the place name, so the chain still verifies.
+   */
+  private filterPlaceLabels() {
+    for (const record of [...this.captures.values(), ...this.packets.values()]) {
+      // A capture not yet refined keeps what its owner typed; refine() filters it.
+      if ("note" in record && record.status !== "refined") continue;
+      const place = privacyFilter(record.placeLabel, { plates: false });
+      if (place.redactions.length) record.placeLabel = place.text.slice(0, LIMITS.label);
+    }
   }
 
   /**
@@ -1985,35 +2123,38 @@ export class HrvstBackend {
  * Mission answers, usage events and photo bytes are stored as one sealed string each: the
  * whole blob goes into a single GCM envelope bound to the mission's, person's or capture's id.
  */
-function sealedAnswers(key: Uint8Array | null, missionId: string, answers: Record<string, Answer>): Record<string, Answer> {
-  return { __inf5: sealValue(key, "mission-answers", missionId, JSON.stringify(answers)) } as unknown as Record<string, Answer>;
+function sealedAnswers(seals: SealCache, missionId: string, answers: Record<string, Answer>): Record<string, Answer> {
+  return { __inf5: seals.seal("mission-answers", missionId, JSON.stringify(answers)) } as unknown as Record<string, Answer>;
 }
 
-function openedMission(key: Uint8Array | null, m: Mission): Mission {
+/** Reads one stored value back to text. */
+type Open = (purpose: string, id: string, stored: string) => string;
+
+function openedMission(open: Open, m: Mission): Mission {
   if (!m.answers) return m;
   const raw = (m.answers as { __inf5?: string }).__inf5;
   // No marker: answers written before inf512-v1, already plain objects.
   if (!raw) return m;
-  return { ...m, answers: JSON.parse(openValue(key, "mission-answers", m.id, raw)) as Record<string, Answer> };
+  return { ...m, answers: JSON.parse(open("mission-answers", m.id, raw)) as Record<string, Answer> };
 }
 
 /** On disk a person's usage events hold either a sealed envelope or, before inf512-v1, the plain array. */
 export type StoredUsage = { consents: UsageState["consents"]; events: Record<string, string | UsageEvent[]> };
 
-function sealedUsage(key: Uint8Array, usage: UsageState): StoredUsage {
+function sealedUsage(seals: SealCache, usage: UsageState): StoredUsage {
   // Each person's events are their own envelope; consents are not sensitive (app ids + times).
   return {
     consents: usage.consents,
-    events: Object.fromEntries(Object.entries(usage.events).map(([cid, events]) => [cid, sealValue(key, "usage-events", cid, JSON.stringify(events))])),
+    events: Object.fromEntries(Object.entries(usage.events).map(([cid, events]) => [cid, seals.seal("usage-events", cid, JSON.stringify(events))])),
   };
 }
 
-function openedUsage(key: Uint8Array | null, usage: UsageState | StoredUsage | undefined): UsageState | undefined {
+function openedUsage(open: Open, usage: UsageState | StoredUsage | undefined): UsageState | undefined {
   if (!usage) return usage;
   const events: Record<string, UsageEvent[]> = {};
   for (const [cid, value] of Object.entries(usage.events)) {
     // A plain array is legacy data from before inf512-v1; a string is a sealed envelope.
-    events[cid] = typeof value === "string" ? (JSON.parse(openValue(key, "usage-events", cid, value)) as UsageEvent[]) : value;
+    events[cid] = typeof value === "string" ? (JSON.parse(open("usage-events", cid, value)) as UsageEvent[]) : value;
   }
   return { consents: usage.consents, events };
 }
@@ -2029,7 +2170,7 @@ export interface SummarySale {
 }
 
 /**
- * The on-disk shape. `note`, `observation`, mission `answers`, photo `data` and usage
+ * The on-disk shape. `note`, `observation`, signal `goal`, mission `answers`, photo `data` and usage
  * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
  * key is configured; without one (or before inf512-v1) they are plaintext.
  */
@@ -2057,6 +2198,9 @@ export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);
+    const books = store.checkBooks();
+    // No account names in the log; GET /v1/books lists them for a service.
+    if (!books.ok) console.warn("HRVST credit books do not balance; the data file may have been edited (a service can see the details at GET /v1/books)");
     return store;
   }
   const store = new HrvstBackend();

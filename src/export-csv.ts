@@ -1,4 +1,4 @@
-import type { Delivery } from "./types.ts";
+import type { CreditEntry, Delivery } from "./types.ts";
 
 /**
  * One CSV cell. Quoted when it holds a comma, quote or line break. A cell that a spreadsheet would run as
@@ -36,4 +36,20 @@ export function purchasesCsv(deliveries: Delivery[]): string {
     ...factKeys.map((k) => packet.facts?.[k]),
   ]);
   return toCsv([...FIXED, ...factKeys.map((k) => `fact:${k}`)], rows);
+}
+
+/**
+ * One account's credit lines, oldest first, with the balance after each: what a contributor earned and a
+ * buyer spent. `from` and `to` (times in ms, both included) cut the rows shown; the running balance still
+ * counts everything before them.
+ */
+export function statementCsv(entries: CreditEntry[], { from = -Infinity, to = Infinity } = {}): string {
+  let balance = 0;
+  const rows: unknown[][] = [];
+  for (const e of entries) {
+    balance += e.delta;
+    const at = Date.parse(e.at);
+    if (at >= from && at <= to) rows.push([e.at, e.delta, balance, e.reason, e.ref]);
+  }
+  return toCsv(["at", "credits", "balance", "reason", "paymentRef"], rows);
 }

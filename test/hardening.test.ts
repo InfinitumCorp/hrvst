@@ -212,3 +212,36 @@ test("a service cannot act as HRVST's own escrow or platform account, nor as a n
     assert.equal((await post(`/v1/packets/${packet.id}/license`, { licensee: "escrow" })).status, 403, "the escrow pool cannot buy");
   });
 });
+
+test("an object where text belongs is a 400 (or a row error), never kept as [object Object] or a 500", async () => {
+  const server = createHrvstServer(undefined, async () => null, null);
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+  try {
+    const capture = { owner: "cid:shape", note: "A bin is overflowing.", placeClass: "street" };
+    const mission = { buyer: "cid:retail", title: "Look", placeClass: "street", rewardCredits: 5 };
+    for (const odd of [{ a: 1 }, { toString: 1 }]) {
+      for (const [path, body] of [
+        ["/v1/captures", { ...capture, category: odd }],
+        ["/v1/captures", { ...capture, tags: [odd] }],
+        ["/v1/captures", { ...capture, tags: odd }],
+        ["/v1/missions", { ...mission, questions: [{ text: odd }] }],
+        ["/v1/missions", { ...mission, questions: [{ text: "Q", kind: odd }] }],
+        ["/v1/missions", { ...mission, questions: [{ text: "Q", kind: "choice", options: [odd, "b"] }] }],
+      ] as const) {
+        const res = await post(path, body);
+        assert.equal(res.status, 400, `${path} ${JSON.stringify(body)}`);
+        assert.match(((await res.json()) as { error: string }).error, /must be text/);
+      }
+      // In an import, only the bad rows fail; the good one still goes in.
+      const res = await post("/v1/captures/import", { owner: `cid:shape-${JSON.stringify(odd)}`, rows: [{ note: odd }, { note: "x", placeLabel: odd }, { note: "A real one." }] });
+      assert.equal(res.status, 201);
+      const out = (await res.json()) as { imported: number; errors: Array<{ row: number }> };
+      assert.equal(out.imported, 1);
+      assert.deepEqual(out.errors.map((e) => e.row), [1, 2]);
+    }
+  } finally {
+    server.close();
+  }
+});

@@ -104,3 +104,41 @@ test("waiting captures: damaged stored entries are skipped, so the good ones sti
   await h.flushQueue();
   assert.deepEqual(h.sent, ["a"]);
 });
+
+test("a capture discarded while an earlier one is being sent does not go out", async () => {
+  let q: ReturnType<typeof harness>;
+  q = harness((ref) => {
+    if (ref === "a") q.writeQueue(items("a", "c"));
+    return 201;
+  });
+  q.writeQueue(items("a", "b", "c"));
+  await q.flushQueue();
+  assert.deepEqual(q.sent, ["a", "c"]);
+  assert.deepEqual(q.readQueue(), []);
+});
+
+test("when the browser cannot store the queue, the capture is still held and sent", async () => {
+  const sent: string[] = [];
+  const localStorage = {
+    getItem: () => null,
+    setItem: () => {
+      throw new Error("QuotaExceededError");
+    },
+    removeItem: () => {},
+  };
+  const api = async (_path: string, body: { clientRef: string }) => void sent.push(body.clientRef);
+  const make = new Function(
+    "localStorage", "navigator", "api", "t", "renderQueue", "status", "load", "me", "crypto",
+    `${QUEUE}\nreturn { readQueue, writeQueue, flushQueue };`,
+  );
+  const q = make(localStorage, { onLine: true }, api, (s: string) => s, () => {}, () => {}, async () => {}, "cid:ann", globalThis.crypto) as {
+    readQueue: () => Item[];
+    writeQueue: (q: Item[]) => void;
+    flushQueue: () => Promise<void>;
+  };
+  q.writeQueue(items("a", "b"));
+  assert.deepEqual(q.readQueue(), items("a", "b"));
+  await q.flushQueue();
+  assert.deepEqual(sent, ["a", "b"]);
+  assert.deepEqual(q.readQueue(), []);
+});

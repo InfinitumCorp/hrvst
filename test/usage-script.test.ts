@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { BLOCKED_WORDS } from "../src/usage.ts";
 
 const SOURCE = readFileSync(new URL("../src/collector/hrvst-usage.js", import.meta.url), "utf8");
 
@@ -135,4 +136,17 @@ test("a refused reply (401, 5xx) has its unread body cancelled, so the connectio
   assert.ok(calls.some((c) => c.url.endsWith("/events")));
   assert.ok(cancelled.some((u) => u.endsWith("/consents")), "the refused consents reply body is cancelled");
   assert.ok(cancelled.some((u) => u.endsWith("/events")), "the refused events reply body is cancelled");
+});
+
+test("every property key the server drops never leaves the device either, numbered ones included", async () => {
+  const { api, calls, settle } = load("t-ada");
+  await settle();
+  const keys = [...BLOCKED_WORDS].flatMap((w) => [w, `${w}2`, `old_${w}`, `${w}_value`]);
+  for (let i = 0; i < keys.length; i += 8) api.track!("connect", Object.fromEntries(keys.slice(i, i + 8).map((k) => [k, 1])));
+  // Words that only start like a blocked one stay.
+  api.track!("connect", { protocol: "wireguard", inner: 1, passes: 2, ipad: 3 });
+  for (let i = 0; i < 100; i++) api.track!("done");
+  await settle();
+  const sent = calls.filter((c) => c.url.endsWith("/events")).flatMap((c) => (c.body as { events: Array<{ props?: object }> }).events);
+  assert.deepEqual(sent.flatMap((e) => (e.props ? [e.props] : [])), [{ protocol: "wireguard", inner: 1, passes: 2, ipad: 3 }]);
 });

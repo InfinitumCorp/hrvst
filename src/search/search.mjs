@@ -32,6 +32,9 @@ const MAX_CONTEXT = 8_000;
 const MAX_PAGE_BYTES = 1_500_000;
 const MAX_PAGE_TEXT = 6_000;
 const MAX_ANSWER = 12_000;
+// A robots.txt is kept for a day at most (RFC 9309); one that could not be had is asked for again soon.
+const ROBOTS_TTL_MS = 24 * 3600_000;
+const ROBOTS_RETRY_MS = 5 * 60_000;
 
 export class SearchError extends Error {
   constructor(message, status) {
@@ -64,13 +67,17 @@ export function hasSearchMention(text) {
 
 /* ---------------- small helpers ---------------- */
 
-/** fetch with a hard timeout (a plain timer: AbortSignal.timeout's is unref'd in Node). */
-async function timed(doFetch, url, init = {}, ms = 8_000, signal) {
+/**
+ * fetch with a hard timeout (a plain timer: AbortSignal.timeout's is unref'd in Node). With `use`, the
+ * timeout also covers it, so a server that sends headers and then stalls on the body cannot hang a search.
+ */
+async function timed(doFetch, url, init = {}, ms = 8_000, signal, use) {
   const timer = new AbortController();
   const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), ms);
   const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer.signal]) : timer.signal;
   try {
-    return await doFetch(url, { ...init, signal: both });
+    const res = await doFetch(url, { ...init, signal: both });
+    return use ? await use(res) : res;
   } finally {
     clearTimeout(clock);
   }
@@ -89,7 +96,7 @@ export function decodeEntities(s) {
   });
 }
 
-const clean = (s) => decodeEntities(String(s ?? "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const clean = (s) => decodeEntities(replaceTags(String(s ?? ""), " ")).replace(/\s+/g, " ").trim();
 
 /** Normalises a URL for de-duplication: no fragment, no tracking parameters, no trailing slash. */
 function canonical(raw) {
@@ -142,27 +149,133 @@ export function isPublicUrl(raw) {
   return true;
 }
 
+/*
+ * The HTML below comes from any page on the web and is parsed on the server's one thread, so every step
+ * must stay linear in its size. A pattern such as <[^>]*> or <script[\s\S]*?</script> rescans to the end
+ * from every "<" that is never closed: 200 KB of them blocked the server for a minute.
+ */
+
+/**
+ * Where the tag open at `from` ends: the next ">" that is not inside a quoted attribute value, or -1.
+ * A quote that is never closed hides nothing. That can happen at most once per kind of quote (there is
+ * no other one after it), so this stays linear.
+ */
+function tagEnd(s, from) {
+  const next = />|=\s*(["'])/g;
+  next.lastIndex = from;
+  for (let m = next.exec(s); m; m = next.exec(s)) {
+    if (!m[1]) return m.index;
+    const quote = s.indexOf(m[1], next.lastIndex);
+    if (quote < 0) return s.indexOf(">", next.lastIndex);
+    next.lastIndex = quote + 1;
+  }
+  return -1;
+}
+
+/**
+ * Replaces each tag starting with an `opening` match with `as`; with the default, every tag. A "<" not
+ * followed by a letter is not a tag with attributes and runs to the next ">". One that is never closed is
+ * left as it is.
+ */
+function replaceTags(s, as, opening = /</g) {
+  const find = new RegExp(opening.source, "gi");
+  let out = "";
+  let done = 0;
+  for (let m = find.exec(s); m; m = find.exec(s)) {
+    const close = /^<\/?[a-z]/i.test(s.slice(m.index, m.index + 3)) ? tagEnd(s, find.lastIndex) : s.indexOf(">", find.lastIndex);
+    if (close < 0) break;
+    out += s.slice(done, m.index) + as;
+    done = find.lastIndex = close + 1;
+  }
+  return out + s.slice(done);
+}
+
+/** Cuts every <!-- ... --> that is closed. */
+function dropComments(s) {
+  let out = "";
+  let done = 0;
+  for (;;) {
+    const open = s.indexOf("<!--", done);
+    const close = open < 0 ? -1 : s.indexOf("-->", open + 4);
+    if (close < 0) return out + s.slice(done);
+    out += s.slice(done, open) + " ";
+    done = close + 3;
+  }
+}
+
+/** Every closed element among `names`, in order, none inside another one found: { start, end, inner }. */
+function* elements(s, names) {
+  const opening = new RegExp(`<(${names})\\b`, "gi");
+  // A name with no closing tag further on has none for any later opening tag either: not searched again.
+  const unclosed = new Set();
+  for (let m = opening.exec(s); m; m = opening.exec(s)) {
+    const name = m[1].toLowerCase();
+    if (unclosed.has(name)) continue;
+    const inside = s.indexOf(">", opening.lastIndex);
+    if (inside < 0) return;
+    const closing = new RegExp(`</${name}\\s*>`, "gi");
+    closing.lastIndex = opening.lastIndex;
+    const c = closing.exec(s);
+    if (!c) {
+      unclosed.add(name);
+      continue;
+    }
+    yield { start: m.index, end: closing.lastIndex, inner: s.slice(inside + 1, Math.max(inside + 1, c.index)) };
+    opening.lastIndex = closing.lastIndex;
+  }
+}
+
+function dropElements(s, names) {
+  let out = "";
+  let done = 0;
+  for (const el of elements(s, names)) {
+    out += s.slice(done, el.start) + " ";
+    done = el.end;
+  }
+  return out + s.slice(done);
+}
+
+/** The description <meta>, looked for in the first 200 of them and 1,000 characters of each. */
+function metaDescription(s) {
+  const heads = [];
+  const opening = /<meta/gi;
+  while (heads.length < 200 && opening.exec(s)) heads.push(s.slice(opening.lastIndex - 5, opening.lastIndex + 995));
+  // The value ends at the quote that opened it, so an apostrophe inside "..." does not cut it short.
+  for (const pattern of [/^<meta[^>]+name=["']description["'][^>]*content=(?:"([^"]*)"|'([^']*)')/i, /^<meta[^>]+content=(?:"([^"]*)"|'([^']*)')[^>]*name=["']description["']/i]) {
+    for (const head of heads) {
+      const m = pattern.exec(head);
+      if (m) return m[1] ?? m[2];
+    }
+  }
+  return "";
+}
+
 /** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
 export function extractText(html) {
   const src = String(html);
-  const title = clean((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(src) || [])[1] || "");
-  const description = clean((/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i.exec(src) || /<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i.exec(src) || [])[1] || "");
-  let body = src
-    .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<(script|style|noscript|svg|template|iframe|canvas|form|select|button)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  const main = /<(article|main)\b[^>]*>([\s\S]*?)<\/\1\s*>/i.exec(body);
-  if (main && clean(main[2]).length > 400) body = main[2];
-  else body = body.replace(/<(nav|header|footer|aside)\b[\s\S]*?<\/\1\s*>/gi, " ");
-  const text = decodeEntities(
-    body
-      .replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")
-      .replace(/<[^>]*>/g, " "),
-  )
+  const title = clean(elements(src, "title").next().value?.inner || "");
+  const description = clean(metaDescription(src));
+  let body = dropElements(dropComments(src), "script|style|noscript|svg|template|iframe|canvas|form|select|button");
+  const main = elements(body, "article|main").next().value;
+  if (main && clean(main.inner).length > 400) body = main.inner;
+  else body = dropElements(body, "nav|header|footer|aside");
+  const lines = replaceTags(body, "\n", /<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b/);
+  const text = decodeEntities(replaceTags(lines, " "))
     .replace(/[ \t\f\v\r]+/g, " ")
     .replace(/\n\s*/g, "\n")
     .replace(/\n{2,}/g, "\n")
     .trim();
   return { title, description, text };
+}
+
+/** Plain text with the blank space before each line break removed, like /\s+\n/g but linear. */
+function tidyPlain(s) {
+  return s
+    .replace(/\s+/g, (run) => {
+      const last = run.lastIndexOf("\n");
+      return last > 0 ? run.slice(last) : run;
+    })
+    .trim();
 }
 
 // robots.txt parsing and matching below follow Google's open-source robots.txt parser
@@ -327,14 +440,17 @@ export function robotsAllows(rules, path) {
  * Fetches one page for a search: public URLs only (every redirect re-checked), robots.txt
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
-export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT } = {}) {
+export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, now = () => Date.now() } = {}) {
   const doFetch = fetchImpl ?? globalThis.fetch;
   const robotsCache = new Map();
 
   async function rulesFor(origin, signal) {
     if (!robots) return { allow: [], disallow: [] };
-    if (robotsCache.has(origin)) return robotsCache.get(origin);
+    const kept = robotsCache.get(origin);
+    if (kept && now() < kept.until) return kept.rules;
     let rules = { allow: [], disallow: [] };
+    // Only a real answer (the file, or a plain "there is none") is kept for the day.
+    let answered = false;
     try {
       // Redirects are followed by hand, each hop checked like a page URL: a robots.txt that redirects to
       // an internal address must not make the crawler call it.
@@ -347,28 +463,38 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
         await got.body?.cancel?.().catch(() => {});
         at = new URL(next, at).toString();
       }
-      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots((await r.text()).slice(0, 200_000));
+      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots(await readCapped(r, 200_000, 2_500));
       // An unread body (404, 5xx, wrong type) is cancelled so its connection is freed now, not at garbage collection.
       else await r?.body?.cancel?.().catch(() => {});
-    } catch {}
+      answered = !r || (r.status < 500 && r.status !== 429);
+    } catch {
+      // A search that was called off says nothing about the site.
+      if (signal?.aborted) return rules;
+    }
     if (robotsCache.size > 500) robotsCache.clear();
-    robotsCache.set(origin, rules);
+    robotsCache.set(origin, { rules, until: now() + (answered ? ROBOTS_TTL_MS : ROBOTS_RETRY_MS) });
     return rules;
   }
 
-  async function readCapped(res) {
-    if (!res.body?.getReader) return (await res.text()).slice(0, MAX_PAGE_BYTES);
+  /** At most `max` bytes of a body, and what has arrived after `ms`: a server may send headers, then stall. */
+  async function readCapped(res, max, ms) {
+    if (!res.body?.getReader) return (await res.text()).slice(0, max);
     const reader = res.body.getReader();
     const chunks = [];
     let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      chunks.push(value);
-      if (size >= MAX_PAGE_BYTES) { await reader.cancel().catch(() => {}); break; }
+    const clock = setTimeout(() => void reader.cancel().catch(() => {}), ms);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        chunks.push(value);
+        if (size >= max) { await reader.cancel().catch(() => {}); break; }
+      }
+    } finally {
+      clearTimeout(clock);
     }
-    const all = new Uint8Array(Math.min(size, MAX_PAGE_BYTES));
+    const all = new Uint8Array(Math.min(size, max));
     let at = 0;
     for (const c of chunks) { const n = Math.min(c.length, all.length - at); all.set(c.subarray(0, n), at); at += n; if (at >= all.length) break; }
     const charset = (/charset=([\w-]+)/i.exec(res.headers.get("content-type") || "") || [])[1] || "utf-8";
@@ -397,8 +523,13 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
       if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
       const type = res.headers.get("content-type") || "";
       if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
-      const raw = await readCapped(res);
-      const page = /text\/plain/i.test(type) ? { title: "", description: "", text: raw.replace(/\s+\n/g, "\n").trim() } : extractText(raw);
+      let raw;
+      try {
+        raw = await readCapped(res, MAX_PAGE_BYTES, timeoutMs);
+      } catch {
+        return null;
+      }
+      const page = /text\/plain/i.test(type) ? { title: "", description: "", text: tidyPlain(raw) } : extractText(raw);
       return { url: current, title: page.title, description: page.description, text: page.text.slice(0, MAX_PAGE_TEXT) };
     }
     return null;
@@ -406,6 +537,12 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
 }
 
 /* ---------------- search engines ---------------- */
+
+/** The error for a reply that will not be used; its unread body is cancelled so the connection is freed now. */
+async function refused(res, message) {
+  await res.body?.cancel?.().catch(() => {});
+  return new SearchError(message, 502);
+}
 
 /** Self-hosted SearXNG with the JSON format enabled (search.formats: [html, json]). */
 export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
@@ -416,9 +553,10 @@ export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
     async search(query, { language, signal } = {}) {
       const q = new URLSearchParams({ q: query, format: "json", safesearch: "1" });
       if (language) q.set("language", language);
-      const res = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal);
-      if (!res.ok) throw new SearchError(`SearXNG returned ${res.status}`, 502);
-      const body = await res.json();
+      const body = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal, async (res) => {
+        if (!res.ok) throw await refused(res, `SearXNG returned ${res.status}`);
+        return res.json();
+      });
       return (body.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.content) }));
     },
   };
@@ -444,7 +582,7 @@ export function yandexEngine({ apiKey, folderId, fetch: fetchImpl, timeoutMs = 8
     name: "yandex",
     async search(query, { language, signal } = {}) {
       const ru = !language || /^(ru|be|uk|kk)/i.test(language) || /[а-яё]/i.test(query);
-      const res = await timed(doFetch, "https://searchapi.api.cloud.yandex.net/v2/web/search", {
+      const body = await timed(doFetch, "https://searchapi.api.cloud.yandex.net/v2/web/search", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Api-Key ${apiKey}` },
         body: JSON.stringify({
@@ -453,10 +591,11 @@ export function yandexEngine({ apiKey, folderId, fetch: fetchImpl, timeoutMs = 8
           responseFormat: "FORMAT_XML",
           groupSpec: { groupMode: "GROUP_MODE_DEEP", groupsOnPage: "10", docsInGroup: "1" },
         }),
-      }, timeoutMs, signal);
-      if (res.status === 401 || res.status === 403) throw new SearchError("Yandex Search refused the API key.", 502);
-      if (!res.ok) throw new SearchError(`Yandex Search returned ${res.status}`, 502);
-      const body = await res.json();
+      }, timeoutMs, signal, async (res) => {
+        if (res.status === 401 || res.status === 403) throw await refused(res, "Yandex Search refused the API key.");
+        if (!res.ok) throw await refused(res, `Yandex Search returned ${res.status}`);
+        return res.json();
+      });
       const raw = body.rawData ? new TextDecoder().decode(Uint8Array.from(atob(body.rawData), (c) => c.charCodeAt(0))) : "";
       return parseYandexXml(raw);
     },
@@ -471,9 +610,10 @@ export function braveEngine({ apiKey, fetch: fetchImpl, timeoutMs = 8_000 }) {
     async search(query, { language, signal } = {}) {
       const q = new URLSearchParams({ q: query, count: "10", safesearch: "moderate" });
       if (language) q.set("search_lang", language.slice(0, 2));
-      const res = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal);
-      if (!res.ok) throw new SearchError(`Brave Search returned ${res.status}`, 502);
-      const body = await res.json();
+      const body = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal, async (res) => {
+        if (!res.ok) throw await refused(res, `Brave Search returned ${res.status}`);
+        return res.json();
+      });
       return (body.web?.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.description) }));
     },
   };
@@ -486,18 +626,21 @@ export function openAiChat({ baseUrl, apiKey, model = "auto", fetch: fetchImpl, 
   const base = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl ?? globalThis.fetch;
   return async function chat(messages, { signal } = {}) {
-    let res;
+    let got;
     try {
-      res = await timed(doFetch, `${base}/chat/completions`, {
+      got = await timed(doFetch, `${base}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 1200, stream: false }),
-      }, timeoutMs, signal);
+      }, timeoutMs, signal, async (res) => {
+        if (!res.ok) return { refusal: await refused(res, `The answer model returned ${res.status}.`) };
+        return { body: await res.json().catch(() => null) };
+      });
     } catch {
       throw new SearchError("Couldn't reach the answer model.", 502);
     }
-    if (!res.ok) throw new SearchError(`The answer model returned ${res.status}.`, 502);
-    const body = await res.json().catch(() => null);
+    if (got.refusal) throw got.refusal;
+    const body = got.body;
     const c = body?.choices?.[0]?.message?.content;
     return typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join("") : "";
   };
