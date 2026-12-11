@@ -127,6 +127,31 @@ test("over HTTP, top-ups and signal delivery are for services only, and the brid
   }
 });
 
+test("a fault dropped while the bridge was sending it (its packet deleted) does not stop the rest of the round", async () => {
+  const realFetch = globalThis.fetch;
+  const marked: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/v1/board")) {
+      return Response.json({ signals: [
+        { id: "sig_1", goal: "fix", packetId: "pkt_1", delivered: false },
+        { id: "sig_2", goal: "fix", packetId: "pkt_2", delivered: false },
+      ] });
+    }
+    if (url.endsWith("/v1/signals/hrvst")) return Response.json({ runId: "run_1" });
+    const id = /signals\/([^/]+)\/delivered/.exec(url)![1]!;
+    marked.push(id);
+    return id === "sig_1" ? Response.json({ error: "signal not found" }, { status: 404 }) : Response.json({ id, delivered: true });
+  }) as typeof fetch;
+  try {
+    const done = await deliverPending({ hrvstUrl: "http://hrvst.test", architectUrl: "http://architect.test", hrvstToken: "svc" });
+    assert.deepEqual(done, ["sig_2"]);
+    assert.deepEqual(marked, ["sig_1", "sig_2"]);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("the Architect bridge frees the connection of a failed reply instead of leaving its body unread", async () => {
   const realFetch = globalThis.fetch;
   const cancelled: string[] = [];

@@ -61,6 +61,12 @@ export async function deliverPending(opts: {
       headers: { "content-type": "application/json", ...auth },
       body: JSON.stringify(runId ? { architectScoreId: runId } : {}),
     });
+    // 404: the owner deleted the packet while it was on its way, and HRVST dropped the waiting fault. Nothing
+    // is left to mark; the rest of the round still goes out.
+    if (marked.status === 404) {
+      await marked.body?.cancel().catch(() => {});
+      continue;
+    }
     if (!marked.ok) {
       await marked.body?.cancel().catch(() => {});
       throw new Error(`hrvst mark ${signal.id}: ${marked.status}`);
