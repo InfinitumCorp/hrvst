@@ -37,6 +37,16 @@ test("restricted places become packets when the owner opts in", () => {
   assert.equal(refined.packet?.permittedUses[0], "restricted:home_interior");
 });
 
+test("a capture kept back and opted in later loses the reason it was kept back", () => {
+  const store = new HrvstBackend();
+  const capture = store.capture({ owner: "cid:field", note: "Boiler pressure gauge reads low.", placeLabel: "Home", placeClass: "home_interior" });
+  assert.match(store.refine(capture.id).capture.excludedReason ?? "", /stays on the device/);
+  const refined = store.refine(capture.id, true);
+  assert.equal(refined.capture.status, "refined");
+  assert.ok(refined.packet);
+  assert.equal(refined.capture.excludedReason, undefined);
+});
+
 test("license pays the contributor 85 percent and records proof", () => {
   const store = new HrvstBackend();
   store.credit("cid:buyer", 200, "seed");

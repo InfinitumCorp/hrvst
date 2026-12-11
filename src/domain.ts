@@ -828,6 +828,8 @@ export class HrvstBackend {
     capture.note = filtered.text;
     capture.redactions = [...new Set([...filtered.redactions, ...place.redactions])];
     capture.status = "refined";
+    // Kept back earlier and now opted in: the reason no longer holds (the owner's card still said it stays on the device).
+    delete capture.excludedReason;
     const packet = this.packagePacket(capture, place.text || "unspecified");
     if (RESTRICTED.has(capture.placeClass)) packet.permittedUses = [`restricted:${capture.placeClass}`];
     return { capture, packet };
