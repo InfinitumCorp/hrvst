@@ -199,7 +199,14 @@ function iso(ms = Date.now()): string {
   return new Date(ms).toISOString();
 }
 
-export function privacyFilter(raw: string): { text: string; redactions: string[] } {
+/** The generic Latin plate rule: in a place label it would take ordinary codes (Gate B12, M25), so labels skip it. */
+const LATIN_PLATE = /\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g;
+
+/**
+ * Remove what names or reaches a person. With label, for a place label: every rule but the generic Latin
+ * plate one, which would take a gate, road or aisle code; Russian plates are still taken.
+ */
+export function privacyFilter(raw: string, label = false): { text: string; redactions: string[] } {
   const redactions: string[] = [];
   let text = raw;
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
@@ -227,16 +234,17 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
-    [/\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
+    [LATIN_PLATE, "[plate]", "plate-like"],
   ];
-  for (const [pattern, token, label, check] of rules) {
+  for (const [pattern, token, what, check] of rules) {
+    if (label && pattern === LATIN_PLATE) continue;
     let hit = false;
     text = text.replace(pattern, (match) => {
       if (check && !check(match)) return match;
       hit = true;
       return token;
     });
-    if (hit && !redactions.includes(label)) redactions.push(label);
+    if (hit && !redactions.includes(what)) redactions.push(what);
   }
   return { text: text.replace(/\s+/g, " ").trim(), redactions };
 }
@@ -811,15 +819,19 @@ export class HrvstBackend {
       return { capture };
     }
     const filtered = privacyFilter(capture.note);
+    // The place label is on every market listing, so it is filtered too (a phone or email typed as the
+    // place would otherwise be shown to every buyer). The packet takes the filtered label; the capture keeps
+    // its own, which only its owner sees and which the proof and duplicate check were made from.
+    const place = privacyFilter(capture.placeLabel, true);
     capture.note = filtered.text;
-    capture.redactions = filtered.redactions;
+    capture.redactions = [...new Set([...filtered.redactions, ...place.redactions])];
     capture.status = "refined";
-    const packet = this.packagePacket(capture);
+    const packet = this.packagePacket(capture, place.text || "unspecified");
     if (RESTRICTED.has(capture.placeClass)) packet.permittedUses = [`restricted:${capture.placeClass}`];
     return { capture, packet };
   }
 
-  private packagePacket(capture: Capture): Packet {
+  private packagePacket(capture: Capture, placeLabel = capture.placeLabel): Packet {
     const proof = sha256(
       `${this.chainTip ?? "genesis"}|${capture.owner}|${capture.capturedAt}|${capture.rawDigest}|${capture.note}`,
     );
@@ -830,7 +842,7 @@ export class HrvstBackend {
       observation: capture.note,
       quality: Math.min(0.99, Math.round((qualityOf(capture.note, capture.placeClass, capture) + (capture.photo ? 0.02 : 0) + (capture.followsUp ? 0.02 : 0)) * 100) / 100),
       permittedUses: ["inspection", "research"],
-      placeLabel: capture.placeLabel,
+      placeLabel,
       status: "draft",
       proof,
       previousProof: this.chainTip,

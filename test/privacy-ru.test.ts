@@ -67,3 +67,22 @@ test("Cyrillic email addresses and @handles are removed; a lone @ stays", () => 
   assert.deepEqual(privacyFilter("Mail ivan.petrov@yandex.ru"), { text: "Mail [email]", redactions: ["email"] });
   for (const note of ["Meet @ the gate at 10:00", "Apples @5 each", "Bench @ 3rd street"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
 });
+
+test("a place label goes through the filter before it reaches the market, keeping gate and road codes", async () => {
+  const { HrvstBackend } = await import("../src/domain.ts");
+  const s = new HrvstBackend();
+  const cap = s.capture({ owner: "cid:field", note: "Broken step by the entrance.", placeLabel: "Ivan's porch, call +7 912 345 67 89 or ivan@mail.ru", placeClass: "street" });
+  const { capture, packet } = s.refine(cap.id);
+  assert.equal(packet!.placeLabel, "Ivan's porch, call [phone] or [email]");
+  assert.deepEqual(capture.redactions.sort(), ["email", "phone"]);
+  assert.equal(capture.placeLabel, "Ivan's porch, call +7 912 345 67 89 or ivan@mail.ru", "the owner's own capture keeps what they typed");
+  s.decide(packet!.id, "list", 30);
+  assert.doesNotMatch(JSON.stringify(s.market()), /912|ivan@/);
+  assert.equal(s.verifyChain().ok, true);
+
+  for (const label of ["Gate B12", "M25 junction 4", "Aisle 6", "Building C3"]) {
+    const c = s.capture({ owner: "cid:field", note: `Queue at ${label}.`, placeLabel: label, placeClass: "street" });
+    assert.equal(s.refine(c.id).packet!.placeLabel, label, label);
+  }
+  assert.equal(privacyFilter("Gate B12").text, "Gate [plate]", "notes still take Latin plate-like codes");
+});

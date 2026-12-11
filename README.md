@@ -106,7 +106,7 @@ The contributor answers when submitting (`answers` on `POST /v1/missions/:id/sub
 
 ## Privacy filter
 
-Every note, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
+Every note, place label, text answer and text fact goes through the privacy filter before it can be sold. It replaces:
 
 | What | Becomes |
 |---|---|
@@ -118,7 +118,7 @@ Every note, text answer and text fact goes through the privacy filter before it 
 | Bank account numbers written as an IBAN (checked with its mod-97 check digits) | `[account]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
 
-Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed.
+Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed. A place label is filtered when the capture becomes a packet, so a phone or email typed as the place never reaches a listing; the generic Latin plate rule is skipped there so codes such as Gate B12 or M25 stay, while Russian plates are still taken. The capture keeps the label as typed, for its owner only.
 
 ## Category checklists
 
