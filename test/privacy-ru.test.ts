@@ -230,3 +230,13 @@ test("long digit runs go whole, not leaving a prefix; dotted handles and old-lay
   }
   assert.equal(privacyFilter("Size 42 EU 123456, write @ivan_petrov.").text, "Size 42 EU 123456, write [handle].");
 });
+
+test("vehicle identification numbers are removed; a plain digit run or a code with I, O or Q is not one", () => {
+  for (const note of ["VIN XTA210990Y2766389, спросить Ивана.", "VIN 1hgcm82633a004352, спросить Ивана."]) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, "VIN [id], спросить Ивана.", note);
+    assert.deepEqual(out.redactions, ["vehicle-id"], note);
+  }
+  assert.equal(privacyFilter("SKU ABC123DEF456GHI78").text, "SKU ABC123DEF456GHI78");
+  assert.deepEqual(privacyFilter("No 12345678901234567").redactions, ["national-id"]);
+});

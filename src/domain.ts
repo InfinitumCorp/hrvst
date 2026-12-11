@@ -260,6 +260,9 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // Upper or lower case (de89 3704 …): the check works on the upper-case form. Every IBAN holds at least ten
     // digits, so a run of ordinary words that happens to pass mod 97 is not taken for one.
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/gi, "[account]", "bank-account", (m) => iban(m) && digitCount(m, 10, 34)],
+    // A vehicle identification number names a car and so its owner: 17 characters without I, O or Q, the last
+    // four digits (XTA210990Y2766389, 1HGCM82633A004352). At least one letter, so a plain digit run is left to the rules below.
+    [/(?<![\p{L}\p{N}])[A-HJ-NPR-Z0-9]{13}\d{4}(?![\p{L}\p{N}])/giu, "[id]", "vehicle-id", (m) => /[A-Z]/i.test(m)],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     // Spaces or any dash between digits; dots or slashes only in the 4-4-4-4 card layout, so a row of prices is not one.
