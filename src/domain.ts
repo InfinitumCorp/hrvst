@@ -1617,6 +1617,11 @@ export class HrvstBackend {
       delete packet.facts;
     }
     delete packet.remindAt;
+    // An Architect fault carries the observation and place in its goal. One still waiting is dropped, so the
+    // bridge never hands a deleted observation over (a retired packet cannot start work anyway); one already
+    // handed over keeps only its ids here, unless a buyer's licence keeps the words.
+    this.signals = this.signals.filter((s) => s.packetId !== packet.id || s.delivered);
+    if (!licensed) for (const s of this.signals) if (s.packetId === packet.id) s.goal = `Field observation ${packet.id} was deleted by its owner.`;
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
   }

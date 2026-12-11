@@ -58,6 +58,32 @@ test("a buyer who already paid keeps their copy after the owner deletes", () => 
   assert.equal(store.market().length, 0);
 });
 
+test("deleting a packet drops its waiting Architect fault and wipes the words from one already handed over", () => {
+  const store = new HrvstBackend();
+  const { packet: waiting } = packetFor(store, "cid:field", "Burst main flooding the underpass.");
+  store.decide(waiting.id, "keep");
+  store.signalArchitect(waiting.id, "cid:field");
+  const { packet: handed } = packetFor(store, "cid:field", "Streetlight out on the bridge.");
+  store.decide(handed.id, "keep");
+  const done = store.markDelivered(store.signalArchitect(handed.id, "cid:field").id, "run_7");
+  store.decide(waiting.id, "delete", undefined, "cid:field");
+  store.decide(handed.id, "delete", undefined, "cid:field");
+  assert.equal(store.signals.some((s) => s.packetId === waiting.id), false, "the bridge must not hand a deleted observation over");
+  assert.equal(store.signals.length, 1);
+  assert.equal(done.delivered, true);
+  assert.equal(done.architectScoreId, "run_7");
+  assert.doesNotMatch(done.goal, /Streetlight|Corner of 4th/);
+  assert.match(done.goal, new RegExp(handed.id));
+
+  // Erasing the account does the same for every packet of theirs.
+  const { packet: other } = packetFor(store, "cid:ada", "Pothole at the tram stop.");
+  store.decide(other.id, "keep");
+  store.signalArchitect(other.id, "cid:ada");
+  store.eraseAccount("cid:ada");
+  assert.equal(store.signals.some((s) => s.packetId === other.id), false);
+  assert.doesNotMatch(JSON.stringify(store.snapshot().signals), /Pothole|Burst main|Streetlight/);
+});
+
 test("erasing an account wipes captures and packets, refunds open missions and gives back claims", () => {
   const store = new HrvstBackend();
   store.credit("cid:ada", 100, "top up");
