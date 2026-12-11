@@ -102,6 +102,38 @@ test("round-trip through the real save/load path seals notes on disk and reads t
   });
 });
 
+test("an Architect fault's goal, which quotes the observation, is sealed on disk too", () => {
+  withKey(TEST_KEY_HEX, () => {
+    const dir = mkdtempSync(join(tmpdir(), "hrvst-signal-"));
+    const file = join(dir, "hrvst.json");
+    try {
+      const first = openBackend(file);
+      const cap = first.capture({ owner: "cid:ada", note: "Gas smell by the boiler room door.", placeLabel: "Block C", placeClass: "street" });
+      const packet = first.refine(cap.id).packet!;
+      first.decide(packet.id, "keep");
+      const signal = first.signalArchitect(packet.id, "cid:ada");
+      first.save();
+      const raw = readFileSync(file, "utf8");
+      assert.ok(!raw.includes("Gas smell"), "the observation must not be plaintext anywhere in the data file");
+      const state = JSON.parse(raw) as StoredState;
+      assert.match(state.signals[0]!.goal, /^inf5:/);
+      const back = openBackend(file);
+      assert.equal(back.signals[0]!.goal, signal.goal);
+      assert.equal(signal.goal.includes("Gas smell"), true, "in memory the bridge still gets the text");
+
+      // A file written before goals were sealed loads as it is and is sealed by the next save.
+      state.signals[0]!.goal = "Field observation pkt_old: legacy text.";
+      writeFileSync(file, JSON.stringify(state));
+      const legacy = openBackend(file);
+      assert.equal(legacy.signals[0]!.goal, "Field observation pkt_old: legacy text.");
+      legacy.save();
+      assert.ok(!readFileSync(file, "utf8").includes("legacy text"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 test("tamper: flipping one ciphertext byte must fail to load, and the chain check catches it", () => {
   withKey(TEST_KEY_HEX, () => {
     const note = sealValue(MASTER, "capture-note", "cap_t1", "Kerb cracked near stop 3.");

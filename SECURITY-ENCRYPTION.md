@@ -18,6 +18,7 @@ document touches disk:
 | Packet observation | `inf512-v1\|hrvst\|packet-observation\|<packet id>` |
 | Mission answers (the contributor's paid answers) | `inf512-v1\|hrvst\|mission-answers\|<mission id>` |
 | Photo bytes | `inf512-v1\|hrvst\|photo\|<capture id>` |
+| Architect fault goal (quotes the observation) | `inf512-v1\|hrvst\|signal-goal\|<signal id>` |
 | Usage events per person | `inf512-v1\|hrvst\|usage-events\|<cumulus id>` |
 
 - Each value gets its own fresh 32-byte salt → its own HKDF subkey → its own random 96-bit
@@ -30,7 +31,7 @@ document touches disk:
   metadata, checklist answers (`facts`, already through the privacy filter; barcodes included),
   the coarse area (snapped to about 1 km), `observedAt`, follow-up links, and missions' titles,
   briefs and questions. These are what makes the market searchable; sealing them would break search.
-  What is sealed: capture notes, packet observations, photos, mission answers and usage events.
+  What is sealed: capture notes, packet observations, Architect fault goals, photos, mission answers and usage events.
 
 ## Master key
 

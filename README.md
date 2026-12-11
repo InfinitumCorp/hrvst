@@ -329,7 +329,7 @@ On start, a data file whose chain does not hold is logged as a warning.
 
 Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is flushed to disk and then renamed over the old one, with owner-only permissions. A save that fails (a full disk) leaves the old file as it was. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
 
-**Encryption at rest (inf512-v1).** Notes, observations, mission answers, photos and usage events are sealed in the data file with AES-256-GCM under 512-bit key material when `INF512_MASTER_KEY` (64 bytes, hex or base64) is set; without it the file stays plaintext as before. Legacy files migrate on save. See [SECURITY-ENCRYPTION.md](SECURITY-ENCRYPTION.md) for what is covered, how to generate and rotate the key, and what is deliberately not covered.
+**Encryption at rest (inf512-v1).** Notes, observations (and the Architect faults that quote them), mission answers, photos and usage events are sealed in the data file with AES-256-GCM under 512-bit key material when `INF512_MASTER_KEY` (64 bytes, hex or base64) is set; without it the file stays plaintext as before. Legacy files migrate on save. See [SECURITY-ENCRYPTION.md](SECURITY-ENCRYPTION.md) for what is covered, how to generate and rotate the key, and what is deliberately not covered.
 
 ```bash
 npm test

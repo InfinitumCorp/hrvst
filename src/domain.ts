@@ -1942,6 +1942,8 @@ export class HrvstBackend {
       captures: board.captures.map((c) => ({ ...c, note: sealValue(key, "capture-note", c.id, c.note) })),
       packets: board.packets.map((p) => ({ ...p, observation: sealValue(key, "packet-observation", p.id, p.observation) })),
       missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(key, m.id, m.answers) } : m)),
+      // An Architect fault's goal quotes the observation word for word, so it is sealed like the observation.
+      signals: board.signals.map((sig) => ({ ...sig, goal: sealValue(key, "signal-goal", sig.id, sig.goal) })),
       chainTip: this.chainTip,
       usage: key ? sealedUsage(key, this.usage.toJSON()) : this.usage.toJSON(),
       cohortSales: this.cohortSales,
@@ -1963,7 +1965,7 @@ export class HrvstBackend {
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
-    store.signals = state.signals;
+    store.signals = (state.signals ?? []).map((sig) => ({ ...sig, goal: openValue(key, "signal-goal", sig.id, sig.goal) }));
     store.activity = state.activity ?? [];
     store.usage = UsageLedger.fromJSON(openedUsage(key, state.usage));
     store.cohortSales = state.cohortSales ?? [];
