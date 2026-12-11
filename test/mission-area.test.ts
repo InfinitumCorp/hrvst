@@ -57,6 +57,18 @@ test("POST /v1/missions takes area and withinKm", async () => {
     const m = await made.json();
     assert.deepEqual([m.area, m.withinKm], [{ lat: 55.75, lon: 37.62 }, 10]);
     assert.equal((await post({ ...ask, buyer: "cid:retail", area: centre, withinKm: 99 })).status, 400);
+    // An area that is not { lat, lon } is refused; it was dropped, posting a mission open to anywhere.
+    for (const area of ["55.75,37.62", 55.75, true, [55.75, 37.62]]) {
+      const r = await post({ ...ask, buyer: "cid:retail", area });
+      assert.equal(r.status, 400, `area ${JSON.stringify(area)}`);
+      assert.match((await r.json()).error, /area needs a latitude/);
+    }
+    // Left out, null or blank is still no area.
+    for (const area of [null, ""]) {
+      const r = await post({ ...ask, buyer: "cid:retail", area });
+      assert.equal(r.status, 201, `area ${JSON.stringify(area)}`);
+      assert.equal((await r.json()).area, undefined);
+    }
   } finally {
     await new Promise((r) => server.close(r));
   }

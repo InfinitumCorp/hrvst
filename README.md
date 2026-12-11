@@ -190,7 +190,7 @@ Things change, and repeat observations of the same place are worth more than one
 
 ## Missions in an area
 
-A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped to the 1 km grid, and `withinKm` (1 to 50, default 5) on `POST /v1/missions`. The area is public to everyone who sees the mission, so the web app says so before it asks the browser for a position.
+A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped to the 1 km grid, and `withinKm` (1 to 50, default 5) on `POST /v1/missions`. An area that is not `{ lat, lon }` (text such as `"55.75,37.62"`, a number or a list) is a `400`, not dropped. The area is public to everyone who sees the mission, so the web app says so before it asks the browser for a position.
 - **Submitting.** A submission must come from a packet with an area within `withinKm` of the mission's area. A packet without an area is refused with a hint to turn the area on.
 - **Copies.** Copies of a batch all carry the area.
 - **Web app.** The mission form has "Tie it to my approximate area" and a radius. Contributors can tick "Only missions near me" to see only missions they can reach, with how far each is. Their position stays in the page and is never sent.

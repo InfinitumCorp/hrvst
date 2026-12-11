@@ -682,7 +682,9 @@ export function createHrvstServer(
           placeClass: place(body.placeClass),
           deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : numberFrom(body.deadlineDays),
           questions: body.questions,
-          ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
+          // Anything but left out, null or blank is checked as { lat, lon }: an area sent as "55.75,37.62" is refused,
+          // not dropped, which would post a mission open to anywhere.
+          ...(body.area !== undefined && body.area !== null && body.area !== "" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
           ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: numberFrom(body.withinKm) }),
         };
         const blank = (v: unknown) => v === undefined || v === null || v === "";
