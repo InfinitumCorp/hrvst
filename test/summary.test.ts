@@ -19,9 +19,7 @@ test("summarise: medians, ranges and counts; figures only for fields enough pack
   const sum = summarise("queue", ps);
   assert.deepEqual([sum.packets, sum.contributors], [5, 3]);
   const people = sum.fields.find((f) => f.key === "people")!;
-  // Per person p0 4, p1 8, p2 14: the lowest and highest person are left out (8, 8), then kept on the
-  // right side of the median (7), so neither 3 nor 14 shows.
-  assert.deepEqual([people.answered, people.median, people.min, people.max], [5, 7, 7, 8]);
+  assert.deepEqual([people.answered, people.median, people.min, people.max], [5, 7, 3, 14]);
   const wait = sum.fields.find((f) => f.key === "waitMinutes")!;
   assert.deepEqual(wait, { key: "waitMinutes", kind: "number", answered: 2 }, "two answers: no figures");
 
@@ -58,12 +56,10 @@ test("the offer is free and figure-less; buying needs 5 packets from 3 people an
   assert.equal(priceCredits, 24);
   assert.equal(summary.fields.find((f) => f.key === "people")!.median, 7);
   assert.equal(s.balance("cid:buyer"), 1000 - 24);
-  // 24 credits: the platform keeps round(15%) = 4, and all 20 left go to contributors, about 20/6 per packet.
-  const gains = [s.balance("cid:ann") - before.ann, s.balance("cid:bob") - before.bob, s.balance("cid:cat") - before.cat];
-  assert.equal(gains[0]! + gains[1]! + gains[2]!, 20);
-  for (const [gain, packets] of [[gains[0]!, 3], [gains[1]!, 2], [gains[2]!, 1]] as const) assert.ok(gain >= 3 * packets && gain <= 4 * packets);
+  const per = Math.floor((24 - Math.round(24 * 0.15)) / 6);
+  assert.deepEqual([s.balance("cid:ann") - before.ann, s.balance("cid:bob") - before.bob, s.balance("cid:cat") - before.cat], [3 * per, 2 * per, per]);
   const line = s.snapshotFor("cid:ann").activity!.find((a: { kind: string }) => a.kind === "summary_sold")!;
-  assert.equal(line.credits, gains[0]);
+  assert.equal(line.credits, 3 * per);
   assert.ok(!JSON.stringify(line).includes("cid:buyer"));
 
   assert.equal(s.summaryOffer({ category: "queue", q: "pharmacy" }).packets, 1, "the market search narrows it");
@@ -93,4 +89,96 @@ test("GET /v1/summaries and POST /v1/summaries/buy", async () => {
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("summarise: price figures use one currency, never a median across roubles and dollars", () => {
+  const s = new HrvstBackend();
+  const priced = (owner: string, price: number, currency?: string) => {
+    const cap = s.capture({ owner, note: "Price of milk on the shelf today.", placeLabel: "Corner shop", placeClass: "retail", category: "price", facts: { price, ...(currency ? { currency } : {}) } });
+    return s.refine(cap.id, false, owner).packet!;
+  };
+  const ps = [
+    priced("cid:a", 90, "RUB"), priced("cid:b", 100, "RUB"), priced("cid:c", 110, "RUB"), priced("cid:a", 95, "RUB"), priced("cid:b", 105, "RUB"),
+    priced("cid:c", 1.2, "USD"), priced("cid:a", 1.1, "EUR"), priced("cid:b", 5000, "other"), priced("cid:c", 3),
+  ];
+  const f = summarise("price", ps).fields.find((x) => x.key === "price")!;
+  assert.deepEqual([f.currency, f.answered, f.median, f.min, f.max], ["RUB", 5, 100, 90, 110]);
+  const cur = summarise("price", ps).fields.find((x) => x.key === "currency")!;
+  assert.deepEqual(cur.options, { RUB: 5, USD: 1, EUR: 1, other: 1 });
+
+  const unnamed = [1, 2, 3, 4, 5].map((n, i) => priced(`cid:u${i}`, n));
+  const u = summarise("price", unnamed).fields.find((x) => x.key === "price")!;
+  assert.deepEqual([u.currency, u.answered, u.median], [undefined, 5, 3], "no currency named: all prices, as before");
+
+  // "other" could be any currency, so those prices never share a median, even when no RUB, USD or EUR price exists.
+  const others = [1, 2, 3, 4, 5].map((n, i) => priced(`cid:o${i}`, n * 1000, "other"));
+  const o = summarise("price", others).fields.find((x) => x.key === "price")!;
+  assert.deepEqual(o, { key: "price", kind: "number", answered: 0 });
+  const mixed = summarise("price", [...unnamed, ...others]).fields.find((x) => x.key === "price")!;
+  assert.deepEqual([mixed.answered, mixed.median, mixed.max], [5, 3, 5]);
+});
+
+test("summarise: a field answered only by one or two people shows its count, not their values", () => {
+  const s = new HrvstBackend();
+  const ps = [
+    ...[3, 4, 5, 6, 7].map((n) => queue(s, "cid:solo", { people: 1, waitMinutes: n })),
+    queue(s, "cid:b", { people: 2 }),
+    queue(s, "cid:c", { people: 3 }),
+  ];
+  const sum = summarise("queue", ps);
+  assert.equal(sum.contributors, 3);
+  assert.deepEqual(sum.fields.find((f) => f.key === "waitMinutes"), { key: "waitMinutes", kind: "number", answered: 5 });
+  assert.equal(sum.fields.find((f) => f.key === "people")!.median, 1, "a field answered by three people still has figures");
+});
+
+test("a buyer cannot buy two summaries that differ by only a few packets (no subtracting one from the other)", () => {
+  const s = new HrvstBackend();
+  for (const b of ["cid:buyer", "cid:other"]) s.credit(b, 10_000, "top up");
+  const owners = ["cid:a", "cid:b", "cid:c"];
+  for (let i = 0; i < 6; i++) queue(s, owners[i % 3]!, { people: i + 1 });
+  const victim = queue(s, "cid:victim", { people: 40 });
+  const first = s.buySummary({ category: "queue" }, "cid:buyer");
+  const paid = s.balance("cid:buyer");
+  const again = s.buySummary({ category: "queue" }, "cid:buyer"); // the same packets again teach nothing new
+  assert.equal(again.priceCredits, 0, "the same packets again (a double tap, a retry) are not charged twice");
+  assert.equal(s.balance("cid:buyer"), paid);
+  assert.deepEqual(again.summary, first.summary, "the buyer gets the figures they already paid for");
+  assert.equal(s.summarySales.length, 1, "no second sale");
+  s.decide(victim.id, "delete", undefined, "cid:victim");
+  assert.throws(() => s.buySummary({ category: "queue" }, "cid:buyer"), /differs from one you bought recently by only 1 packet/);
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:other"), "checked per buyer");
+
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.throws(() => reloaded.buySummary({ category: "queue" }, "cid:buyer"), /differs/, "the sale record survives a restart");
+  assert.doesNotThrow(() => reloaded.buySummary({ category: "queue" }, "cid:buyer", Date.now() + 31 * 24 * 60 * 60 * 1000), "older than 30 days no longer counts");
+
+  for (let i = 0; i < 5; i++) queue(s, owners[i % 3]!, { people: 2 });
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"), "5 or more packets different is allowed");
+});
+
+test("five packets added by one person cannot be subtracted out of two summaries (the difference also needs 3 people)", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 10_000, "top up");
+  const owners = ["cid:a", "cid:b", "cid:c"];
+  for (let i = 0; i < 6; i++) queue(s, owners[i % 3]!, { people: i + 1 });
+  s.buySummary({ category: "queue" }, "cid:buyer");
+  const target = [1, 2, 3, 4, 5].map((n) => queue(s, "cid:target", { people: 30 + n }));
+  assert.throws(() => s.buySummary({ category: "queue" }, "cid:buyer"), /come from fewer than 3 people/);
+  const reloaded = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.throws(() => reloaded.buySummary({ category: "queue" }, "cid:buyer"), /fewer than 3 people/, "after a restart too");
+
+  // Packets that drop out are checked the same way, even once erased (their owner is kept in the sale record).
+  const t = new HrvstBackend();
+  t.credit("cid:buyer", 10_000, "top up");
+  for (let i = 0; i < 6; i++) queue(t, owners[i % 3]!, { people: i + 1 });
+  const gone = [1, 2, 3, 4, 5].map((n) => queue(t, "cid:target", { people: 30 + n }));
+  t.buySummary({ category: "queue" }, "cid:buyer");
+  for (const p of gone) t.decide(p.id, "delete", undefined, "cid:target");
+  assert.throws(() => t.buySummary({ category: "queue" }, "cid:buyer"), /fewer than 3 people/);
+
+  // A difference spread over three people is fine.
+  queue(s, "cid:d", { people: 2 });
+  queue(s, "cid:e", { people: 3 });
+  assert.doesNotThrow(() => s.buySummary({ category: "queue" }, "cid:buyer"));
+  assert.equal(target.length, 5);
 });

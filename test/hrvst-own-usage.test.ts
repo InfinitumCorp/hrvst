@@ -75,7 +75,7 @@ test("the collector drops joined identity keys and can clear what waits", async 
   await new Promise((r) => setImmediate(r));
   for (let i = 0; i < 5; i++) api.track!("tab.silo");
   api.clear!();
-  for (let i = 0; i < 20; i++) api.track!("do.captures", { firstname: "Ada", homeaddress: "x", devicemodel: "y", platform: "web", status: 201, ok: true });
+  for (let i = 0; i < 20; i++) api.track!("do.captures", { firstname: "Ada", home_address: "x", device_model: "y", platform: "web", status: 201, ok: true });
   await new Promise((r) => setImmediate(r));
   const batch = calls.find((c) => c.url.endsWith("/events"))!;
   assert.equal(batch.body.events!.length, 20, "the cleared events are gone");

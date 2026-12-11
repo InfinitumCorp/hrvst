@@ -1,0 +1,53 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { AddressInfo } from "node:net";
+import { getBackend } from "../src/domain.ts";
+import { createHrvstServer } from "../src/server.ts";
+import { statementCsv } from "../src/export-csv.ts";
+import type { CreditEntry } from "../src/types.ts";
+
+const line = (at: string, delta: number, reason: string, ref?: string): CreditEntry => ({ id: at, account: "cid:ann", delta, reason, at, ...(ref ? { ref } : {}) });
+
+test("a statement carries a running balance, and a date range keeps the earlier balance", () => {
+  const entries = [
+    line("2026-01-05T10:00:00.000Z", 100, "top up: =1+1", "pay-1"),
+    line("2026-02-01T00:00:00.000Z", -40, "license pkt_1"),
+    line("2026-02-28T23:59:59.999Z", 17, "license pkt_2"),
+    line("2026-03-01T00:00:00.000Z", -7, "escrow mis_1"),
+  ];
+  assert.deepEqual(statementCsv(entries).trim().split("\r\n"), [
+    "at,credits,balance,reason,paymentRef",
+    "2026-01-05T10:00:00.000Z,100,100,top up: =1+1,pay-1",
+    "2026-02-01T00:00:00.000Z,-40,60,license pkt_1,",
+    "2026-02-28T23:59:59.999Z,17,77,license pkt_2,",
+    "2026-03-01T00:00:00.000Z,-7,70,escrow mis_1,",
+  ]);
+  const february = statementCsv(entries, { from: Date.parse("2026-02-01T00:00:00.000Z"), to: Date.parse("2026-02-28T23:59:59.999Z") });
+  assert.deepEqual(february.trim().split("\r\n").slice(1).map((l) => l.split(",").slice(1, 3)), [["-40", "60"], ["17", "77"]]);
+});
+
+test("GET /v1/me/statement.csv gives a person only their own lines", async () => {
+  const store = getBackend();
+  store.topUp("cid:stmt-ann", 50, "card payment");
+  store.topUp("cid:stmt-bob", 999, "card payment");
+  const server = createHrvstServer("svc", async (t) => (t === "ann" ? { cid: "cid:stmt-ann" } : null));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const root = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/me/statement.csv`;
+  const get = (query: string, token = "ann") => fetch(root + query, { headers: { authorization: `Bearer ${token}` } });
+  try {
+    const res = await get("");
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type")!, /^text\/csv/);
+    assert.match(res.headers.get("content-disposition")!, /hrvst-statement\.csv/);
+    const rows = (await res.text()).trim().split("\r\n");
+    assert.equal(rows.length, 2);
+    assert.match(rows[1]!, /,50,50,top up: card payment,$/);
+    assert.equal((await get("?owner=cid:stmt-bob")).status, 403);
+    assert.match(await (await get("?owner=cid:stmt-bob", "svc")).text(), /,999,999,/);
+    assert.equal((await get("", "svc")).status, 400, "a service must name the owner");
+    assert.equal((await (await get("?to=2000-01-01")).text()).trim().split("\r\n").length, 1);
+    for (const bad of ["?from=yesterday", "?from=2026-02-31", "?to=2026-13-01"]) assert.equal((await get(bad)).status, 400, bad);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

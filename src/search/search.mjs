@@ -32,6 +32,9 @@ const MAX_CONTEXT = 8_000;
 const MAX_PAGE_BYTES = 1_500_000;
 const MAX_PAGE_TEXT = 6_000;
 const MAX_ANSWER = 12_000;
+// A robots.txt is kept for a day at most (RFC 9309); one that could not be had is asked for again soon.
+const ROBOTS_TTL_MS = 24 * 3600_000;
+const ROBOTS_RETRY_MS = 5 * 60_000;
 
 export class SearchError extends Error {
   constructor(message, status) {
@@ -65,53 +68,23 @@ export function hasSearchMention(text) {
 /* ---------------- small helpers ---------------- */
 
 /**
- * fetch with a hard timeout (a plain timer: AbortSignal.timeout's is unref'd in Node). The deadline
- * covers reading the body too: `read(res)` runs before the timer is cleared, so a server that sends
- * headers and then trickles its body cannot hold the request open.
+ * fetch with a hard timeout (a plain timer: AbortSignal.timeout's is unref'd in Node). With `use`, the
+ * timeout also covers it, so a server that sends headers and then stalls on the body cannot hang a search.
  */
-async function timed(doFetch, url, init = {}, ms = 8_000, signal, read = (res) => res) {
+async function timed(doFetch, url, init = {}, ms = 8_000, signal, use) {
   const timer = new AbortController();
   const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), ms);
   const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer.signal]) : timer.signal;
   const expired = new Promise((_, reject) => both.addEventListener("abort", () => reject(both.reason ?? new DOMException("timed out", "TimeoutError")), { once: true }));
   expired.catch(() => {});
   try {
+    // Raced with the deadline, so a fetch that ignores its signal cannot hold the search open.
     const res = await Promise.race([doFetch(url, { ...init, signal: both }), expired]);
-    return await Promise.race([read(res), expired]);
+    return use ? await use(res) : res;
   } finally {
     clearTimeout(clock);
   }
 }
-
-/** The body as text, at most `max` bytes; the rest is not read. */
-async function readCapped(res, max) {
-  if (!res.body?.getReader) return (await res.text()).slice(0, max);
-  const reader = res.body.getReader();
-  const chunks = [];
-  let size = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    size += value.length;
-    chunks.push(value);
-    if (size >= max) { await reader.cancel().catch(() => {}); break; }
-  }
-  const all = new Uint8Array(Math.min(size, max));
-  let at = 0;
-  for (const c of chunks) { const n = Math.min(c.length, all.length - at); all.set(c.subarray(0, n), at); at += n; if (at >= all.length) break; }
-  const charset = (/charset=([\w-]+)/i.exec(res.headers.get("content-type") || "") || [])[1] || "utf-8";
-  try { return new TextDecoder(charset).decode(all); } catch { return new TextDecoder().decode(all); }
-}
-
-/** Largest JSON answer read from a search engine or the answer model. */
-const MAX_API_BYTES = 4_000_000;
-/** Reads a JSON answer within the deadline and size cap: { ok, status, body } (body null when not JSON). */
-const asJson = async (res) => {
-  const text = await readCapped(res, MAX_API_BYTES);
-  let body = null;
-  try { body = JSON.parse(text); } catch {}
-  return { ok: res.ok, status: res.status, body };
-};
 
 const ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", mdash: "—", ndash: "–", hellip: "…", laquo: "«", raquo: "»", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", copy: "©", reg: "®", trade: "™" };
 
@@ -119,13 +92,14 @@ export function decodeEntities(s) {
   return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
     if (e[0] === "#") {
       const n = e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
-      return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : "";
+      // Surrogate halves (U+D800 to U+DFFF) are not characters; one alone would be a broken string.
+      return Number.isFinite(n) && n > 0 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "";
     }
     return ENTITIES[e.toLowerCase()] ?? all;
   });
 }
 
-const clean = (s) => decodeEntities(String(s ?? "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const clean = (s) => decodeEntities(replaceTags(String(s ?? ""), " ")).replace(/\s+/g, " ").trim();
 
 /** Normalises a URL for de-duplication: no fragment, no tracking parameters, no trailing slash. */
 function canonical(raw) {
@@ -141,13 +115,13 @@ function canonical(raw) {
 
 /* ---------------- safe page fetching (no internal network) ---------------- */
 
-const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.internal|.*\.lan|.*\.home|.*\.intranet|metadata\.google\.internal)$/i;
+const PRIVATE_HOST = /^(localhost|.*\.localhost|.*\.local|.*\.localdomain|ip6-localhost|ip6-loopback|.*\.internal|.*\.lan|.*\.home|.*\.home\.arpa|.*\.intranet|metadata\.google\.internal)$/i;
 
 function privateIPv4(h) {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
   if (!m) return false;
   const [a, b] = [Number(m[1]), Number(m[2])];
-  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || (a === 198 && (b === 18 || b === 19)) || (a === 192 && b === 0 && Number(m[3]) === 0) || a >= 224;
 }
 
 /**
@@ -165,11 +139,14 @@ export function isPublicUrl(raw) {
   if (u.protocol !== "https:" && u.protocol !== "http:") return false;
   if (u.username || u.password) return false;
   if (u.port && u.port !== "80" && u.port !== "443") return false;
-  const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  // "localhost." (a trailing dot) resolves like "localhost", so dots are stripped before the checks.
+  const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.+$/, "").toLowerCase();
   if (!host || PRIVATE_HOST.test(host) || privateIPv4(host)) return false;
   if (host.includes(":")) {
-    // IPv6 literal: only public unicast (2000::/3), and never IPv4-mapped.
+    // IPv6 literal: only public unicast (2000::/3), and never IPv4-mapped. 6to4 (2002::/16) and
+    // Teredo (2001:0::/32) carry an IPv4 address inside, such as a private one, so they are refused too.
     if (!/^[23][0-9a-f]{0,3}:/.test(host) || host.includes("::ffff:")) return false;
+    if (/^2002:/.test(host) || /^2001:(0{1,4})?:/.test(host)) return false;
   }
   if (/^\d+$/.test(host) || /^0x/i.test(host)) return false; // decimal or hex IPv4 forms
   return true;
@@ -262,95 +239,106 @@ export function createPublicOnlyFetch({ lookup: lookupImpl, allow = (ip) => !pri
 
 /** True where pages should be fetched with createPublicOnlyFetch: Node, not a Worker. */
 const onNode = typeof globalThis.process?.versions?.node === "string" && globalThis.navigator?.userAgent !== "Cloudflare-Workers";
-
-/** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
-/** ASCII lower case only, so every index still lines up with the original text. */
-const asciiLower = (s) => s.replace(/[A-Z]+/g, (m) => m.toLowerCase());
+/*
+ * The HTML below comes from any page on the web and is parsed on the server's one thread, so every step
+ * must stay linear in its size. A pattern such as <[^>]*> or <script[\s\S]*?</script> rescans to the end
+ * from every "<" that is never closed: 200 KB of them blocked the server for a minute.
+ */
 
 /**
- * Elements `<name ...>...</name>` for the given names, earliest first and not overlapping, as the lazy
- * regex `<(names)\b[\s\S]*?<\/\1\s*>` would find them, but in linear time: where a closing tag is
- * looked for is remembered per name, so a page of unclosed "<script>" tags is not rescanned from each one.
- * Calls `each(start, innerStart, innerEnd, end)`; stops early when it returns false.
+ * Where the tag open at `from` ends: the next ">" that is not inside a quoted attribute value, or -1.
+ * A quote that is never closed hides nothing. That can happen at most once per kind of quote (there is
+ * no other one after it), so this stays linear.
  */
-function eachElement(src, lower, names, each) {
-  const open = new RegExp(`<(${names.join("|")})\\b`, "gi");
-  const closer = new Map(); // name -> { from, at }: the first valid closing tag at or after `from` (-1: none)
-  const closeFrom = (name, from) => {
-    const known = closer.get(name);
-    if (known && from >= known.from && (known.at === -1 || known.at >= from)) return known.at;
-    let at = from;
-    for (;;) {
-      at = lower.indexOf(`</${name}`, at);
-      if (at < 0) break;
-      const rest = /^\s*>/.exec(lower.slice(at + 2 + name.length, at + 2 + name.length + 64));
-      if (rest) break;
-      at += 2 + name.length;
-    }
-    closer.set(name, { from, at });
-    return at;
-  };
-  let m;
-  while ((m = open.exec(src))) {
-    const name = m[1].toLowerCase();
-    const close = closeFrom(name, m.index + 1 + name.length);
-    if (close < 0) continue;
-    const end = lower.indexOf(">", close) + 1;
-    const innerStart = lower.indexOf(">", m.index) + 1;
-    if (each(m.index, Math.min(innerStart || close, close), close, end) === false) return;
-    open.lastIndex = end;
+function tagEnd(s, from) {
+  const next = />|=\s*(["'])/g;
+  next.lastIndex = from;
+  for (let m = next.exec(s); m; m = next.exec(s)) {
+    if (!m[1]) return m.index;
+    const quote = s.indexOf(m[1], next.lastIndex);
+    if (quote < 0) return s.indexOf(">", next.lastIndex);
+    next.lastIndex = quote + 1;
   }
+  return -1;
 }
 
-/** The text with every such element replaced by a space. */
-function cutElements(src, names) {
-  const lower = asciiLower(src);
+/**
+ * Replaces each tag starting with an `opening` match with `as`; with the default, every tag. A "<" not
+ * followed by a letter is not a tag with attributes and runs to the next ">". One that is never closed is
+ * left as it is.
+ */
+function replaceTags(s, as, opening = /</g) {
+  const find = new RegExp(opening.source, "gi");
   let out = "";
-  let at = 0;
-  eachElement(src, lower, names, (start, _a, _b, end) => {
-    out += src.slice(at, start) + " ";
-    at = end;
-  });
-  return out + src.slice(at);
+  let done = 0;
+  for (let m = find.exec(s); m; m = find.exec(s)) {
+    const close = /^<\/?[a-z]/i.test(s.slice(m.index, m.index + 3)) ? tagEnd(s, find.lastIndex) : s.indexOf(">", find.lastIndex);
+    if (close < 0) break;
+    out += s.slice(done, m.index) + as;
+    done = find.lastIndex = close + 1;
+  }
+  return out + s.slice(done);
 }
 
-/** The inside of the first such element, or null. */
-function firstInner(src, names) {
-  let inner = null;
-  eachElement(src, asciiLower(src), names, (_s, innerStart, innerEnd) => {
-    inner = src.slice(innerStart, innerEnd);
-    return false;
-  });
-  return inner;
-}
-
-/** HTML comments replaced by a space; an unclosed one is left as it is. */
-function cutComments(src) {
+/** Cuts every <!-- ... --> that is closed. */
+function dropComments(s) {
   let out = "";
-  let at = 0;
+  let done = 0;
   for (;;) {
-    const start = src.indexOf("<!--", at);
-    if (start < 0) break;
-    const end = src.indexOf("-->", start + 4);
-    if (end < 0) break;
-    out += src.slice(at, start) + " ";
-    at = end + 3;
+    const open = s.indexOf("<!--", done);
+    const close = open < 0 ? -1 : s.indexOf("-->", open + 4);
+    if (close < 0) return out + s.slice(done);
+    out += s.slice(done, open) + " ";
+    done = close + 3;
   }
-  return out + src.slice(at);
 }
 
-/** The text up to and including its last ">": past that, no "<...>" pattern can match. */
-const headTo = (s) => s.slice(0, s.lastIndexOf(">") + 1);
+/** Every closed element among `names`, in order, none inside another one found: { start, end, inner }. */
+function* elements(s, names) {
+  const opening = new RegExp(`<(${names})\\b`, "gi");
+  // A name with no closing tag further on has none for any later opening tag either: not searched again.
+  const unclosed = new Set();
+  for (let m = opening.exec(s); m; m = opening.exec(s)) {
+    const name = m[1].toLowerCase();
+    if (unclosed.has(name)) continue;
+    const inside = s.indexOf(">", opening.lastIndex);
+    if (inside < 0) return;
+    const closing = new RegExp(`</${name}\\s*>`, "gi");
+    closing.lastIndex = opening.lastIndex;
+    const c = closing.exec(s);
+    if (!c) {
+      unclosed.add(name);
+      continue;
+    }
+    yield { start: m.index, end: closing.lastIndex, inner: s.slice(inside + 1, Math.max(inside + 1, c.index)) };
+    opening.lastIndex = closing.lastIndex;
+  }
+}
 
-/**
- * Applies `fn` to the text up to its last ">" and keeps the rest as it is. A "<[^>]*>" search over text
- * with no ">" after it retries from every "<" to the end (quadratic); cut there, each try stops at the
- * next ">" and the result is the same.
- */
-const upToLastGt = (s, fn) => {
-  const cut = s.lastIndexOf(">") + 1;
-  return fn(s.slice(0, cut)) + s.slice(cut);
-};
+function dropElements(s, names) {
+  let out = "";
+  let done = 0;
+  for (const el of elements(s, names)) {
+    out += s.slice(done, el.start) + " ";
+    done = el.end;
+  }
+  return out + s.slice(done);
+}
+
+/** The description <meta>, looked for in the first 200 of them and 1,000 characters of each. */
+function metaDescription(s) {
+  const heads = [];
+  const opening = /<meta/gi;
+  while (heads.length < 200 && opening.exec(s)) heads.push(s.slice(opening.lastIndex - 5, opening.lastIndex + 995));
+  // The value ends at the quote that opened it, so an apostrophe inside "..." does not cut it short.
+  for (const pattern of [/^<meta[^>]+name=["']description["'][^>]*content=(?:"([^"]*)"|'([^']*)')/i, /^<meta[^>]+content=(?:"([^"]*)"|'([^']*)')[^>]*name=["']description["']/i]) {
+    for (const head of heads) {
+      const m = pattern.exec(head);
+      if (m) return m[1] ?? m[2];
+    }
+  }
+  return "";
+}
 
 /**
  * Title, description and readable text of a page. Every step is linear in the page's length: tag
@@ -359,24 +347,29 @@ const upToLastGt = (s, fn) => {
  */
 export function extractText(html) {
   const src = String(html);
-  const title = clean(firstInner(src, ["title"]) || "");
-  // Meta tags, each up to its own ">" as before; only text up to the last ">" can hold one.
-  const metas = headTo(src).match(/<meta\b[^>]*>/gi) || [];
-  const pick = (re) => { for (const tag of metas) { const m = re.exec(tag); if (m) return m[1]; } return ""; };
-  const description = clean(pick(/<meta[^>]+name=["']description["'][^>]*content=["']([^"']*)["']/i) || pick(/<meta[^>]+content=["']([^"']*)["'][^>]*name=["']description["']/i));
-  let body = cutElements(cutComments(src), ["script", "style", "noscript", "svg", "template", "iframe", "canvas", "form", "select", "button"]);
-  const main = firstInner(body, ["article", "main"]);
-  if (main !== null && clean(main).length > 400) body = main;
-  else body = cutElements(body, ["nav", "header", "footer", "aside"]);
-  const text = decodeEntities(
-    upToLastGt(upToLastGt(body, (head) => head.replace(/<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b[^>]*>/gi, "\n")), (head) =>
-      head.replace(/<[^>]*>/g, " ")),
-  )
+  const title = clean(elements(src, "title").next().value?.inner || "");
+  const description = clean(metaDescription(src));
+  let body = dropElements(dropComments(src), "script|style|noscript|svg|template|iframe|canvas|form|select|button");
+  const main = elements(body, "article|main").next().value;
+  if (main && clean(main.inner).length > 400) body = main.inner;
+  else body = dropElements(body, "nav|header|footer|aside");
+  const lines = replaceTags(body, "\n", /<(br|\/p|\/div|\/li|\/h[1-6]|\/tr|\/section|\/article)\b/);
+  const text = decodeEntities(replaceTags(lines, " "))
     .replace(/[ \t\f\v\r]+/g, " ")
     .replace(/\n\s*/g, "\n")
     .replace(/\n{2,}/g, "\n")
     .trim();
   return { title, description, text };
+}
+
+/** Plain text with the blank space before each line break removed, like /\s+\n/g but linear. */
+function tidyPlain(s) {
+  return s
+    .replace(/\s+/g, (run) => {
+      const last = run.lastIndexOf("\n");
+      return last > 0 ? run.slice(last) : run;
+    })
+    .trim();
 }
 
 // robots.txt parsing and matching below follow Google's open-source robots.txt parser
@@ -548,52 +541,71 @@ export function robotsAllows(rules, path) {
  * Fetches one page for a search: public URLs only (every redirect re-checked), robots.txt
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
-const ALLOW_ALL = Object.freeze({ allow: [], disallow: [] });
-const DISALLOW_ALL = Object.freeze({ allow: [], disallow: ["/"] });
-/** How long robots.txt rules are kept (RFC 9309 section 2.4: no more than 24 hours). */
-const ROBOTS_KEEP_MS = 24 * 60 * 60_000;
-/** How long a robots.txt that could not be read keeps the site off limits before asking again. */
-const ROBOTS_RETRY_MS = 10 * 60_000;
-
-export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, clock } = {}) {
+export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, now: nowFn = () => Date.now(), clock } = {}) {
   // On Node, pages are fetched with the address checked at connect time (closes DNS rebinding).
   const doFetch = fetchImpl ?? (onNode ? createPublicOnlyFetch() : globalThis.fetch);
   const robotsCache = new Map();
-  const now = typeof clock === "function" ? clock : () => Date.now();
+  const now = typeof clock === "function" ? clock : nowFn;
 
   // RFC 9309 section 2.3.1: a robots.txt that is missing (4xx) allows everything; one that cannot be
   // read because of a server error (5xx, 429) or a network failure means "assume complete disallow".
   // Rules are kept for 24 hours (section 2.4); a failure only for 10 minutes, so a short outage does
   // not shut a site out for long.
   async function rulesFor(origin, signal) {
-    if (!robots) return ALLOW_ALL;
-    const cached = robotsCache.get(origin);
-    if (cached && cached.until > now()) return cached.rules;
-    let rules = ALLOW_ALL;
-    let keep = ROBOTS_KEEP_MS;
+    if (!robots) return { allow: [], disallow: [] };
+    const kept = robotsCache.get(origin);
+    if (kept && now() < kept.until) return kept.rules;
+    let rules = { allow: [], disallow: [] };
+    // Only a real answer (the file, or a plain "there is none") is kept for the day.
+    let answered = false;
     try {
-      // No redirects: a robots.txt that redirects is treated as absent, so it cannot point the crawler inward.
-      const got = await timed(doFetch, `${origin}/robots.txt`, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal, async (r) => {
-        if (r.status >= 500 || r.status === 429) { await r.body?.cancel?.().catch(() => {}); return { failed: true }; }
-        if (!r.ok || !/text\/plain/i.test(r.headers.get("content-type") || "text/plain")) { await r.body?.cancel?.().catch(() => {}); return null; }
-        return { text: await readCapped(r, 200_000) };
-      });
-      if (got?.failed) { rules = DISALLOW_ALL; keep = ROBOTS_RETRY_MS; }
-      else if (got) rules = parseRobots(got.text);
+      // Redirects are followed by hand, each hop checked like a page URL: a robots.txt that redirects to
+      // an internal address must not make the crawler call it.
+      let at = `${origin}/robots.txt`;
+      let r = null;
+      for (let hop = 0; hop < 5 && isPublicUrl(at); hop++) {
+        const got = await timed(doFetch, at, { headers: { "user-agent": userAgent }, redirect: "manual" }, 2_500, signal);
+        const next = got.status >= 300 && got.status < 400 ? got.headers.get("location") : null;
+        if (!next) { r = got; break; }
+        await got.body?.cancel?.().catch(() => {});
+        at = new URL(next, at).toString();
+      }
+      if (r?.ok && /text\/plain/i.test(r.headers.get("content-type") || "text/plain")) rules = parseRobots(await readCapped(r, 200_000, 2_500));
+      // An unread body (404, 5xx, wrong type) is cancelled so its connection is freed now, not at garbage collection.
+      else await r?.body?.cancel?.().catch(() => {});
+      answered = !r || (r.status < 500 && r.status !== 429);
     } catch {
-      // Unreachable: disallow, and ask again soon. A search that was cancelled learned nothing about
-      // the site, so nothing is remembered.
-      if (signal?.aborted) return DISALLOW_ALL;
-      rules = DISALLOW_ALL;
-      keep = ROBOTS_RETRY_MS;
+      // A search that was called off says nothing about the site.
+      if (signal?.aborted) return rules;
     }
-    if (robotsCache.size >= 500) {
-      for (const [key, entry] of robotsCache) if (entry.until <= now()) robotsCache.delete(key);
-      while (robotsCache.size >= 500) robotsCache.delete(robotsCache.keys().next().value);
-    }
-    robotsCache.delete(origin);
-    robotsCache.set(origin, { rules, until: now() + keep });
+    if (robotsCache.size > 500) robotsCache.clear();
+    robotsCache.set(origin, { rules, until: now() + (answered ? ROBOTS_TTL_MS : ROBOTS_RETRY_MS) });
     return rules;
+  }
+
+  /** At most `max` bytes of a body, and what has arrived after `ms`: a server may send headers, then stall. */
+  async function readCapped(res, max, ms) {
+    if (!res.body?.getReader) return (await res.text()).slice(0, max);
+    const reader = res.body.getReader();
+    const chunks = [];
+    let size = 0;
+    const clock = setTimeout(() => void reader.cancel().catch(() => {}), ms);
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        chunks.push(value);
+        if (size >= max) { await reader.cancel().catch(() => {}); break; }
+      }
+    } finally {
+      clearTimeout(clock);
+    }
+    const all = new Uint8Array(Math.min(size, max));
+    let at = 0;
+    for (const c of chunks) { const n = Math.min(c.length, all.length - at); all.set(c.subarray(0, n), at); at += n; if (at >= all.length) break; }
+    const charset = (/charset=([\w-]+)/i.exec(res.headers.get("content-type") || "") || [])[1] || "utf-8";
+    try { return new TextDecoder(charset).decode(all); } catch { return new TextDecoder().decode(all); }
   }
 
   return async function crawl(url, { signal } = {}) {
@@ -601,29 +613,33 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
     for (let hop = 0; hop < 4; hop++) {
       if (!isPublicUrl(current) || !(await resolvesPublic(new URL(current).hostname))) return null;
       const u = new URL(current);
-      if (!robotsAllows(await rulesFor(u.origin, signal), u.pathname + u.search)) return null;
-      let got;
+      const rules = await rulesFor(u.origin, signal);
+      // A search that was called off crawls nothing more.
+      if (signal?.aborted) return null;
+      if (!robotsAllows(rules, u.pathname + u.search)) return null;
+      let res;
       try {
-        got = await timed(doFetch, current, { headers: { "user-agent": userAgent, accept: "text/html,text/plain;q=0.9,*/*;q=0.1", "accept-language": "en,ru;q=0.8,*;q=0.5" }, redirect: "manual" }, timeoutMs, signal, async (res) => {
-          if (res.status >= 300 && res.status < 400) {
-            await res.body?.cancel?.().catch(() => {});
-            return { next: res.headers.get("location") };
-          }
-          const type = res.headers.get("content-type") || "";
-          if (!res.ok || !/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
-          return { type, raw: await readCapped(res, MAX_PAGE_BYTES) };
-        });
+        res = await timed(doFetch, current, { headers: { "user-agent": userAgent, accept: "text/html,text/plain;q=0.9,*/*;q=0.1", "accept-language": "en,ru;q=0.8,*;q=0.5" }, redirect: "manual" }, timeoutMs, signal);
       } catch {
         return null;
       }
-      if (!got) return null;
-      if ("next" in got) {
-        if (!got.next) return null;
-        current = new URL(got.next, current).toString();
+      if (res.status >= 300 && res.status < 400) {
+        const next = res.headers.get("location");
+        await res.body?.cancel?.().catch(() => {});
+        if (!next) return null;
+        current = new URL(next, current).toString();
         continue;
       }
-      const { type, raw } = got;
-      const page = /text\/plain/i.test(type) ? { title: "", description: "", text: raw.replace(/\s+\n/g, "\n").trim() } : extractText(raw);
+      if (!res.ok) { await res.body?.cancel?.().catch(() => {}); return null; }
+      const type = res.headers.get("content-type") || "";
+      if (!/text\/html|application\/xhtml|text\/plain/i.test(type)) { await res.body?.cancel?.().catch(() => {}); return null; }
+      let raw;
+      try {
+        raw = await readCapped(res, MAX_PAGE_BYTES, timeoutMs);
+      } catch {
+        return null;
+      }
+      const page = /text\/plain/i.test(type) ? { title: "", description: "", text: tidyPlain(raw) } : extractText(raw);
       return { url: current, title: page.title, description: page.description, text: page.text.slice(0, MAX_PAGE_TEXT) };
     }
     return null;
@@ -631,6 +647,12 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
 }
 
 /* ---------------- search engines ---------------- */
+
+/** The error for a reply that will not be used; its unread body is cancelled so the connection is freed now. */
+async function refused(res, message) {
+  await res.body?.cancel?.().catch(() => {});
+  return new SearchError(message, 502);
+}
 
 /** Self-hosted SearXNG with the JSON format enabled (search.formats: [html, json]). */
 export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
@@ -641,9 +663,10 @@ export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
     async search(query, { language, signal } = {}) {
       const q = new URLSearchParams({ q: query, format: "json", safesearch: "1" });
       if (language) q.set("language", language);
-      const res = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal, asJson);
-      if (!res.ok) throw new SearchError(`SearXNG returned ${res.status}`, 502);
-      const body = res.body ?? {};
+      const body = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal, async (res) => {
+        if (!res.ok) throw await refused(res, `SearXNG returned ${res.status}`);
+        return res.json();
+      });
       return (body.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.content) }));
     },
   };
@@ -669,7 +692,7 @@ export function yandexEngine({ apiKey, folderId, fetch: fetchImpl, timeoutMs = 8
     name: "yandex",
     async search(query, { language, signal } = {}) {
       const ru = !language || /^(ru|be|uk|kk)/i.test(language) || /[а-яё]/i.test(query);
-      const res = await timed(doFetch, "https://searchapi.api.cloud.yandex.net/v2/web/search", {
+      const body = await timed(doFetch, "https://searchapi.api.cloud.yandex.net/v2/web/search", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Api-Key ${apiKey}` },
         body: JSON.stringify({
@@ -678,10 +701,11 @@ export function yandexEngine({ apiKey, folderId, fetch: fetchImpl, timeoutMs = 8
           responseFormat: "FORMAT_XML",
           groupSpec: { groupMode: "GROUP_MODE_DEEP", groupsOnPage: "10", docsInGroup: "1" },
         }),
-      }, timeoutMs, signal, asJson);
-      if (res.status === 401 || res.status === 403) throw new SearchError("Yandex Search refused the API key.", 502);
-      if (!res.ok) throw new SearchError(`Yandex Search returned ${res.status}`, 502);
-      const body = res.body ?? {};
+      }, timeoutMs, signal, async (res) => {
+        if (res.status === 401 || res.status === 403) throw await refused(res, "Yandex Search refused the API key.");
+        if (!res.ok) throw await refused(res, `Yandex Search returned ${res.status}`);
+        return res.json();
+      });
       const raw = body.rawData ? new TextDecoder().decode(Uint8Array.from(atob(body.rawData), (c) => c.charCodeAt(0))) : "";
       return parseYandexXml(raw);
     },
@@ -696,9 +720,10 @@ export function braveEngine({ apiKey, fetch: fetchImpl, timeoutMs = 8_000 }) {
     async search(query, { language, signal } = {}) {
       const q = new URLSearchParams({ q: query, count: "10", safesearch: "moderate" });
       if (language) q.set("search_lang", language.slice(0, 2));
-      const res = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal, asJson);
-      if (!res.ok) throw new SearchError(`Brave Search returned ${res.status}`, 502);
-      const body = res.body ?? {};
+      const body = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal, async (res) => {
+        if (!res.ok) throw await refused(res, `Brave Search returned ${res.status}`);
+        return res.json();
+      });
       return (body.web?.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.description) }));
     },
   };
@@ -711,18 +736,21 @@ export function openAiChat({ baseUrl, apiKey, model = "auto", fetch: fetchImpl, 
   const base = String(baseUrl).replace(/\/+$/, "");
   const doFetch = fetchImpl ?? globalThis.fetch;
   return async function chat(messages, { signal } = {}) {
-    let res;
+    let got;
     try {
-      res = await timed(doFetch, `${base}/chat/completions`, {
+      got = await timed(doFetch, `${base}/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
         body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 1200, stream: false }),
-      }, timeoutMs, signal, asJson);
+      }, timeoutMs, signal, async (res) => {
+        if (!res.ok) return { refusal: await refused(res, `The answer model returned ${res.status}.`) };
+        return { body: await res.json().catch(() => null) };
+      });
     } catch {
       throw new SearchError("Couldn't reach the answer model.", 502);
     }
-    if (!res.ok) throw new SearchError(`The answer model returned ${res.status}.`, 502);
-    const body = res.body;
+    if (got.refusal) throw got.refusal;
+    const body = got.body;
     const c = body?.choices?.[0]?.message?.content;
     return typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join("") : "";
   };
@@ -744,11 +772,14 @@ function buildPrompt(query, sources, context) {
   ];
 }
 
-/** Keeps only citations that point at real sources, and lists the ones used. */
+/**
+ * Keeps only citations that point at real sources, and lists the ones used. The answer is cut to its
+ * length limit first, so a citation past the cut is not listed as used when it is not in the text.
+ */
 export function checkCitations(answer, count) {
-  const text = String(answer).replace(/\[(\d{1,2})\]/g, (all, n) => (Number(n) >= 1 && Number(n) <= count ? all : ""));
+  const text = String(answer).replace(/\[(\d{1,2})\]/g, (all, n) => (Number(n) >= 1 && Number(n) <= count ? all : "")).slice(0, MAX_ANSWER).trim();
   const used = [...new Set([...text.matchAll(/\[(\d{1,2})\]/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
-  return { text: text.slice(0, MAX_ANSWER).trim(), used };
+  return { text, used };
 }
 
 /* ---------------- the search client ---------------- */
@@ -855,8 +886,17 @@ export function createSearchRoutes({ search = null, prefix = "/api/search", perM
     const times = (recent.get(user) || []).filter((t) => now - t < 60_000);
     if (times.length >= perMinute) { recent.set(user, times); return true; }
     times.push(now);
+    // Kept in order of each person's latest search, so the front of the map is the least recent.
+    recent.delete(user);
     recent.set(user, times);
-    if (recent.size > 10_000) recent.clear();
+    if (recent.size > 10_000) {
+      // Drop people with no search in the last minute, then (only if still too many) the least
+      // recent ones; clearing the whole map would hand every busy person a fresh allowance.
+      for (const [key, list] of recent) {
+        if (recent.size <= 10_000 && now - list[list.length - 1] < 60_000) break;
+        recent.delete(key);
+      }
+    }
     return false;
   };
   return async function handle(request, { user, context: extraContext } = {}) {

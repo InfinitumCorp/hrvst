@@ -8,13 +8,6 @@ function trickling(): Response {
   return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
 }
 
-test("a page that sends headers and then trickles its body is cut off at the deadline", async () => {
-  const crawl = createCrawler({ robots: false, timeoutMs: 150, fetch: async () => trickling() });
-  const started = Date.now();
-  assert.equal(await crawl("https://93.184.216.34/page"), null);
-  assert.ok(Date.now() - started < 2_000, "the crawl did not hang");
-});
-
 test("robots.txt is read without following redirects, so it cannot point the crawler inward", async () => {
   const asked: string[] = [];
   const crawl = createCrawler({

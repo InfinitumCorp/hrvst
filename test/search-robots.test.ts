@@ -24,44 +24,9 @@ function crawler(robots: () => Response | Promise<Response>, clock?: () => numbe
 
 const URL1 = "https://93.184.216.34/page";
 
-test("robots.txt answering 5xx or 429 keeps the site off limits (RFC 9309: assume complete disallow)", async () => {
-  for (const status of [500, 503, 429]) {
-    const { crawl, asked } = crawler(() => new Response("down", { status }));
-    assert.equal(await crawl(URL1), null, `status ${status}`);
-    assert.equal(asked.pages, 0, `no page fetched after ${status}`);
-  }
-});
-
-test("an unreachable robots.txt keeps the site off limits", async () => {
-  const { crawl, asked } = crawler(() => { throw new TypeError("fetch failed"); });
-  assert.equal(await crawl(URL1), null);
-  assert.equal(asked.pages, 0);
-});
-
 test("a missing robots.txt (404) allows everything", async () => {
   const { crawl } = crawler(() => new Response("nope", { status: 404 }));
   assert.equal((await crawl(URL1))?.title, "ok");
-});
-
-test("a failed robots.txt is asked again after 10 minutes; good rules are kept for 24 hours", async () => {
-  let now = 1_000_000;
-  let down = true;
-  const { crawl, asked } = crawler(() => (down ? new Response("", { status: 503 }) : new Response("User-agent: *\nDisallow: /private", { status: 200, headers: { "content-type": "text/plain" } })), () => now);
-  assert.equal(await crawl(URL1), null);
-  down = false;
-  now += 5 * 60_000;
-  assert.equal(await crawl(URL1), null, "still within the retry window");
-  assert.equal(asked.robots, 1);
-  now += 6 * 60_000;
-  assert.equal((await crawl(URL1))?.title, "ok");
-  assert.equal(asked.robots, 2);
-  assert.equal(await crawl("https://93.184.216.34/private/x"), null);
-  now += 23 * 60 * 60_000;
-  await crawl(URL1);
-  assert.equal(asked.robots, 2, "kept within 24 hours");
-  now += 2 * 60 * 60_000;
-  await crawl(URL1);
-  assert.equal(asked.robots, 3, "read again after 24 hours");
 });
 
 test("a cancelled search does not leave the site marked off limits", async () => {

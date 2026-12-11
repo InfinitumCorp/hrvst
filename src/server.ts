@@ -1,26 +1,26 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
-import { coarseArea, getBackend, HrvstError, isGtin, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
-import { CATEGORIES, type Category, type Details, type FollowUpStatus } from "./types.ts";
+import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, textFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
+import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
-import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath } from "./settings.ts";
+import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath, type HrvstSettings } from "./settings.ts";
 import { IMPORT_MAX_ROWS, parseCsv } from "./bulk.ts";
 import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
-import { purchasesCsv } from "./export-csv.ts";
+import { purchasesCsv, statementCsv, toCsv, usageEventsCsv } from "./export-csv.ts";
 
 /** A photo comes as base64, a third larger than the file, plus a little JSON. */
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
-import { searchRoutesFromEnv } from "./search/search.mjs";
+import { searchRoutesFromEnv, chatFromEnv } from "./search/search.mjs";
+import { aiChain } from "./ai/providers.mjs";
 import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, signInProviders, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, checkBatch, COHORT_MIN_PEOPLE, USAGE_APP_DAILY_EVENTS, USAGE_BATCH, USAGE_EVENTS_PER_PERSON, USAGE_PERSON_EVENTS_PER_MINUTE, USAGE_RETENTION_DAYS } from "./usage.ts";
 import { catalog, catalogEntry, RESERVED } from "./harvest-catalog.ts";
 import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN_PEOPLE, REPORTS } from "./harvest.ts";
-import { toCsv, usageEventsCsv } from "./export-csv.ts";
 import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
@@ -53,6 +53,26 @@ function json(res: ServerResponse, status: number, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
+/** A spreadsheet download. The byte-order mark makes spreadsheet programs read Cyrillic text as UTF-8. */
+function csvFile(res: ServerResponse, name: string, csv: string) {
+  res.writeHead(200, {
+    ...API_HEADERS,
+    "content-type": "text/csv; charset=utf-8",
+    "content-disposition": `attachment; filename="${name}"`,
+  });
+  res.end(`\uFEFF${csv}`);
+}
+
+/** A `from` or `to` day (YYYY-MM-DD, UTC) as the first or last millisecond of it; undefined when not given. */
+function dayBound(params: URLSearchParams, name: "from" | "to"): number | undefined {
+  const raw = params.get(name);
+  if (!raw) return undefined;
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? Date.parse(`${raw}T00:00:00.000Z`) : NaN;
+  // Date.parse rolls 31 February over into March, so the day must read back as written.
+  if (!Number.isFinite(start) || !new Date(start).toISOString().startsWith(raw)) throw new HrvstError(`${name} must be a date like 2026-01-31`);
+  return name === "from" ? start : start + 86_400_000 - 1;
+}
+
 /** A stored photo, as an image. Same no-store rules as the API; never run as anything but an image. */
 function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
   res.writeHead(200, {
@@ -71,13 +91,18 @@ function image(res: ServerResponse, photo: { type: string; bytes: Buffer }) {
  */
 export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now()) {
   const windows = new Map<string, { start: number; reads: number; writes: number }>();
+  // Past 50,000 people, expired windows are swept at most every 10 s, not on every new window.
+  let lastSweep = -Infinity;
   return function allow(key: string, write: boolean): boolean {
     const t = now();
     let w = windows.get(key);
     if (!w || t - w.start >= 60_000) {
       w = { start: t, reads: 0, writes: 0 };
       windows.set(key, w);
-      if (windows.size > 50_000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+      if (windows.size > 50_000 && t - lastSweep >= 10_000) {
+        lastSweep = t;
+        for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+      }
     }
     if (write) {
       if (writes > 0 && w.writes >= writes) return false;
@@ -88,6 +113,17 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
     }
     return true;
   };
+}
+
+/** A rate from the environment: a whole number of 0 or more (0 = off); anything else keeps the default, never "off". */
+export function rateFromEnv(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 0) {
+    console.error(`HRVST: ignoring rate limit "${raw}" (must be a whole number, 0 for off); using ${fallback}`);
+    return fallback;
+  }
+  return value;
 }
 
 /**
@@ -253,27 +289,72 @@ const REPORT_CACHE_MS = 30_000;
 
 type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile; admin: boolean };
 
+/**
+ * Where checkout or the billing portal sends the person back: the one asked for, else HRVST_RETURN_URL.
+ * It must be an http(s) URL, and once HRVST_RETURN_URL is set, on that same origin, so a checkout link
+ * cannot be made to land somewhere else after payment. The parsed, canonical form is passed on (at most
+ * 2048 characters), never the raw text: a backslash, tab or newline that this check reads one way could be
+ * read another way by Stripe or the revenue Worker.
+ */
+export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
+  const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : textFrom(asked, "returnUrl");
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new HrvstError("returnUrl is required");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
+  if (configured) {
+    let home: string | undefined;
+    try {
+      home = new URL(configured).origin;
+    } catch {
+      home = undefined;
+    }
+    if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
+  }
+  if (url.href.length > 2048) throw new HrvstError("returnUrl must be at most 2048 characters");
+  return url.href;
+}
+
 async function caller(
   req: IncomingMessage,
   token: string | undefined,
   verifyCid: (t: string) => Promise<CidProfile | null>,
   admins: Admins = { emails: new Set(), cids: new Set() },
 ): Promise<Caller | null> {
-  if (!token) return { kind: "service" };
   const header = req.headers.authorization?.replace(/^Bearer\s+/i, "") ?? "";
-  const a = Buffer.from(header);
-  const b = Buffer.from(token);
-  if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
-  const profile = header ? await verifyCid(header) : null;
-  return profile ? { kind: "person", profile, admin: isAdmin(profile, admins) } : null;
+  if (header) {
+    // Whatever was presented decides the kind of caller — never less checking because
+    // no service token happens to be configured.
+    if (token) {
+      const a = Buffer.from(header);
+      const b = Buffer.from(token);
+      if (a.length === b.length && timingSafeEqual(a, b)) return { kind: "service" };
+    }
+    const profile = await verifyCid(header);
+    return profile ? { kind: "person", profile, admin: isAdmin(profile, admins) } : null;
+  }
+  // Nothing presented: refused once a service token exists; without one (a plain
+  // local deployment) calls act as a service, as before.
+  return token ? null : { kind: "service" };
 }
 
 /** The owner a call acts for: a person is always their own CID; a service names one; an admin may name one. */
 function ownerFor(who: Caller, asked: unknown): string {
-  if (who.kind === "service") return String(asked ?? "");
-  const named = asked !== undefined && asked !== null && asked !== "";
-  if (named && who.admin) return String(asked);
-  if (named && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
+  if (who.kind === "service" || who.admin) {
+    // A service names the owner it acts for, and an admin may name one: either way it must be text.
+    if (who.kind === "service" || (asked !== undefined && asked !== null && asked !== "")) {
+      if (asked !== undefined && asked !== null && typeof asked !== "string") throw new HrvstError("owner must be a Cumulus ID");
+      const named = (asked ?? "").trim();
+      // HRVST's own books are not people: acting as one would spend the rewards held for every other buyer.
+      if (named === ESCROW || named === "platform") throw new HrvstError("that account is HRVST's own and cannot act", 403);
+      return named;
+    }
+    return who.profile.cid;
+  }
+  if (asked !== undefined && asked !== null && asked !== "" && asked !== who.profile.cid) throw new HrvstError("you can only act as your own Cumulus ID", 403);
   return who.profile.cid;
 }
 
@@ -348,27 +429,35 @@ export function createCommitter(save: () => void, enabled: () => boolean = () =>
 /** How many full data downloads (`GET /v1/me/export`) one person may make a minute. */
 export const EXPORTS_PER_MINUTE = 3;
 
-/** The market answers in pages: ?limit= (1 to 500, default 200) and ?offset= (from 0). */
+/**
+ * limit (1 to 500) and offset for a long list. Without either, the whole list goes out; with either,
+ * x-total-count says how many there are in all. (MARKET_PAGE is kept as the size a client usually asks for.)
+ */
 export const MARKET_PAGE = 200;
 export const MARKET_PAGE_MAX = 500;
-function pageOf(params: URLSearchParams): { offset: number; limit: number } {
-  const whole = (name: string, fallback: number, min: number, max: number) => {
+function pageOf(params: URLSearchParams): { offset?: number; limit?: number } {
+  const whole = (name: string, min: number, max: number) => {
     const raw = params.get(name);
-    if (raw === null || raw.trim() === "") return fallback;
+    if (raw === null || raw.trim() === "") return undefined;
     const value = Number(raw);
     if (!Number.isInteger(value) || value < min || value > max) throw new HrvstError(`${name} must be a whole number from ${min} to ${max}`);
     return value;
   };
-  return { limit: whole("limit", MARKET_PAGE, 1, MARKET_PAGE_MAX), offset: whole("offset", 0, 0, 10_000_000) };
+  return { limit: whole("limit", 1, MARKET_PAGE_MAX), offset: whole("offset", 0, 10_000_000) };
+}
+
+/** A text field from a request body: text or a number as given, missing or null as "", anything else a 400. */
+function text(body: Record<string, unknown>, key: string): string {
+  return textFrom(body[key], key);
 }
 
 /** category, tags (an array or a comma list) and severity from a request body; the store checks them. */
 function captureDetails(body: Record<string, unknown>): Details {
   const out: Details = {};
-  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = String(body.category) as Category;
-  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = Number(body.severity);
+  if (body.category !== undefined && body.category !== null && body.category !== "") out.category = text(body, "category") as Category;
+  if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
-    out.tags = Array.isArray(body.tags) ? body.tags.map(String) : String(body.tags).split(",");
+    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
@@ -484,7 +573,8 @@ export function createHrvstServer(
   const openclaw = openClawRoutesFromEnv(process.env, { prefix: "/v1/openclaw", product: "hrvst" });
   // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
   // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
-  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search" });
+  // Answers go to Google's free Gemini tier first when GEMINI_API_KEY is set, then the existing AI_BASE_URL / OmniRoute.
+  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search", chat: aiChain(process.env, [chatFromEnv(process.env)]) });
   const stats: ServerStats = { startedAt: Date.now(), requests: 0, byStatus: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 }, rateLimited: 0, saves: 0, lastSaveMs: 0, maxSaveMs: 0 };
   const accessLog = options?.accessLog ?? null;
   // Each reply waits until its change is on disk; changes made meanwhile share one save.
@@ -523,9 +613,10 @@ export function createHrvstServer(
   // Backups of the data file every HRVST_BACKUP_HOURS into HRVST_BACKUP_DIR, when both a data file and a
   // backup folder are set.
   const backups = backupSchedule(process.env);
+  let backupTimer: ReturnType<typeof setInterval> | undefined;
   if (backups && store.file) {
     const file = store.file;
-    const timer = setInterval(() => {
+    const timer = backupTimer = setInterval(() => {
       try {
         backupDataFile(file, backups.dir, backups.keep);
       } catch (error) {
@@ -534,11 +625,8 @@ export function createHrvstServer(
     }, backups.hours * 60 * 60_000);
     timer.unref();
   }
-  const authGuard = createAuthFailureGuard(envInt(process.env, "HRVST_RATE_AUTH_FAILS", 30));
-  const allow = createRateLimiter(
-    envInt(process.env, "HRVST_RATE_READS", 300),
-    envInt(process.env, "HRVST_RATE_WRITES", 60),
-  );
+  const authGuard = createAuthFailureGuard(rateFromEnv(process.env.HRVST_RATE_AUTH_FAILS, 30));
+  const allow = createRateLimiter(rateFromEnv(process.env.HRVST_RATE_READS, 300), rateFromEnv(process.env.HRVST_RATE_WRITES, 60));
   const allowExport = createRateLimiter(EXPORTS_PER_MINUTE, 0);
   const server = createServer((req, res) => {
     // Nothing may escape the handler: an unhandled rejection stops the whole process for everyone.
@@ -685,11 +773,11 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = checkReturnUrl(String((typeof body.returnUrl === "string" ? body.returnUrl.trim() : body.returnUrl) || process.env.HRVST_RETURN_URL || ""));
+          const returnUrl = checkReturnUrl(billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL));
           if (action === "checkout") {
-            const planId = String(body.planId ?? "");
+            const planId = text(body, "planId");
             if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, orgNameOf(body.orgName)));
-            return json(res, 200, { status: "checkout", ...(await revenue.checkout(cidToken, planId, returnUrl)) });
+            return json(res, 200, { status: "checkout", url: (await revenue.checkout(cidToken, planId, returnUrl)).url });
           }
           if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));
         }
@@ -708,6 +796,13 @@ export function createHrvstServer(
         res.setHeader("content-disposition", 'attachment; filename="hrvst-export.json"');
         return json(res, 200, store.exportFor(owner));
       }
+      // Your credit statement as a spreadsheet: every earning, purchase, hold and refund, with the balance.
+      if (resource === "me" && id === "statement.csv" && !action && req.method === "GET") {
+        const owner = ownerFor(who, url.searchParams.get("owner") ?? undefined);
+        if (!owner) throw new HrvstError("owner is required");
+        const range = { from: dayBound(url.searchParams, "from"), to: dayBound(url.searchParams, "to") };
+        return csvFile(res, "hrvst-statement.csv", statementCsv(store.ledgerFor(owner), range));
+      }
       if (resource === "me" && id === "erase" && !action && req.method === "POST") {
         const body = await readBody(req);
         if (body.confirm !== "erase") throw new HrvstError('send { "confirm": "erase" } to erase your data');
@@ -723,9 +818,11 @@ export function createHrvstServer(
       // The market: listed packets without owner or observation. Licensees collect at /v1/grants/:id.
       if (resource === "market" && req.method === "GET" && !id) {
         const { offset, limit } = pageOf(url.searchParams);
-        const page = store.marketPage(marketFilter(url.searchParams), offset, limit);
-        res.setHeader("x-total-count", String(page.total));
-        return json(res, 200, page.listings);
+        // No limit or offset: the whole list, as before. With either, one page and the total in x-total-count.
+        if (offset === undefined && limit === undefined) return json(res, 200, store.market(marketFilter(url.searchParams)));
+        const found = store.marketPage(marketFilter(url.searchParams), offset ?? 0, limit);
+        res.setHeader("x-total-count", String(found.total));
+        return json(res, 200, found.listings);
       }
       // Checklist summaries over a market search (same query parameters; category required).
       if (resource === "summaries" && !id && req.method === "GET") return json(res, 200, store.summaryOffer(marketFilter(url.searchParams), actor));
@@ -737,25 +834,22 @@ export function createHrvstServer(
       if (resource === "checklists" && req.method === "GET" && !id) return json(res, 200, CHECKLISTS);
       // A person gets the last walk (redone whenever a packet is made or erased); a service walks afresh.
       if (resource === "proof" && !id && req.method === "GET") return json(res, 200, who.kind === "service" ? store.verifyChain() : store.chainReport());
+      if (resource === "books" && !id && req.method === "GET") {
+        serviceOnly(who);
+        return json(res, 200, store.checkBooks());
+      }
       // Everything this person licensed, as a spreadsheet. A service names the licensee with ?licensee=.
       if (resource === "grants" && id === "export.csv" && !action && req.method === "GET") {
         const licensee = ownerFor(who, url.searchParams.get("licensee") ?? undefined);
         if (!licensee) throw new HrvstError("licensee is required");
-        const csv = purchasesCsv(store.purchasesFor(licensee));
-        res.writeHead(200, {
-          ...API_HEADERS,
-          "content-type": "text/csv; charset=utf-8",
-          "content-disposition": 'attachment; filename="hrvst-purchases.csv"',
-        });
-        // A byte-order mark so spreadsheet programs read Cyrillic text as UTF-8.
-        return res.end(`﻿${csv}`);
+        return csvFile(res, "hrvst-purchases.csv", purchasesCsv(store.purchasesFor(licensee)));
       }
       if (resource === "grants" && id && !action && req.method === "GET") return json(res, 200, store.delivery(id, actor));
       if (resource === "grants" && id && action === "photo" && req.method === "GET") return image(res, store.photoOfGrant(id, actor));
       if (resource === "grants" && id && action === "ask-follow-up" && req.method === "POST") return await saved(200, store.askFollowUp(id, actor));
       if (resource === "packets" && id && action === "remind" && req.method === "POST") {
         const body = await readBody(req);
-        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : Number(body.days);
+        const days = body.days === null || body.days === undefined || body.days === "" || body.days === 0 ? null : numberFrom(body.days);
         return await saved(200, store.remindMe(id, days, actor));
       }
 
@@ -795,8 +889,8 @@ export function createHrvstServer(
             if (r.area !== undefined) throw new HrvstError("an import cannot carry an area");
             const tags = typeof r.tags === "string" ? r.tags.replace(/;/g, ",") : r.tags;
             return {
-              note: String(r.note ?? ""),
-              placeLabel: String(r.placeLabel ?? ""),
+              note: text(r, "note"),
+              placeLabel: text(r, "placeLabel"),
               placeClass: place(r.placeClass ?? "street"),
               mediaKind: "note" as const,
               ...captureDetails({ ...r, tags }),
@@ -920,7 +1014,7 @@ export function createHrvstServer(
         if (!action && req.method === "GET") return json(res, 200, store.usage.cohortsAvailable(Number.isInteger(days) && days >= 1 && days <= USAGE_RETENTION_DAYS ? days : 14));
         if (action && parts[4] === "buy" && req.method === "POST") {
           const body = await readBody(req);
-          const buyDays = body.days === undefined ? 14 : Number(body.days);
+          const buyDays = body.days === undefined ? 14 : numberFrom(body.days);
           return await saved(201, store.buyCohort(checkApp(action), ownerFor(who, body.buyer), buyDays));
         }
         throw new HrvstError("not found", 404);
@@ -996,7 +1090,7 @@ export function createHrvstServer(
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);
-          const days = body.days === undefined ? 14 : Number(body.days);
+          const days = body.days === undefined ? 14 : numberFrom(body.days);
           if (!Number.isInteger(days) || days < 1 || days > USAGE_RETENTION_DAYS) throw new HrvstError(`days must be 1 to ${USAGE_RETENTION_DAYS}`);
           return await saved(201, store.packageUsage(actor, checkApp(body.app), days));
         }
@@ -1007,8 +1101,8 @@ export function createHrvstServer(
         const body = await readBody(req);
         const { capture, created } = store.submitCapture({
           owner: ownerFor(who, body.owner),
-          note: String(body.note ?? ""),
-          placeLabel: String(body.placeLabel ?? ""),
+          note: text(body, "note"),
+          placeLabel: text(body, "placeLabel"),
           placeClass: place(body.placeClass),
           mediaKind: body.mediaKind === "note" ? "note" : "glasses",
           ...captureDetails(body),
@@ -1028,7 +1122,7 @@ export function createHrvstServer(
       // A later look at one of the person's own packets: what changed, and what they see now.
       if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
         const body = await readBody(req);
-        const capture = store.followUp(id, { note: String(body.note ?? ""), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
+        const capture = store.followUp(id, { note: text(body, "note"), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
         return await saved(201, capture);
       }
 
@@ -1038,7 +1132,7 @@ export function createHrvstServer(
         if (decision !== "keep" && decision !== "list" && decision !== "delete") {
           throw new HrvstError("action must be keep, list, or delete");
         }
-        const price = body.priceCredits === undefined ? undefined : Number(body.priceCredits);
+        const price = body.priceCredits === undefined ? undefined : numberFrom(body.priceCredits);
         return await saved(200, store.decide(id, decision, price, actor));
       }
 
@@ -1053,29 +1147,48 @@ export function createHrvstServer(
 
       if (resource === "missions" && req.method === "POST" && !id) {
         const body = await readBody(req);
-        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : Number(body.copies);
+        const copies = body.copies === undefined || body.copies === null || body.copies === "" ? 1 : numberFrom(body.copies);
         const input = {
           buyer: ownerFor(who, body.buyer),
-          title: String(body.title ?? ""),
-          brief: String(body.brief ?? ""),
-          rewardCredits: Number(body.rewardCredits),
+          title: text(body, "title"),
+          brief: text(body, "brief"),
+          rewardCredits: numberFrom(body.rewardCredits),
           placeClass: place(body.placeClass),
-          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : Number(body.deadlineDays),
+          deadlineDays: body.deadlineDays === undefined || body.deadlineDays === null || body.deadlineDays === "" ? undefined : numberFrom(body.deadlineDays),
           questions: body.questions,
           ...(body.area && typeof body.area === "object" ? { area: body.area as { lat: unknown; lon: unknown } } : {}),
-          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: Number(body.withinKm) }),
+          ...(body.withinKm === undefined || body.withinKm === null || body.withinKm === "" ? {} : { withinKm: numberFrom(body.withinKm) }),
         };
         const blank = (v: unknown) => v === undefined || v === null || v === "";
+        // With clientRef, the same request sent again (a reply lost on the way back) gets what was posted
+        // the first time, with 200, and nothing is escrowed twice.
+        const clientRef = blank(body.clientRef) ? undefined : text(body, "clientRef");
+        if (clientRef !== undefined && !MISSION_REF.test(clientRef)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+        const reply = (status: number, first: Mission) => {
+          if (first.series) {
+            return saved(status, { recurrence: store.recurrences.get(first.series.id), mission: store.missionFor(first, actor) });
+          }
+          if (first.batch) {
+            const missions = [...store.missions.values()].filter((m) => m.batch?.id === first.batch!.id).sort((a, b) => a.batch!.index - b.batch!.index);
+            return saved(status, { batch: first.batch.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+          }
+          return saved(status, store.missionFor(first, actor));
+        };
+        const earlier = clientRef === undefined ? undefined : store.missionPostedWith(input.buyer.trim(), clientRef);
+        if (earlier) return await reply(200, earlier);
+        let first: Mission;
         // A repeating mission comes back as { recurrence, mission }: the first occurrence is posted now.
         if (!blank(body.everyDays) || !blank(body.times)) {
           if (copies !== 1) throw new HrvstError("a mission can repeat or have several copies, not both");
-          const { recurrence, mission } = store.postRecurring(input, Number(body.everyDays), Number(body.times));
-          return await saved(201, { recurrence, mission: store.missionFor(mission, actor) });
+          first = store.postRecurring(input, numberFrom(body.everyDays), numberFrom(body.times)).mission;
+        } else if (copies === 1) {
+          first = store.postMission(input);
+        } else {
+          // Several copies come back as { batch, missions }; one stays the mission itself, as before.
+          first = store.postMissionBatch(input, copies)[0]!;
         }
-        // Several copies come back as { batch, missions }; one stays the mission itself, as before.
-        if (copies === 1) return await saved(201, store.missionFor(store.postMission(input), actor));
-        const missions = store.postMissionBatch(input, copies);
-        return await saved(201, { batch: missions[0]!.batch!.id, missions: missions.map((m) => store.missionFor(m, actor)) });
+        if (clientRef !== undefined) store.tagMissionRef(first, clientRef);
+        return await reply(201, first);
       }
 
       if (resource === "recurrences" && id && action === "stop" && req.method === "POST") return await saved(200, store.stopRecurring(id, actor));
@@ -1085,7 +1198,7 @@ export function createHrvstServer(
       if (resource === "missions" && id && req.method === "POST") {
         const body = await readBody(req);
         if (action === "claim") return await saved(200, store.missionFor(store.claimMission(id, ownerFor(who, body.owner)), actor));
-        if (action === "submit") return await saved(200, store.missionFor(store.submitMission(id, String(body.packetId ?? ""), actor, body.answers), actor));
+        if (action === "submit") return await saved(200, store.missionFor(store.submitMission(id, text(body, "packetId"), actor, body.answers), actor));
         if (action === "accept") return await saved(200, store.missionFor(store.acceptMission(id, actor), actor));
         if (action === "cancel") return await saved(200, store.missionFor(store.cancelMission(id, actor), actor));
         if (action === "release") return await saved(200, store.missionFor(store.releaseMission(id, actor), actor));
@@ -1103,7 +1216,7 @@ export function createHrvstServer(
       if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const scoreId = body.architectScoreId === undefined ? undefined : String(body.architectScoreId);
+        const scoreId = body.architectScoreId === undefined ? undefined : text(body, "architectScoreId");
         return await saved(200, store.markDelivered(id, scoreId));
       }
 
@@ -1136,8 +1249,10 @@ export function createHrvstServer(
       if (resource === "credits" && !id && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const balance = store.topUp(String(body.account ?? ""), Number(body.credits), String(body.reason ?? ""));
-        return await saved(200, { account: String(body.account).trim(), balance });
+        const ref = body.ref === undefined || body.ref === null || body.ref === "" ? undefined : text(body, "ref");
+        const duplicate = ref !== undefined && store.topUpSeen(text(body, "account"), ref);
+        const balance = store.topUp(text(body, "account"), numberFrom(body.credits), text(body, "reason"), ref);
+        return await saved(200, { account: text(body, "account").trim(), balance, ...(duplicate ? { duplicate: true } : {}) });
       }
 
       throw new HrvstError("not found", 404);
@@ -1151,6 +1266,12 @@ export function createHrvstServer(
       json(res, 500, { error: "internal error" });
     }
   }
+  // A closed server stops its background work, so a host (or a test) that closes it leaves nothing running.
+  server.on("close", () => {
+    clearInterval(sweeper);
+    clearInterval(pruner);
+    if (backupTimer) clearInterval(backupTimer);
+  });
   // A client that is slow to send its headers or body does not hold a connection for minutes.
   server.headersTimeout = 20_000;
   server.requestTimeout = 60_000;
@@ -1214,16 +1335,18 @@ export function startupTokenCheck(env: NodeJS.ProcessEnv = process.env): Startup
 
 const self = process.argv[1] ?? "";
 if (self.endsWith("server.ts") || self.endsWith("server.js")) {
+  // A broken settings.json, a bad flag or an unwritable settings path prints its message, not a stack trace.
   const file = settingsPath();
-  const settings = loadSettings(file);
+  let settings: HrvstSettings;
   let saved = false;
   try {
+    settings = loadSettings(file);
     saved = applyGeoRoutingFlag(process.argv.slice(2), settings);
+    if (saved) saveSettings(settings, file);
   } catch (error) {
-    console.error(error instanceof Error ? error.message : "invalid geo-routing flag");
+    console.error(`HRVST: ${error instanceof Error ? error.message : "could not read the settings"}`);
     process.exit(1);
   }
-  if (saved) saveSettings(settings, file);
   console.log(formatGeoSwitch(settings, process.env, saved));
   const startup = startupTokenCheck(process.env);
   let port = 7340;
@@ -1247,7 +1370,15 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   if (startup.warn) console.warn(`HRVST warning: ${startup.warn}`);
   const storage = startupStorageWarning(process.env);
   if (storage) console.warn(`HRVST warning: ${storage}`);
-  const server = createHrvstServer(undefined, undefined, undefined, { accessLog: accessLogEnabled() ? (line) => console.log(line) : null });
+  // Geo routing switched on with its data missing or unreadable stops here with the message
+  // (for example "run npm run geo:fetch"), not a stack trace.
+  let server: ReturnType<typeof createHrvstServer>;
+  try {
+    server = createHrvstServer(undefined, undefined, undefined, { accessLog: accessLogEnabled() ? (line) => console.log(line) : null });
+  } catch (error) {
+    console.error(`HRVST: ${error instanceof Error ? error.message : "could not start"}`);
+    process.exit(1);
+  }
   // One backup at start, before anything changes the data file.
   const backups = backupSchedule(process.env);
   const dataFile = getBackend().file;
@@ -1265,15 +1396,22 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   // Stop taking requests, write the store one last time, then exit.
   const stop = (signal: string) => {
     console.log(`HRVST stopping (${signal})`);
-    server.close();
-    // Idle keep-alive connections would otherwise hold the process until the timer below.
+    const finalSave = () => {
+      try {
+        getBackend().save();
+      } catch (error) {
+        console.error("HRVST final save failed:", error);
+        process.exitCode = 1;
+      }
+    };
+    // Save now, and once more after requests already under way have finished, so a change
+    // that lands during shutdown is not lost.
+    finalSave();
+    server.close(() => {
+      finalSave();
+      process.exit();
+    });
     server.closeIdleConnections();
-    try {
-      getBackend().save();
-    } catch (error) {
-      console.error("HRVST final save failed:", error);
-      process.exitCode = 1;
-    }
     setTimeout(() => process.exit(), 2_000).unref();
   };
   process.once("SIGTERM", () => stop("SIGTERM"));

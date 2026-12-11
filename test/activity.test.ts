@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { HrvstBackend } from "../src/domain.ts";
+import { ACTIVITY_CAP, ACTIVITY_PER_ACCOUNT, HrvstBackend, OPEN_CLAIMS_PER_PERSON, RECLAIM_WAIT_MS } from "../src/domain.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -31,8 +31,8 @@ test("a sale tells the contributor what they earned, and nobody else", () => {
 test("each mission step reaches the other side, newest first", () => {
   const s = store();
   const m = s.postMission({ buyer: "cid:buyer", title: "Ramps", brief: "", rewardCredits: 40, placeClass: "street" });
-  s.claimMission(m.id, "cid:field");
-  s.releaseMission(m.id, "cid:field");
+  s.claimMission(m.id, "cid:passer");
+  s.releaseMission(m.id, "cid:passer");
   s.claimMission(m.id, "cid:field");
   const first = packetOf(s, "cid:field", "Kerb ramp missing at the north crossing.");
   s.decide(first.id, "keep");
@@ -86,4 +86,50 @@ test("the feed survives a restart, old files load without one, and erasing clear
 
   s.eraseAccount("cid:field");
   assert.deepEqual(kinds(s, "cid:field"), []);
+});
+
+test("claiming and releasing someone's mission over and over cannot push other people's lines out", () => {
+  const s = store();
+  const p = packetOf(s, "cid:field", "Pothole by the tram stop.");
+  s.decide(p.id, "list", 30);
+  s.license(p.id, "cid:buyer");
+  const m = s.postMission({ buyer: "cid:buyer", title: "Ramps", brief: "", rewardCredits: 40, placeClass: "street" });
+  // One person must wait between giving a mission back and claiming it again, so the flood comes from many.
+  for (let i = 0; i < ACTIVITY_CAP; i++) {
+    s.claimMission(m.id, `cid:pest${i}`);
+    s.releaseMission(m.id, `cid:pest${i}`);
+  }
+  assert.deepEqual(kinds(s, "cid:field"), ["sold"], "the contributor's sale is still there");
+  assert.equal(s.activity.filter((a) => a.account === "cid:buyer").length, ACTIVITY_PER_ACCOUNT, "the flooded feed stays at its cap");
+  assert.equal(kinds(s, "cid:buyer")[0], "mission_released", "and keeps the newest lines");
+
+  // After a restart the counts are rebuilt from the saved feed, and the cap still holds.
+  const back = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  back.claimMission(m.id, "cid:pest-after");
+  assert.equal(back.activity.filter((a) => a.account === "cid:buyer").length, ACTIVITY_PER_ACCOUNT);
+  assert.deepEqual(kinds(back, "cid:field"), ["sold"]);
+});
+
+test("a person holds at most OPEN_CLAIMS_PER_PERSON claimed missions, and waits before claiming one they gave back", () => {
+  const s = store();
+  const post = (i: number) => s.postMission({ buyer: "cid:buyer", title: `Ramp ${i}`, brief: "", rewardCredits: 5, placeClass: "street" });
+  const missions = Array.from({ length: OPEN_CLAIMS_PER_PERSON + 1 }, (_, i) => post(i));
+  for (const m of missions.slice(0, OPEN_CLAIMS_PER_PERSON)) s.claimMission(m.id, "cid:hoarder");
+  const last = missions.at(-1)!;
+  assert.throws(() => s.claimMission(last.id, "cid:hoarder"), (e: Error & { status?: number }) => /already hold 10 claimed missions/.test(e.message) && e.status === 409);
+  assert.equal(s.claimMission(last.id, "cid:field").claimer, "cid:field", "someone else can still take it");
+
+  // Giving one back frees a place, but not for re-taking that same mission straight away.
+  const first = missions[0]!;
+  s.releaseMission(first.id, "cid:hoarder");
+  assert.throws(() => s.claimMission(first.id, "cid:hoarder"), (e: Error & { status?: number }) => /gave this mission back/.test(e.message) && e.status === 429);
+  assert.equal(s.claimMission(post(99).id, "cid:hoarder").claimer, "cid:hoarder", "a different mission is fine");
+  const realNow = Date.now;
+  try {
+    Date.now = () => realNow() + RECLAIM_WAIT_MS + 1000;
+    s.releaseMission(missions[1]!.id, "cid:hoarder");
+    assert.equal(s.claimMission(first.id, "cid:hoarder").claimer, "cid:hoarder", "after the wait it can be claimed again");
+  } finally {
+    Date.now = realNow;
+  }
 });

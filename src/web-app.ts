@@ -89,10 +89,12 @@ const APP_VERSION: string = (() => {
 
 export function createWebApp(config: WebAppConfig = webAppConfigFromEnv()) {
   const page = readFileSync(new URL("index.html", DIR), "utf8")
-    .replace("{{CID_CLIENT}}", escapeAttr(config.cidClient))
-    .replace("{{CID_ISSUER}}", escapeAttr(config.cidIssuer))
-    .replace("{{USAGE_ENDPOINT}}", escapeAttr(config.usageEndpoint))
-    .replace("{{APP_VERSION}}", escapeAttr(APP_VERSION));
+    // A function replacement, so a "$&", "$'" or "$`" in a configured value is inserted as text, not expanded
+    // into the matched placeholder or the rest of the page.
+    .replace("{{CID_CLIENT}}", () => escapeAttr(config.cidClient))
+    .replace("{{CID_ISSUER}}", () => escapeAttr(config.cidIssuer))
+    .replace("{{USAGE_ENDPOINT}}", () => escapeAttr(config.usageEndpoint))
+    .replace("{{APP_VERSION}}", () => escapeAttr(APP_VERSION));
   const usageOrigin = config.usageEndpoint ? new URL(config.usageEndpoint).origin : "";
   const csp = appCsp(usageOrigin);
   const pages = new Map(Object.entries(PAGES).map(([path, name]) => [path, readFileSync(new URL(name, DIR))]));

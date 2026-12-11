@@ -25,15 +25,22 @@
  */
 (() => {
   const NAME = /^[a-z][a-z0-9_.:-]{0,63}$/;
-  // The same words the HRVST server drops (src/usage.ts): whole words between underscores, and words of
-  // four letters or more anywhere in a key ("firstname", "homeaddress", "devicemodel").
+  // The same words the HRVST server drops (src/usage.ts): whole words between underscores; a number on the end
+  // ("email2") does not get a key past.
   const BLOCKED_WORDS = [
     "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
     "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
     "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+    "username", "firstname", "lastname", "fullname", "nickname", "login", "emailaddress", "phonenumber", "mobile",
+    "ipaddr", "ipaddress", "street", "city", "zip", "zipcode", "postcode", "postal", "birthday", "dob", "passport",
+    "ipv4", "ipv6", "imsi", "msisdn", "iccid", "idfa", "gaid", "ssn", "snils", "inn", "iban", "nationalid",
   ];
-  const BLOCKED_INSIDE = BLOCKED_WORDS.filter((w) => w.length >= 4);
-  const blocked = (key) => key.split("_").some((w) => BLOCKED_WORDS.includes(w)) || BLOCKED_INSIDE.some((w) => key.includes(w));
+  const blocked = (key) =>
+    key.split("_").some((w) => {
+      // The word itself, or one of the blocked words with only digits after it ("email2", "ipv42").
+      for (let end = w.length; end > 0 && (end === w.length || /\d/.test(w[end])); end--) if (BLOCKED_WORDS.includes(w.slice(0, end))) return true;
+      return false;
+    });
   const FLUSH_MS = 15_000;
   // After a failed send or record request, wait before trying again: 30 seconds, doubling after each further
   // failure in a row up to 15 minutes, with ±20% jitter so many open pages do not retry in step. A success
@@ -41,6 +48,19 @@
   const RETRY_MS = 30_000;
   const RETRY_MAX_MS = 15 * 60_000;
   const FLUSH_AT = 20;
+  // Browsers refuse a keepalive request (the one sent as the page goes away) whose body is over 64 KB,
+  // so that send takes only as many events as fit; the rest wait for the next send.
+  const KEEPALIVE_BYTES = 60_000;
+
+  /** UTF-8 length of a string, without TextEncoder. */
+  function utf8Bytes(s) {
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      n += c < 0x80 ? 1 : c < 0x800 || (c >= 0xd800 && c <= 0xdfff) ? 2 : 3;
+    }
+    return n;
+  }
 
   /** The wait after `failures` failures in a row (1 = the first failure). `random` returns 0 to 1. */
   function retryDelay(failures, random = Math.random) {
@@ -91,7 +111,17 @@
   function init(options) {
     const app = String(options.app || "");
     const endpoint = String(options.endpoint || "").replace(/\/+$/, "");
-    const token = typeof options.token === "function" ? options.token : () => null;
+    // A token() that throws (window.CumulusID not loaded yet, as in the example above) reads as signed out,
+    // so the product's own code is never broken by usage collection; sending starts once it answers.
+    const ask = typeof options.token === "function" ? options.token : () => null;
+    const token = () => {
+      try {
+        const t = ask();
+        return typeof t === "string" && t ? t : null;
+      } catch {
+        return null;
+      }
+    };
     const random = typeof options.random === "function" ? options.random : Math.random;
     let queue = [];
     let timer = null;
@@ -174,6 +204,8 @@
         keepalive: !!keepalive,
       });
       if (!res.ok) {
+        // Free the connection now rather than at garbage collection; the reply text is not used.
+        try { res.body?.cancel().catch(() => {}); } catch { /* already read or locked */ }
         const err = new Error(`HRVST ${res.status}`);
         err.status = res.status;
         throw err;
@@ -198,7 +230,13 @@
       if (!token() || !queue.length) return;
       adoptRestored();
       if (!queue.length) return;
-      const events = queue.splice(0, 100);
+      let n = Math.min(queue.length, 100);
+      if (keepalive) {
+        let size = utf8Bytes(JSON.stringify({ app, events: [] }));
+        n = 0;
+        while (n < queue.length && n < 100 && (size += utf8Bytes(JSON.stringify(queue[n])) + 1) <= KEEPALIVE_BYTES) n++;
+      }
+      const events = queue.splice(0, n);
       // Saved before sending: a page closed mid-send still has them on the next launch.
       inflight.add(events);
       persist();

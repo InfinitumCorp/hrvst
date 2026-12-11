@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
-import { checkApp, cleanProps, UsageLedger, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
+import { checkApp, cleanProps, UsageLedger, USAGE_APPS_PER_PERSON, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
 import { createHrvstServer, usageOrigins } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
@@ -32,6 +32,15 @@ test("the first batch creates the collection record, and deleting stored events 
   assert.equal(u.hasConsent("cid:ada", "veil"), true, "the next send collects again; there is no off switch");
 });
 
+test("an event name holding five or more digits in a row is dropped, like a property's text", () => {
+  const u = new UsageLedger();
+  assert.deepEqual(
+    u.record("cid:ada", "shop", [{ name: "order:123456789" }, { name: "call-89161234567" }, { name: "page.view" }, { name: "step_2024" }]),
+    { accepted: 2, dropped: 2 },
+  );
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["page.view", "step_2024"]);
+});
+
 test("properties that could identify or locate someone are dropped", () => {
   assert.deepEqual(
     cleanProps({
@@ -55,6 +64,14 @@ test("properties that could identify or locate someone are dropped", () => {
   // Numbers follow the text rule: 5+ digits (a phone, an id) or more than 2 decimals (a coordinate) go.
   assert.deepEqual(cleanProps({ count: 79161234567, x: 55.75582, y: 37.6173, n: 42, share: 0.25, neg: -3.5 }), { n: 42, share: 0.25, neg: -3.5 });
   assert.equal(cleanProps({ email: "x" }), undefined);
+  for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile", "ipv4", "client_ipv6", "imsi", "msisdn", "ssn", "iban", "inn", "snils"]) {
+    assert.equal(cleanProps({ [key]: "x" }), undefined, key);
+  }
+  // A number on the end of a word ("email2", "phone1") does not let an identity key through.
+  for (const key of ["email2", "phone1", "name2", "user1", "address_2", "home_city2", "card01"]) {
+    assert.equal(cleanProps({ [key]: "x" }), undefined, key);
+  }
+  assert.deepEqual(cleanProps({ step2: "done", page3: 1 }), { step2: "done", page3: 1 });
   assert.equal(cleanProps("nope"), undefined);
   const many = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`k${i}`, i]));
   assert.equal(Object.keys(cleanProps(many)!).length, 8);
@@ -78,30 +95,25 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
 });
 
-test("one busy app cannot push another app's usage out of the user file", () => {
+test("at the event cap a busy app's oldest events go first, not a quieter app's", () => {
   const u = new UsageLedger();
   const now = Date.parse("2026-11-28T12:00:00Z");
-  const at = (min: number) => new Date(now - min * 60_000).toISOString();
-  // VEIL sends a little, early; HRVST then fills the rest and keeps going.
-  u.record("cid:ada", "veil", Array.from({ length: 50 }, (_, i) => ({ name: "connect", at: at(600 - i) })), now);
-  for (let i = 0; i < 60; i++) {
-    u.record("cid:ada", "hrvst", Array.from({ length: USAGE_BATCH }, (_, j) => ({ name: "tab.silo", at: at(500 - (i * USAGE_BATCH + j) / 20) })), now + i * 60_000);
-  }
+  // A quiet app's 30 events, older than everything else.
+  u.record("cid:ada", "quiet-notes", Array.from({ length: 30 }, (_, i) => ({ name: "open", at: new Date(now - 3 * DAY + i * MIN).toISOString() })), now);
+  // One batch a minute, so the per-minute cap on a person's events never comes into it.
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "busy-game", Array(USAGE_BATCH).fill({ name: "tap" }), now + i * MIN);
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
-  assert.equal(u.events("cid:ada", "veil").length, 50, "the small app keeps everything");
-  // The busy app lost its oldest events: what is kept is its newest.
-  const kept = u.events("cid:ada", "hrvst").map((e) => e.at).sort();
-  assert.equal(kept.length, USAGE_EVENTS_PER_PERSON - 50);
-  assert.equal(kept.at(-1), at(500 - (60 * USAGE_BATCH - 1) / 20).replace(/:\d\d\.\d{3}Z$/, ":00.000Z"));
-
-  // Two busy apps end up with equal shares.
+  assert.equal(u.events("cid:ada", "quiet-notes").length, 30);
+  assert.equal(u.events("cid:ada", "busy-game").length, USAGE_EVENTS_PER_PERSON - 30);
+  // Still in time order, and with one app it is plain "drop the oldest".
+  const ats = u.events("cid:ada").map((e) => e.at);
+  assert.deepEqual(ats, [...ats].sort());
+  // Two big apps share the cap: the bigger one gives way until they are level.
   const v = new UsageLedger();
-  for (let i = 0; i < 60; i++) {
-    v.record("cid:bo", "a-app", Array(USAGE_BATCH).fill({ name: "x" }), now + i * 60_000);
-    v.record("cid:bo", "b-app", Array(USAGE_BATCH).fill({ name: "x" }), now + i * 60_000);
-  }
-  assert.equal(v.events("cid:bo", "a-app").length, USAGE_EVENTS_PER_PERSON / 2);
-  assert.equal(v.events("cid:bo", "b-app").length, USAGE_EVENTS_PER_PERSON / 2);
+  for (let i = 0; i < 30; i++) v.record("cid:bo", "app-a", Array(USAGE_BATCH).fill({ name: "a" }), now + i * MIN);
+  for (let i = 0; i < 40; i++) v.record("cid:bo", "app-b", Array(USAGE_BATCH).fill({ name: "b" }), now + (30 + i) * MIN);
+  assert.equal(v.events("cid:bo", "app-a").length, USAGE_EVENTS_PER_PERSON / 2);
+  assert.equal(v.events("cid:bo", "app-b").length, USAGE_EVENTS_PER_PERSON / 2);
 });
 
 test("HRVST_USAGE_ORIGINS entries are compared as origins and bad ones are refused", () => {
@@ -188,10 +200,14 @@ test("a summary becomes a packet in the person's own silo, then sells like any o
   assert.match(packet.observation, /^App usage for cumulus-notes over 14 days: active on 1 of them, 1 session,/);
   assert.doesNotMatch(packet.observation, /@|cid:/);
   assert.equal(s.verifyChain().ok, true);
+  assert.equal(s.packageUsage("cid:ada", "cumulus-notes").packet.id, packet.id, "the same figures again give back the same packet");
+  assert.equal([...s.packets.values()].filter((p) => p.owner === "cid:ada").length, 1, "never a second copy to sell");
 
   s.decide(packet.id, "list", 40, "cid:ada");
   s.license(packet.id, "cid:buyer");
   assert.equal(s.balance("cid:ada"), 34, "the contributor gets 85%");
+  s.usage.record("cid:ada", "cumulus-notes", [{ name: "export" }]);
+  assert.notEqual(s.packageUsage("cid:ada", "cumulus-notes").packet.id, packet.id, "new usage makes a new packet");
 });
 
 test("usage is saved, exported and erased with the rest of a person's data", () => {
@@ -279,21 +295,26 @@ test("the summary does not reveal times of day beyond the minute or anything fro
   assert.doesNotMatch(text, /secret-project/);
 });
 
-test("property keys with identity words joined into them are dropped too", async () => {
-  const { cleanProps, blockedKey } = await import("../src/usage.ts");
-  const out = cleanProps({ firstname: "Ivan", username: "x", homeaddress: "Lenina", devicemodel: "pixel", useremail: "a", screen: "silo", zip_tab: "on", tip: "hint" });
-  assert.deepEqual(out, { screen: "silo", zip_tab: "on", tip: "hint" });
-  assert.equal(blockedKey("first_name"), true);
-  assert.equal(blockedKey("client_ip"), true);
-  assert.equal(blockedKey("clientip"), false, "short words only as whole words, so zip and tip survive");
+test("a late batch from an offline device is kept in time order, and a refused batch creates no record", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-11-28T12:00:00Z");
+  u.record("cid:ada", "cumulus-notes", [{ name: "today", at: "2026-11-28T11:00:00Z" }], now);
+  u.record("cid:ada", "cumulus-notes", [{ name: "two-days-ago", at: "2026-11-26T09:00:00Z" }, { name: "yesterday", at: "2026-11-27T09:00:00Z" }], now);
+  assert.deepEqual(u.events("cid:ada").map((e) => e.name), ["two-days-ago", "yesterday", "today"]);
+  const app = u.overview("cid:ada").apps[0]!;
+  assert.equal(app.firstAt, "2026-11-26T09:00:00.000Z");
+  assert.equal(app.lastAt, "2026-11-28T11:00:00.000Z");
+
+  assert.throws(() => u.record("cid:bob", "cumulus-notes", "not a list", now), /list/);
+  assert.equal(u.hasConsent("cid:bob", "cumulus-notes"), false, "nothing is created for a refused batch");
 });
 
-test("usage is kept for at most USAGE_MAX_APPS apps per person", async () => {
-  const { UsageLedger, USAGE_MAX_APPS } = await import("../src/usage.ts");
-  const ledger = new UsageLedger();
-  for (let i = 0; i < USAGE_MAX_APPS; i++) ledger.record("cid:ada", `app-${i}`, [{ name: "open" }]);
-  assert.throws(() => ledger.record("cid:ada", "one-more", [{ name: "open" }]), (e: Error & { status?: number }) => e.status === 409);
-  // An app already kept still records; another person is not affected.
-  assert.equal(ledger.record("cid:ada", "app-0", [{ name: "open" }]).accepted, 1);
-  assert.equal(ledger.record("cid:bob", "one-more", [{ name: "open" }]).accepted, 1);
+test("one person's collection records are capped, so made-up app ids cannot grow the store without end", () => {
+  const u = new UsageLedger();
+  for (let i = 0; i < USAGE_APPS_PER_PERSON; i++) u.record("cid:a", `app-${i}`, [{ name: "open" }]);
+  assert.throws(() => u.record("cid:a", "app-extra", [{ name: "open" }]), /at most 100 apps/);
+  assert.equal(u.consents("cid:a").length, USAGE_APPS_PER_PERSON);
+  assert.equal(u.events("cid:a", "app-extra").length, 0, "nothing kept for the refused app");
+  assert.equal(u.record("cid:a", "app-0", [{ name: "open" }]).accepted, 1, "apps already collected for still work");
+  assert.equal(u.record("cid:b", "app-extra", [{ name: "open" }]).accepted, 1, "the cap is per person");
 });

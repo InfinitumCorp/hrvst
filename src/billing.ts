@@ -117,6 +117,16 @@ export function checkRevenueUrl(raw: string): string {
   return checkSecureBase(raw, "REVENUE_URL");
 }
 
+function isPlan(p: unknown): p is Plan {
+  if (!p || typeof p !== "object") return false;
+  const plan = p as Record<string, unknown>;
+  return typeof plan.id === "string" && typeof plan.product === "string" && typeof plan.name === "string" &&
+    ["self_serve", "sales_assisted", "contract"].includes(plan.channel as string) &&
+    Number.isSafeInteger(plan.priceCents) && (plan.priceCents as number) >= 0 &&
+    (plan.interval === "month" || plan.interval === "year") &&
+    (plan.features === undefined || (Array.isArray(plan.features) && plan.features.every((f) => typeof f === "string")));
+}
+
 export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
   const root = checkRevenueUrl(base);
   async function call<T>(path: string, token: string | null, body?: Record<string, unknown>): Promise<T> {
@@ -135,38 +145,60 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
     } catch {
       throw new RevenueError("billing is unreachable right now", 502);
     }
-    // Anything but a JSON object (null, a list, a number) is treated as an empty answer, never a crash.
+    // A body that is not a JSON object (null, a list, a bare string) is read as empty, so it cannot crash HRVST.
     const parsed: unknown = await res.json().catch(() => ({}));
-    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as { error?: { message?: string; code?: string } | string };
+    const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as {
+      error?: { message?: unknown; code?: unknown } | string;
+    };
     if (!res.ok) {
-      const err = typeof data.error === "object" ? data.error : { message: data.error };
+      const err = data.error && typeof data.error === "object" ? data.error : { message: data.error };
+      const message = typeof err.message === "string" && err.message ? err.message.slice(0, 300) : `billing request failed (${res.status})`;
+      // Only a client error passes through as is; anything else (a redirect, an odd code, an outage) is a 502.
       // HRVST already accepted the person's sign-in; a 401 from the Worker is the Worker's problem, and passing
       // it on would make a product end the session.
-      const status = res.status >= 500 || res.status === 401 ? 502 : res.status;
-      throw new RevenueError(err?.message || `billing request failed (${res.status})`, status, err?.code);
+      const status = res.status >= 400 && res.status < 500 && res.status !== 401 ? res.status : 502;
+      throw new RevenueError(message, status, typeof err.code === "string" ? err.code : undefined);
     }
     return data as T;
+  }
+  /**
+   * Checkout and the portal must answer with a web address to open; anything else is the Worker's fault, not the person's.
+   * The parsed, canonical form is handed on, never the raw text, so a tab, newline or backslash in the reply cannot make
+   * the browser open something other than the http(s) address checked here.
+   */
+  async function link(path: string, token: string, body: Record<string, unknown>): Promise<{ url: string }> {
+    const { url } = await call<{ url?: unknown }>(path, token, body);
+    let parsed: URL | undefined;
+    try {
+      parsed = typeof url === "string" ? new URL(url) : undefined;
+    } catch {
+      parsed = undefined;
+    }
+    if (!parsed || !["https:", "http:"].includes(parsed.protocol)) throw new RevenueError("billing did not return a page to open", 502);
+    return { url: parsed.href };
   }
   return {
     base: root,
     async catalog() {
       const c = await call<{ plans?: Plan[] }>("/v1/catalog", null);
-      return Array.isArray(c.plans) ? c.plans : [];
+      // Only well-formed plans are shown: a damaged entry from the Worker is left out instead of breaking the whole card.
+      return (Array.isArray(c.plans) ? c.plans : []).filter(isPlan);
     },
     async entitlement(token) {
       const e = await call<{ products?: Entitlement[] }>("/v1/me/entitlements", token);
-      return (Array.isArray(e.products) ? e.products : []).find((p) => p && p.product === PRODUCT) ?? null;
+      const found = (Array.isArray(e.products) ? e.products : []).find((p) => p && typeof p === "object" && p.product === PRODUCT);
+      return found && typeof found.plan === "string" && typeof found.status === "string" ? found : null;
     },
     checkout: (token, planId, returnUrl, quantity) =>
-      call<{ url: string }>("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),
-    portal: (token, returnUrl) => call<{ url: string }>("/v1/billing/portal", token, { returnUrl }),
+      link("/v1/subscriptions/checkout", token, { planId, returnUrl, ...(quantity ? { quantity } : {}) }),
+    portal: (token, returnUrl) => link("/v1/billing/portal", token, { returnUrl }),
     becomeBusiness: (token, name) => call<unknown>("/v1/me/org", token, { kind: "business", ...(name ? { name } : {}) }),
   };
 }
 
-/** True unless this deployment turned billing off (MIL and defense editions). */
+/** True unless this deployment turned billing off (MIL and defense editions). Spaces around the value ("off " from a .env or shell) still turn it off. */
 export function billingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env.HRVST_BILLING ?? "").toLowerCase() !== "off";
+  return (env.HRVST_BILLING ?? "").trim().toLowerCase() !== "off";
 }
 
 /** Buyer Access: switch to a business org, then try Checkout. Before approval this is a pending answer, not an error. */

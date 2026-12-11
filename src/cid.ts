@@ -21,9 +21,9 @@ export function checkSecureBase(raw: string, name: string): string {
   if (u.username || u.password) throw new Error(`${name} must not contain a user name or password`);
   return u.origin + u.pathname.replace(/\/+$/, "");
 }
-/** A token the issuer turned down is not asked about again for this long. */
-const REJECT_MS = 30_000;
 const MAX_CACHE = 1000;
+/** A token the issuer turned down (401/403) is not asked about again for this long. */
+const REJECT_MS = 15_000;
 
 export interface CidProfile {
   cid: string;
@@ -34,12 +34,13 @@ export interface CidProfile {
 }
 
 /**
- * The issuer could not answer (unreachable, timed out, a server error or a reply without a CID). Not the
- * token's fault: the caller should hear "try again", not "sign in again".
+ * The issuer could not give an answer (unreachable, timed out, busy, a 5xx, or a reply that is not JSON).
+ * It says nothing about the token, so the caller is told to try again (503), not to sign in again (401):
+ * a 401 makes the app sign the person out, and an issuer blip must not sign everyone out.
  */
 export class CidUnavailableError extends Error {
-  constructor(reason: string) {
-    super(`Cumulus ID could not be reached (${reason})`);
+  constructor() {
+    super("Cumulus ID could not be reached");
     this.name = "CidUnavailableError";
   }
 }
@@ -49,31 +50,42 @@ export type CidVerifier = ((token: string) => Promise<CidProfile | null>) & { kn
 
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-/** A small cache whose oldest entry goes first once it is full. */
-function boundedCache<V>(max: number) {
-  const map = new Map<string, { value: V; until: number }>();
-  return {
-    get(key: string): V | undefined {
-      const hit = map.get(key);
-      if (!hit) return undefined;
-      if (hit.until > Date.now()) return hit.value;
-      map.delete(key);
-      return undefined;
-    },
-    set(key: string, value: V, ms: number) {
-      map.delete(key);
-      if (map.size >= max) map.delete(map.keys().next().value!);
-      map.set(key, { value, until: Date.now() + ms });
-    },
-  };
-}
-
-export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch): CidVerifier {
+export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch, now: () => number = Date.now): CidVerifier {
   const base = checkSecureBase(issuer, "CID_ISSUER");
-  const accepted = boundedCache<CidProfile>(MAX_CACHE);
-  const rejected = boundedCache<true>(MAX_CACHE);
-  /** Several requests with the same token at once share one question to the issuer. */
-  const inFlight = new Map<string, Promise<CidProfile | null>>();
+  const cache = new Map<string, { profile: CidProfile | null; until: number }>();
+  // The same token arriving several times at once (a page loading in parallel) asks the issuer once.
+  const pending = new Map<string, Promise<CidProfile | null>>();
+  // When full, expired answers go first, then the least recently used: a flood of made-up tokens pushes out only
+  // the oldest entries instead of emptying the cache and sending every signed-in person back to the issuer.
+  const remember = (token: string, profile: CidProfile | null, ms: number) => {
+    cache.delete(token);
+    if (cache.size >= MAX_CACHE) {
+      const t = now();
+      for (const [key, entry] of cache) if (entry.until <= t) cache.delete(key);
+      while (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
+    }
+    cache.set(token, { profile, until: now() + ms });
+  };
+  /** The profile behind a Cumulus ID token, or null when the issuer does not accept it; CidUnavailableError when it cannot say. */
+  const verify: CidVerifier = function verify(token: string): Promise<CidProfile | null> {
+    if (!token || token.length > 8000) return Promise.resolve(null);
+    const hit = cache.get(token);
+    if (hit && hit.until > now()) {
+      // Used again: it moves to the newest end, so people who keep using HRVST are the last pushed out.
+      cache.delete(token);
+      cache.set(token, hit);
+      return Promise.resolve(hit.profile);
+    }
+    const inFlight = pending.get(token);
+    if (inFlight) return inFlight;
+    const asked = ask(token).finally(() => pending.delete(token));
+    pending.set(token, asked);
+    return asked;
+  };
+  verify.known = (token: string) => {
+    const hit = cache.get(token);
+    return !!hit && hit.profile !== null && hit.until > now();
+  };
 
   async function ask(token: string): Promise<CidProfile | null> {
     let res: Response;
@@ -83,39 +95,33 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
-      // The issuer could not be reached: not the token's fault, so it is not remembered as rejected.
-      throw new CidUnavailableError("no answer");
+      throw new CidUnavailableError();
     }
-    if (res.status === 401 || res.status === 403) {
-      rejected.set(token, true, REJECT_MS);
+    if (!res.ok) {
+      // The reply's body is not read: cancel it so the connection is freed now, not at garbage collection.
+      await res.body?.cancel().catch(() => {});
+      // A clear "no" is remembered briefly so a bad token cannot make every request call the issuer;
+      // an issuer outage (5xx, busy) is not, so people get back in as soon as it recovers.
+      if (res.status === 401 || res.status === 403) remember(token, null, REJECT_MS);
+      // A 404/405 means the address has no userinfo endpoint (a mirror set up wrong, a proxy page), not that the token is bad.
+      if (res.status >= 500 || res.status === 404 || res.status === 405 || res.status === 408 || res.status === 429) throw new CidUnavailableError();
       return null;
     }
-    if (res.status >= 500 || res.status === 429) throw new CidUnavailableError(`status ${res.status}`);
-    // Any other refusal (a malformed token) is the token's.
-    if (!res.ok) return null;
-    const body = (await res.json().catch(() => null)) as (Partial<CidProfile> & { email_verified?: unknown }) | null;
-    if (!body || typeof body.cid !== "string" || !body.cid) throw new CidUnavailableError("a reply without a CID");
-    const profile: CidProfile = { cid: body.cid, username: body.username, email: body.email, ...(body.email_verified === true ? { emailVerified: true } : {}) };
-    accepted.set(token, profile, CACHE_MS);
+    let body: (Partial<CidProfile> & { email_verified?: unknown }) | null;
+    try {
+      body = (await res.json()) as (Partial<CidProfile> & { email_verified?: unknown }) | null;
+    } catch {
+      // A page that is not JSON (a broken mirror, a captive portal) says nothing about the token.
+      throw new CidUnavailableError();
+    }
+    if (!body || typeof body !== "object" || typeof body.cid !== "string" || !body.cid) return null;
+    // Only text is taken from the issuer's answer, so an odd username or email cannot reach the rest of HRVST as an object.
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const profile: CidProfile = { cid: body.cid, username: text(body.username), email: text(body.email), ...(body.email_verified === true ? { emailVerified: true } : {}) };
+    remember(token, profile, CACHE_MS);
     return profile;
   }
 
-  /**
-   * The profile behind a Cumulus ID token, or null when the issuer does not accept it. Throws
-   * CidUnavailableError when the issuer cannot say.
-   */
-  const verify: CidVerifier = async function verify(token: string): Promise<CidProfile | null> {
-    if (!token || token.length > 8000) return null;
-    const hit = accepted.get(token);
-    if (hit) return hit;
-    if (rejected.get(token)) return null;
-    const pending = inFlight.get(token);
-    if (pending) return pending;
-    const asking = ask(token).finally(() => inFlight.delete(token));
-    inFlight.set(token, asking);
-    return asking;
-  };
-  verify.known = (token: string) => accepted.get(token) !== undefined;
   return verify;
 }
 

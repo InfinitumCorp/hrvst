@@ -44,7 +44,7 @@ test("over HTTP the market answers in pages with the total in x-total-count", as
   const mine = new Set(listMany(store, MARKET_PAGE + 5));
   await withServer(async (base) => {
     const get = (q: string) => fetch(`${base}/v1/market?q=pager${q}`, { headers: { authorization: "Bearer svc" } });
-    const first = await get("");
+    const first = await get(`&limit=${MARKET_PAGE}`);
     assert.equal(first.status, 200);
     assert.equal(Number(first.headers.get("x-total-count")), MARKET_PAGE + 5);
     const one = (await first.json()) as Array<{ id: string }>;

@@ -9,12 +9,12 @@ function keptPacket(store: HrvstBackend, owner: string, note = "Pothole at the c
   return packet!;
 }
 
-test("a capture is refined once: a second refine is refused and makes no second packet", () => {
+test("a capture is refined once: refining again hands back the packet already made, never a second one", () => {
   const store = new HrvstBackend();
   const cap = store.capture({ owner: "cid:a", note: "Broken bench by the fountain.", placeLabel: "Park", placeClass: "street" });
-  store.refine(cap.id);
+  const first = store.refine(cap.id);
   assert.equal(store.packets.size, 1);
-  assert.throws(() => store.refine(cap.id), (e: Error & { status?: number }) => e.status === 409 && /already refined/.test(e.message));
+  assert.equal(store.refine(cap.id).packet?.id, first.packet?.id);
   assert.equal(store.packets.size, 1);
   assert.equal(store.verifyChain().ok, true);
 });
@@ -23,8 +23,9 @@ test("an excluded capture can still be refined once the owner opts in, and only 
   const store = new HrvstBackend();
   const cap = store.capture({ owner: "cid:a", note: "Damp patch on the ceiling.", placeLabel: "Flat", placeClass: "home_interior" });
   assert.equal(store.refine(cap.id).packet, undefined);
-  assert.ok(store.refine(cap.id, true).packet);
-  assert.throws(() => store.refine(cap.id, true), /already refined/);
+  const refined = store.refine(cap.id, true);
+  assert.ok(refined.packet);
+  assert.equal(store.refine(cap.id, true).packet?.id, refined.packet.id);
   assert.equal(store.packets.size, 1);
 });
 
@@ -38,7 +39,7 @@ test("a refused listing leaves the packet's price as it was", () => {
   assert.equal(packet!.status, "draft");
 });
 
-test("deleting a packet that was sent to a mission reopens the mission; the buyer cannot pay for an erased observation", () => {
+test("deleting a packet that was sent to a mission: the buyer cannot pay for an erased observation", () => {
   const store = new HrvstBackend();
   store.credit("cid:buyer", 100, "top up");
   const mission = store.postMission({ buyer: "cid:buyer", title: "Potholes", brief: "", rewardCredits: 100, placeClass: "street" });
@@ -46,13 +47,9 @@ test("deleting a packet that was sent to a mission reopens the mission; the buye
   store.claimMission(mission.id, "cid:field");
   store.submitMission(mission.id, packet.id);
   store.decide(packet.id, "delete", undefined, "cid:field");
-  assert.equal(mission.status, "open");
-  assert.equal(mission.packetId, undefined);
-  assert.equal(mission.claimer, undefined);
-  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /no submission/);
+  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /deleted or expired/);
   assert.equal(store.balance(ESCROW), 100);
   assert.equal(store.balance("cid:field"), 0);
-  assert.ok(store.activity.some((a) => a.account === "cid:buyer" && a.kind === "mission_released"));
 });
 
 test("erasing an account also reopens missions holding one of its packets", () => {
@@ -123,13 +120,13 @@ test("purchases are collected with one walk of the proof chain, not one per lice
 });
 
 test("one person can hold at most 10 claimed missions without a submission", async () => {
-  const { MAX_OPEN_CLAIMS } = await import("../src/domain.ts");
+  const { OPEN_CLAIMS_PER_PERSON } = await import("../src/domain.ts");
   const store = new HrvstBackend();
   store.credit("cid:buyer", 1000, "top up");
-  const missions = Array.from({ length: MAX_OPEN_CLAIMS + 1 }, (_, i) =>
+  const missions = Array.from({ length: OPEN_CLAIMS_PER_PERSON + 1 }, (_, i) =>
     store.postMission({ buyer: "cid:buyer", title: `Shelf ${i}`, brief: "", rewardCredits: 10, placeClass: "retail" }));
-  for (const m of missions.slice(0, MAX_OPEN_CLAIMS)) store.claimMission(m.id, "cid:hog");
-  const last = missions[MAX_OPEN_CLAIMS]!;
+  for (const m of missions.slice(0, OPEN_CLAIMS_PER_PERSON)) store.claimMission(m.id, "cid:hog");
+  const last = missions[OPEN_CLAIMS_PER_PERSON]!;
   assert.throws(() => store.claimMission(last.id, "cid:hog"), (e: Error & { status?: number }) => e.status === 409 && /give one back/.test(e.message));
   // Someone else can still take it.
   store.claimMission(last.id, "cid:other");
@@ -141,11 +138,11 @@ test("one person can hold at most 10 claimed missions without a submission", asy
   assert.equal(last.claimer, "cid:hog");
 });
 
-test("one person keeps at most CAPTURE_LIMIT captures; deleting frees room; the count survives a reload", async () => {
-  const { CAPTURE_LIMIT } = await import("../src/domain.ts");
+test("one person keeps at most CAPTURES_PER_PERSON captures; deleting frees room; the count survives a reload", async () => {
+  const { CAPTURES_PER_PERSON } = await import("../src/domain.ts");
   const store = new HrvstBackend();
   const ids: string[] = [];
-  for (let i = 0; i < CAPTURE_LIMIT; i++) ids.push(store.capture({ owner: "cid:busy", note: `n${i}`, placeLabel: "p", placeClass: "street" }).id);
+  for (let i = 0; i < CAPTURES_PER_PERSON; i++) ids.push(store.capture({ owner: "cid:busy", note: `n${i}`, placeLabel: "p", placeClass: "street" }).id);
   assert.throws(() => store.capture({ owner: "cid:busy", note: "one more", placeLabel: "p", placeClass: "street" }), (e: Error & { status?: number }) => e.status === 409);
   // Others are not affected.
   store.capture({ owner: "cid:calm", note: "fine", placeLabel: "p", placeClass: "street" });
@@ -201,29 +198,7 @@ test("an expired packet can still be deleted by its owner; a deleted one cannot 
   store.decide(packet.id, "delete", undefined, "cid:a");
   assert.equal(packet.observation, "");
   assert.equal(store.captures.get(packet.captureId)!.status, "deleted");
-  assert.throws(() => store.decide(packet.id, "delete", undefined, "cid:a"), (e: Error & { status?: number }) => e.status === 409 && /already deleted/.test(e.message));
-});
-
-test("a packet the buyer already holds cannot be sent to their mission, so they never pay twice for it", () => {
-  const store = new HrvstBackend();
-  store.credit("cid:buyer", 1000, "top up");
-  const packet = keptPacket(store, "cid:field");
-  store.decide(packet.id, "list", 40, "cid:field");
-  store.license(packet.id, "cid:buyer");
-  const m1 = store.postMission({ buyer: "cid:buyer", title: "Potholes", brief: "", rewardCredits: 100, placeClass: "street" });
-  store.claimMission(m1.id, "cid:field");
-  assert.throws(() => store.submitMission(m1.id, packet.id, "cid:field"), (e: Error & { status?: number }) => e.status === 409 && /already has this packet/.test(e.message));
-
-  const other = keptPacket(store, "cid:field", "Second pothole, near the bus stop.");
-  const m2 = store.postMission({ buyer: "cid:buyer", title: "More potholes", brief: "", rewardCredits: 100, placeClass: "street" });
-  store.claimMission(m2.id, "cid:field");
-  store.submitMission(m1.id, other.id, "cid:field");
-  assert.throws(() => store.submitMission(m2.id, other.id, "cid:field"), /already has this packet/);
-  // Another buyer's mission may still take the same packet.
-  store.credit("cid:other", 100, "top up");
-  const m3 = store.postMission({ buyer: "cid:other", title: "Potholes too", brief: "", rewardCredits: 100, placeClass: "street" });
-  store.claimMission(m3.id, "cid:field");
-  assert.equal(store.submitMission(m3.id, other.id, "cid:field").status, "submitted");
+  assert.throws(() => store.decide(packet.id, "delete", undefined, "cid:a"), (e: Error & { status?: number }) => e.status === 409 && /retired/.test(e.message));
 });
 
 test("deleting a packet withdraws its waiting fault report and wipes the words from one already handed over", () => {
@@ -243,13 +218,13 @@ test("deleting a packet withdraws its waiting fault report and wipes the words f
   assert.equal(store.verifyChain().ok, true);
 });
 
-test("a packet already waiting to go to Architect is not queued twice", () => {
+test("a packet already waiting to go to Architect is not queued twice (asking again returns the same fault)", () => {
   const store = new HrvstBackend();
   const p = keptPacket(store, "cid:a");
   const first = store.signalArchitect(p.id, "cid:a");
-  assert.throws(() => store.signalArchitect(p.id, "cid:a"), (e: Error & { status?: number }) => e.status === 409);
+  assert.equal(store.signalArchitect(p.id, "cid:a").id, first.id, "asking again returns the fault already waiting");
   store.markDelivered(first.id);
-  assert.ok(store.signalArchitect(p.id, "cid:a"));
+  assert.notEqual(store.signalArchitect(p.id, "cid:a").id, first.id);
 });
 
 test("a number question takes a number or numeric text, not true or a list", async () => {

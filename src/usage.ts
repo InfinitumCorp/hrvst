@@ -29,6 +29,8 @@ const QUOTA_APPS = 500;
 export const USAGE_PERSON_EVENTS_PER_MINUTE = 600;
 /** Person-and-app pairs tracked for the per-minute cap (memory only; the oldest is forgotten first). */
 const PERSON_RATE_KEYS = 10_000;
+/** A person's collection records (one per app); any app id is accepted, so this keeps the store bounded. */
+export const USAGE_APPS_PER_PERSON = 100;
 /** A summary needs at least this many events before it can become a packet. */
 export const USAGE_MIN_EVENTS = 20;
 
@@ -45,23 +47,52 @@ const MAX_PROP_TEXT = 80;
  * This filter applies to collected events and to anything later packaged for sale. It is not a
  * product deny-list. Sold Infinitum products are collected.
  */
-const BLOCKED_WORDS = new Set([
+export const BLOCKED_WORDS = new Set([
   "email", "mail", "phone", "tel", "name", "address", "addr", "ip", "lat", "lng", "lon", "latitude", "longitude",
   "geo", "location", "loc", "gps", "device", "ua", "useragent", "agent", "token", "password", "pass", "card",
   "cid", "user", "userid", "uid", "id", "account", "session", "cookie", "fingerprint", "imei", "mac", "serial",
+  // Words people often write joined up, and the rest of a postal address.
+  "username", "firstname", "lastname", "fullname", "nickname", "login", "emailaddress", "phonenumber", "mobile",
+  "ipaddr", "ipaddress", "street", "city", "zip", "zipcode", "postcode", "postal", "birthday", "dob", "passport",
+  // Network, phone-line and national or bank identifiers.
+  "ipv4", "ipv6", "imsi", "msisdn", "iccid", "idfa", "gaid", "ssn", "snils", "inn", "iban", "nationalid",
 ]);
 
-/** Blocked words long enough to look for inside a joined key ("firstname", "homeaddress", "devicemodel"). */
-const BLOCKED_INSIDE = [...BLOCKED_WORDS].filter((w) => w.length >= 4);
-
 /**
- * Whether a property key names identity or location. Keys are lower case, so words are often joined:
- * a blocked word of four letters or more is refused anywhere in the key; shorter ones (ip, id, ua, lat)
- * only as a whole word between underscores, so "zip" or "tip" are not caught by "ip". This errs toward
- * dropping a harmless key rather than keeping a personal one.
+ * Whether a property key names identity or location. Keys are lower case; each word between underscores is
+ * checked as a whole, with a number on the end allowed ("email2", "ip3"). Words people write joined up
+ * ("firstname", "emailaddress") are in the list themselves, so "mailbox" or "passes" are not caught.
  */
 export function blockedKey(key: string): boolean {
-  return key.split("_").some((word) => BLOCKED_WORDS.has(word)) || BLOCKED_INSIDE.some((w) => key.includes(w));
+  return key.split("_").some((word) => {
+    // The word itself, or one of the blocked words with only digits after it ("email2", "ipv42").
+    for (let end = word.length; end > 0 && (end === word.length || /\d/.test(word[end]!)); end--) if (BLOCKED_WORDS.has(word.slice(0, end))) return true;
+    return false;
+  });
+}
+
+/**
+ * Bring a person's events (in time order) down to the cap. The oldest events of whichever app holds the
+ * most go first, one at a time, so one busy app cannot push a quieter app's events out of the person's
+ * file (and below the minimum a summary needs). With a single app this is "drop the oldest".
+ */
+function trimToCap(events: UsageEvent[], cap: number): UsageEvent[] {
+  const counts = new Map<string, number>();
+  for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+  const drop = new Map<string, number>();
+  for (let excess = events.length - cap; excess > 0; excess--) {
+    let top = "";
+    let most = -1;
+    for (const [app, n] of counts) if (n > most) [top, most] = [app, n];
+    counts.set(top, most - 1);
+    drop.set(top, (drop.get(top) ?? 0) + 1);
+  }
+  return events.filter((e) => {
+    const left = drop.get(e.app);
+    if (!left) return true;
+    drop.set(e.app, left - 1);
+    return false;
+  });
 }
 
 export interface UsageConsent {
@@ -75,6 +106,13 @@ export interface UsageConsent {
 export const COHORT_MIN_PEOPLE = 10;
 /** Credits a buyer pays per person in a group report; 85% of it is shared among them. */
 export const COHORT_PRICE_PER_PERSON = 10;
+/**
+ * A group's size as shown to buyers: rounded down to a multiple of 5. The price is worked out from this
+ * too, so it cannot give the exact number away.
+ */
+export const cohortShownPeople = (n: number): number => Math.floor(n / 5) * 5;
+/** What a group report on `n` pooled people costs. */
+export const cohortPrice = (n: number): number => cohortShownPeople(n) * COHORT_PRICE_PER_PERSON;
 
 /** What a buyer receives: figures about the group as a whole, never about one person. */
 export interface CohortReport {
@@ -87,7 +125,11 @@ export interface CohortReport {
   medianActiveDays: number;
   medianSessions: number;
   medianSessionMinutes: number;
-  /** Share of the group (0 to 1, two decimals) that used each action; only actions COHORT_MIN_PEOPLE or more used. */
+  /**
+   * Share of the group (0 to 1, one decimal) that used each action; only actions COHORT_MIN_PEOPLE or more used.
+   * One decimal, not two: with the same exact head count behind every share, finer shares would give that
+   * count away (10 of 12 people is 0.83, 10 of 13 is 0.77) even though `people` is rounded.
+   */
   actions: Array<{ name: string; share: number }>;
 }
 
@@ -131,8 +173,8 @@ export interface UsageState {
  * A well-formed product id. Collection has no deny-list: VEIL, VEIL VPN, defense products and
  * every other sold Infinitum product are accepted. Listing and selling stay separate.
  */
-/** How many apps one person's usage is kept for; app ids are free-form, so this bounds the record. */
-export const USAGE_MAX_APPS = 50;
+/** Same limit as USAGE_APPS_PER_PERSON, kept under its earlier name. */
+export const USAGE_MAX_APPS = USAGE_APPS_PER_PERSON;
 
 /** Quota headroom for an app today: `ok` below 80 percent, `warn` from 80, `full` at 100 (new events are refused past it). */
 export type QuotaState = "ok" | "warn" | "full";
@@ -337,7 +379,7 @@ export class UsageLedger {
     const mine = this.consentsBy.get(cid) ?? new Map<string, UsageConsent>();
     const existing = mine.get(app);
     if (existing) return existing;
-    if (mine.size >= USAGE_MAX_APPS) throw new HrvstError(`usage is kept for at most ${USAGE_MAX_APPS} apps per person`, 409);
+    if (mine.size >= USAGE_APPS_PER_PERSON) throw new HrvstError(`usage is collected for at most ${USAGE_APPS_PER_PERSON} apps per person`, 409);
     const consent = { app, grantedAt: new Date(now).toISOString() };
     mine.set(app, consent);
     this.consentsBy.set(cid, mine);
@@ -367,11 +409,26 @@ export class UsageLedger {
 
   /** Apps with enough pooled people for a report right now; smaller groups are not mentioned at all. */
   cohortsAvailable(days = 14, now = Date.now()): Array<{ app: string; days: number; people: number; priceCredits: number }> {
-    const apps = new Set<string>();
-    for (const mine of this.consentsBy.values()) for (const c of mine.values()) if (c.pooled) apps.add(c.app);
-    return [...apps].sort().flatMap((app) => {
-      const n = this.pooledPeople(app, days, now).length;
-      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: Math.floor(n / 5) * 5, priceCredits: Math.floor(n / 5) * 5 * COHORT_PRICE_PER_PERSON }] : [];
+    // One pass over everyone: counting app by app read every member's events once per app, and the web app
+    // asks for this list on every load.
+    const from = now - days * DAY;
+    const counts = new Map<string, number>();
+    for (const [cid, mine] of this.consentsBy) {
+      const pooled = new Set<string>();
+      for (const c of mine.values()) if (c.pooled) pooled.add(c.app);
+      if (!pooled.size) continue;
+      for (const e of this.eventsBy.get(cid) ?? []) {
+        // Deleting from the set counts each person once per app.
+        if (pooled.has(e.app) && Date.parse(e.at) >= from) {
+          pooled.delete(e.app);
+          counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
+          if (!pooled.size) break;
+        }
+      }
+    }
+    return [...counts.keys()].sort().flatMap((app) => {
+      const n = counts.get(app)!;
+      return n >= COHORT_MIN_PEOPLE ? [{ app, days, people: cohortShownPeople(n), priceCredits: cohortPrice(n) }] : [];
     });
   }
 
@@ -403,7 +460,7 @@ export class UsageLedger {
         days,
         from: new Date(now - days * DAY).toISOString(),
         to: new Date(now).toISOString(),
-        people: Math.floor(people.length / 5) * 5,
+        people: cohortShownPeople(people.length),
         medianActiveDays: median(summaries.map((s) => s.activeDays)),
         medianSessions: median(summaries.map((s) => s.sessions)),
         medianSessionMinutes: median(summaries.map((s) => s.medianSessionMinutes)),
@@ -411,9 +468,9 @@ export class UsageLedger {
           .filter(([, n]) => n >= COHORT_MIN_PEOPLE)
           .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
           .slice(0, 12)
-          // Both counts rounded down to a multiple of 5, like `people`, so a share cannot give away the
-          // exact group size (10 of 11 would read 0.91, 10 of 12 0.83, ...).
-          .map(([name, n]) => ({ name, share: Math.round(((Math.floor(n / 5) * 5) / (Math.floor(people.length / 5) * 5)) * 100) / 100 })),
+          // Both counts rounded down to a multiple of 5, like `people`, and the share to one decimal, so
+          // it cannot give away the exact group size (10 of 11 would read 0.91, 10 of 12 0.83, ...).
+          .map(([name, n]) => ({ name, share: Math.round(((Math.floor(n / 5) * 5) / (Math.floor(people.length / 5) * 5)) * 10) / 10 })),
       },
     };
   }
@@ -456,6 +513,7 @@ export class UsageLedger {
     const events = this.eventsBy.get(cid) ?? [];
     let accepted = 0;
     let duplicates = 0;
+    let outOfOrder = false;
     const rejected: Record<string, number> = {};
     const day = new Date(now).toISOString().slice(0, 10);
     const quota = this.quotaBy.get(app)?.day === day ? this.quotaBy.get(app)! : { day, used: 0 };
@@ -465,6 +523,9 @@ export class UsageLedger {
     for (const raw of batch) {
       const item = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       if (typeof item.name !== "string" || !EVENT_NAME.test(item.name)) continue;
+      // Like a property's text: five or more digits in a row (an order, account or phone number written
+      // into the name, "order:123456789") could single a person out in a packaged packet, so it is dropped.
+      if (/\d{5,}/.test(item.name)) continue;
       if (quota.used >= this.appDailyLimit) {
         rejected.app_quota = (rejected.app_quota ?? 0) + 1;
         continue;
@@ -486,7 +547,9 @@ export class UsageLedger {
       const at = typeof item.at === "string" ? Date.parse(item.at) : Number.NaN;
       const when = Number.isFinite(at) && at >= now - 7 * DAY && at <= now + 5 * 60_000 ? at : now;
       const props = checked ? checked.props : cleanProps(item.props);
-      events.push({ app, name: item.name, at: minute(when), ...(props ? { props } : {}) });
+      const stamp = minute(when);
+      if (events.length && stamp < events[events.length - 1]!.at) outOfOrder = true;
+      events.push({ app, name: item.name, at: stamp, ...(props ? { props } : {}) });
       accepted++;
       quota.used++;
       rate.used++;
@@ -499,8 +562,11 @@ export class UsageLedger {
       if (!this.quotaBy.has(app) && this.quotaBy.size >= QUOTA_APPS) this.quotaBy.delete([...this.quotaBy.keys()][0]!);
       this.quotaBy.set(app, quota);
     }
-    if (events.length > USAGE_EVENTS_PER_PERSON) this.evict(events);
-    if (events.length) this.eventsBy.set(cid, events);
+    // Keep events in time order: a batch sent late from an offline device carries older times, and
+    // the overview's first and last times and the cap (which drops the oldest) rely on the order.
+    if (outOfOrder) events.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+    const kept = events.length > USAGE_EVENTS_PER_PERSON ? trimToCap(events, USAGE_EVENTS_PER_PERSON) : events;
+    if (kept.length) this.eventsBy.set(cid, kept);
     const stat = this.ingestBy.get(app) ?? { batches: 0, accepted: 0, dropped: 0, duplicates: 0, rejected: {} };
     stat.batches++;
     stat.accepted += accepted;
@@ -544,35 +610,6 @@ export class UsageLedger {
     return [...by].map(([app, a]) => ({ app, ...a })).sort((a, b) => a.app.localeCompare(b.app));
   }
 
-  /**
-   * Bring a person's events back to USAGE_EVENTS_PER_PERSON. The oldest events of whichever app holds
-   * the most go first, so one busy product cannot push every other product's usage out of the user file.
-   */
-  private evict(events: UsageEvent[]): void {
-    const over = events.length - USAGE_EVENTS_PER_PERSON;
-    if (over <= 0) return;
-    const counts = new Map<string, number>();
-    for (const e of events) counts.set(e.app, (counts.get(e.app) ?? 0) + 1);
-    // Take one event at a time from the largest app: `drop` says how many of each app's oldest go.
-    const drop = new Map<string, number>();
-    for (let i = 0; i < over; i++) {
-      let top = "";
-      let most = -1;
-      for (const [app, n] of counts) if (n > most || (n === most && app < top)) { top = app; most = n; }
-      counts.set(top, most - 1);
-      drop.set(top, (drop.get(top) ?? 0) + 1);
-    }
-    // Oldest by time stamp, not arrival: a late batch may carry earlier times.
-    const victims = new Set<UsageEvent>();
-    for (const [app, n] of drop) {
-      const mine = events.filter((e) => e.app === app).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
-      for (const e of mine.slice(0, n)) victims.add(e);
-    }
-    let w = 0;
-    for (const e of events) if (!victims.has(e)) events[w++] = e;
-    events.length = w;
-  }
-
   /** Bring the daily rollups up to date from the raw events. Returns how many stored days changed. */
   rollup(now = Date.now()): number {
     return rollupAll(this.daily, this.eventsBy, USAGE_RETENTION_DAYS, now);
@@ -614,6 +651,7 @@ export class UsageLedger {
 
   overview(cid: string): UsageOverview {
     const byApp = new Map<string, UsageEvent[]>();
+    // Appended in place: copying the list for every event made a person's overview quadratic in their events.
     for (const e of this.events(cid)) {
       const list = byApp.get(e.app);
       if (list) list.push(e);

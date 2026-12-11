@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 export interface HrvstSettings {
@@ -48,8 +48,14 @@ export function saveSettings(settings: HrvstSettings, file = settingsPath()): vo
   mkdirSync(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.${process.pid}.partial`;
   const body = JSON.stringify({ geoRouting: settings.geoRouting === true }, null, 2) + "\n";
-  writeFileSync(tmp, body, { mode: 0o644 });
-  renameSync(tmp, dest);
+  try {
+    writeFileSync(tmp, body, { mode: 0o644 });
+    renameSync(tmp, dest);
+  } catch (error) {
+    // A failed write or rename (disk full, dest is a directory) leaves no stray .partial file behind.
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 /**
@@ -97,8 +103,9 @@ export function formatGeoSwitch(settings: HrvstSettings, env: NodeJS.ProcessEnv 
 const self = process.argv[1] ?? "";
 if (self.endsWith("settings.ts") || self.endsWith("settings.js")) {
   const file = settingsPath();
-  const settings = loadSettings(file);
   try {
+    // Loading sits inside the try too, so a broken settings file prints its message, not a stack trace.
+    const settings = loadSettings(file);
     const saved = applyGeoRoutingFlag(process.argv.slice(2), settings);
     if (saved) saveSettings(settings, file);
     console.log(formatGeoSwitch(settings, process.env, saved));

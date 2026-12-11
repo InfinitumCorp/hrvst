@@ -63,8 +63,6 @@ export function formatForecast(prediction) {
   return lines.join("\n");
 }
 
-/** Deadline for one request to Conjure, reading the reply included. */
-const CALL_TIMEOUT_MS = 30_000;
 /** Largest reply read from Conjure. */
 const MAX_REPLY_BYTES = 1_000_000;
 
@@ -109,30 +107,35 @@ function checkConjureUrl(raw) {
 }
 
 /**
- * @param {{ url: string, key: string, fetch?: typeof fetch, timeoutMs?: number, pollMs?: number }} options
+ * @param {{ url: string, key: string, fetch?: typeof fetch, timeoutMs?: number, pollMs?: number, requestTimeoutMs?: number }} options
+ *   timeoutMs bounds waiting for a forecast; requestTimeoutMs bounds each single call to the service.
  */
-export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, timeoutMs = 300_000, pollMs = 1500 } = {}) {
+export function createConjure({ url, key, fetch: fetchImpl = globalThis.fetch, timeoutMs = 300_000, pollMs = 1500, requestTimeoutMs = 60_000 } = {}) {
   if (!url) throw new Error("createConjure: url is required (CONJURE_URL)");
   if (!key) throw new Error("createConjure: key is required (CONJURE_PRODUCT_KEY)");
   const base = checkConjureUrl(url);
 
   async function call(method, path, body, signal) {
-    // Each request has its own deadline (reading the body included) and a size cap, so a stalled or
-    // runaway Conjure cannot hold a person's request open or fill memory.
-    const timer = AbortSignal.timeout(CALL_TIMEOUT_MS);
-    const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer]) : timer;
-    let res, text;
+    // A plain timer, covering the reply's body too, and a size cap: a service that stalls or runs away must
+    // not hang the product's request or fill memory.
+    const timer = new AbortController();
+    const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), requestTimeoutMs);
+    let res;
+    let text;
     try {
       res = await fetchImpl(`${base}${path}`, {
         method,
         headers: { authorization: `Bearer ${key}`, accept: "application/json", ...(body ? { "content-type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
-        signal: both,
+        signal: signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer.signal]) : timer.signal,
       });
       text = await readCapped(res, MAX_REPLY_BYTES);
     } catch (error) {
       if (signal?.aborted || error instanceof ConjureApiError) throw error;
-      throw new ConjureApiError("Conjure is unreachable right now", 502);
+      // Unreachable or too slow is the service's failure (a 502 from the routes), not a crash of the product's server.
+      throw new ConjureApiError("Couldn't reach Conjure.", 502);
+    } finally {
+      clearTimeout(clock);
     }
     let data;
     try { data = text ? JSON.parse(text) : null; } catch { data = { error: text.slice(0, 300) }; }

@@ -20,17 +20,14 @@ export interface FieldSummary {
    */
   answered: number;
   median?: number;
-  /**
-   * A low figure that is never one person's extreme: each person counts once (their own median), and
-   * the lowest person is left out. Never above the median.
-   */
   min?: number;
-  /** The same from the top: the second-highest person's median, never below the median. */
   max?: number;
   /** yesno: the share that said yes, 0 to 1, two decimals. */
   yesShare?: number;
   /** choice: how many picked each option. */
   options?: Record<string, number>;
+  /** price: the currency the figures are in. Prices in other currencies are left out of them. */
+  currency?: string;
 }
 
 export interface FactSummary {
@@ -52,15 +49,26 @@ function median(values: number[]): number {
   return Math.round(m * 100) / 100;
 }
 
+/** Currencies a price median can be stated in; "other" could be any of many, so it never is. */
+const PRICE_CURRENCIES = ["RUB", "USD", "EUR"];
+
 /**
- * One value per person (the median of their answers), then the second-lowest and second-highest of
- * those: the extremes a single person gave never show. Needs at least 3 people (the field minimum).
+ * Prices in different currencies cannot share one median. When priced packets name a currency, the
+ * figures use only the most common one (ties go to the earlier in PRICE_CURRENCIES). When none names
+ * one of those, the figures use the prices with no currency given; "other" ones stay out.
  */
-function trimmedRange(answers: Array<{ owner: string; value: number }>): { low: number; high: number } {
-  const byOwner = new Map<string, number[]>();
-  for (const a of answers) byOwner.set(a.owner, [...(byOwner.get(a.owner) ?? []), a.value]);
-  const people = [...byOwner.values()].map((v) => median(v)).sort((a, b) => a - b);
-  return { low: people[1] ?? people[0]!, high: people[people.length - 2] ?? people[people.length - 1]! };
+function priceGroup(packets: Packet[]): { currency?: string; packets: Packet[] } {
+  const priced = packets.filter((p) => p.facts?.price !== undefined);
+  let best: { currency?: string; packets: Packet[] } = { packets: priced.filter((p) => p.facts?.currency !== "other") };
+  let bestCount = 0;
+  for (const c of PRICE_CURRENCIES) {
+    const group = priced.filter((p) => p.facts?.currency === c);
+    if (group.length > bestCount) {
+      best = { currency: c, packets: group };
+      bestCount = group.length;
+    }
+  }
+  return best;
 }
 
 export function summarise(category: Category, packets: Packet[]): FactSummary {
@@ -73,15 +81,15 @@ export function summarise(category: Category, packets: Packet[]): FactSummary {
     from: seen[0] ?? "",
     to: seen[seen.length - 1] ?? "",
     fields: fields.map((f) => {
-      const answers = packets.filter((p) => p.facts?.[f.key] !== undefined).map((p) => ({ owner: p.owner, value: p.facts![f.key]! }));
+      const price = category === "price" && f.key === "price" ? priceGroup(packets) : undefined;
+      const answers = (price?.packets ?? packets).filter((p) => p.facts?.[f.key] !== undefined).map((p) => ({ owner: p.owner, value: p.facts![f.key]! }));
       const values = answers.map((a) => a.value);
-      const out: FieldSummary = { key: f.key, kind: f.kind, answered: values.length };
+      const out: FieldSummary = { key: f.key, kind: f.kind, answered: values.length, ...(price?.currency ? { currency: price.currency } : {}) };
+      // Figures need enough answers and enough people behind them, so no field shows one person's values.
       if (values.length < SUMMARY_MIN_PACKETS || new Set(answers.map((a) => a.owner)).size < SUMMARY_MIN_PEOPLE) return out;
       if (f.kind === "number") {
-        const nums = answers as Array<{ owner: string; value: number }>;
-        const mid = median(nums.map((a) => a.value));
-        const perPerson = trimmedRange(nums);
-        return { ...out, median: mid, min: Math.min(perPerson.low, mid), max: Math.max(perPerson.high, mid) };
+        const nums = values as number[];
+        return { ...out, median: median(nums), min: Math.min(...nums), max: Math.max(...nums) };
       }
       if (f.kind === "yesno") return { ...out, yesShare: Math.round((values.filter((v) => v === true).length / values.length) * 100) / 100 };
       const options: Record<string, number> = {};

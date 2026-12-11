@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -223,6 +223,85 @@ test("fetch writes verified datasets and reuses a matching file", async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("fetch rejects cleanly when the download cannot be written", async () => {
+  const dir = tempDir();
+  const geoip = Buffer.from("geoip-bytes");
+  const lock: GeoLockfile = {
+    version: 1,
+    datasets: [pinnedDataset("geoip", sha256(geoip)), pinnedDataset("geosite", sha256(geoip))],
+  };
+  // A directory where the .partial file should go makes the write stream fail to open.
+  mkdirSync(path.join(dir, "geoip.dat.partial"));
+  let cancelled = false;
+  const fetchImpl: GeoFetch = async (url) => {
+    const dataset = lock.datasets.find((item) => item.sha256Url === url || item.url === url);
+    assert.ok(dataset);
+    if (url === dataset.sha256Url) return responseFor(url, `${dataset.sha256}  ${dataset.asset}\n`, null);
+    const response = responseFor(url, "", null);
+    response.body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(64 * 1024));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return response;
+  };
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl }), (error: NodeJS.ErrnoException) => {
+    return typeof error.code === "string";
+  });
+  assert.equal(cancelled, true);
+  assert.equal(existsSync(path.join(dir, "geoip.dat")), false);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("fetch frees failed replies and stops reading an oversized sha256sum", async () => {
+  const dir = tempDir();
+  const body = Buffer.from("x");
+  const lock: GeoLockfile = { version: 1, datasets: [pinnedDataset("geoip", sha256(body))] };
+  const cancels: string[] = [];
+  const stream = (label: string, chunk: Uint8Array, endless: boolean) =>
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(chunk);
+        if (!endless) controller.close();
+      },
+      cancel() {
+        cancels.push(label);
+      },
+    });
+
+  const notFound: GeoFetch = async (url) => ({
+    ...responseFor(url, "", null),
+    ok: false,
+    status: 404,
+    body: stream("404", new Uint8Array(8), false),
+  });
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl: notFound }), /download failed \(404\)/);
+  assert.deepEqual(cancels, ["404"]);
+
+  cancels.length = 0;
+  const refused: GeoFetch = async (url) => ({
+    ...responseFor(url, "", null, "https://evil.example/sum"),
+    body: stream("refused", new Uint8Array(8), false),
+  });
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl: refused }), /refusing download host/);
+  assert.deepEqual(cancels, ["refused"]);
+
+  cancels.length = 0;
+  const huge: GeoFetch = async (url) => ({
+    ...responseFor(url, "", null),
+    async text() {
+      throw new Error("the sha256sum must be read through its capped stream");
+    },
+    body: stream("huge", new Uint8Array(1024).fill(0x61), true),
+  });
+  await assert.rejects(() => fetchLockedDatasets({ lock, outDir: dir, fetchImpl: huge }), /sha256sum asset is unexpectedly large/);
+  assert.deepEqual(cancels, ["huge"]);
+  rmSync(dir, { recursive: true, force: true });
+});
+
 test("synthetic dat fixtures resolve country and site category", () => {
   assert.deepEqual(cidr(Buffer.from([127, 0, 0, 0]), 8), Buffer.from([0x12, 0x08, 0x0a, 0x04, 0x7f, 0x00, 0x00, 0x00, 0x10, 0x08]));
   const index = geoIndexFromBuffers(sampleGeoIp(), sampleGeoSite());
@@ -312,6 +391,16 @@ test("saved geo-routing preference defaults off and the CLI flag persists it", (
   const bad = run(["--geo-routing=maybe"]);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /on or off/);
+  writeFileSync(file, "{");
+  const broken = run([]);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /not valid JSON/);
+  assert.doesNotMatch(broken.stderr, /\n\s+at /);
+  // A failed save (the destination is a directory) leaves no .partial file behind.
+  const blocked = path.join(dir, "blocked");
+  mkdirSync(blocked);
+  assert.throws(() => saveSettings({ geoRouting: true }, blocked));
+  assert.deepEqual(readdirSync(dir).filter((name) => name.endsWith(".partial")), []);
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -326,11 +415,10 @@ test("a routing note is appended only as a geo annotation", () => {
   const { packet } = store.refine(capture.id);
   assert.ok(packet);
   store.decide(packet.id, "keep");
-  const plain = store.signalArchitect(packet.id);
-  store.markDelivered(plain.id);
-  const noted = store.signalArchitect(packet.id, undefined, "country US; categories google");
-  store.markDelivered(noted.id);
-  const injected = store.signalArchitect(packet.id, undefined, "country US\ninjected");
+  // Each is handed over before the next, since a pending fault is returned as it is.
+  const plain = store.markDelivered(store.signalArchitect(packet.id).id);
+  const noted = store.markDelivered(store.signalArchitect(packet.id, undefined, "country US; categories google").id);
+  const injected = store.markDelivered(store.signalArchitect(packet.id, undefined, "country US\ninjected").id);
   assert.equal(noted.goal, `${plain.goal} Geo routing: country US; categories google.`);
   assert.equal(injected.goal, plain.goal);
   assert.match(plain.goal, /approval/);
@@ -552,4 +640,31 @@ test("server CLI saves geo-routing and still boots while the process switch is o
     }
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("server CLI stops with a message, not a stack trace, on broken settings or missing geo data", () => {
+  const dir = tempDir();
+  const file = path.join(dir, "settings.json");
+  const boot = (env: Record<string, string>) =>
+    spawnSync(process.execPath, ["--experimental-strip-types", path.join(root, "src/server.ts")], {
+      cwd: root,
+      env: { ...process.env, HRVST_SETTINGS_PATH: file, PORT: "0", HRVST_API_TOKEN: "t", INFINITUM_GEO_ENABLED: "", ...env },
+      encoding: "utf8",
+      timeout: 4000,
+      killSignal: "SIGKILL",
+    });
+  writeFileSync(file, "{");
+  const broken = boot({});
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /not valid JSON/);
+  assert.doesNotMatch(broken.stderr, /\n\s+at /);
+  assert.doesNotMatch(broken.stdout, /HRVST listening/);
+  // Geo routing on in both switches, but no geo data in the folder.
+  writeFileSync(file, JSON.stringify({ geoRouting: true }));
+  const missing = boot({ INFINITUM_GEO_ENABLED: "1", INFINITUM_GEO_DIR: dir });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /geo data missing/);
+  assert.doesNotMatch(missing.stderr, /\n\s+at /);
+  assert.doesNotMatch(missing.stdout, /HRVST listening/);
+  rmSync(dir, { recursive: true, force: true });
 });

@@ -142,6 +142,11 @@ test("bytes padded after a kept table are refused (JPEG) or the chunk dropped (P
   phys.write("pHYs", 4, "latin1");
   phys.write("hidden in pHYs......", 8, "latin1");
   const iend = p.indexOf(Buffer.from("IEND", "latin1")) - 4;
-  const out = stripPhoto(Buffer.concat([p.subarray(0, iend), phys, p.subarray(iend)]));
-  assert.ok(!out.bytes.toString("latin1").includes("hidden in pHYs"));
+  // The chunk's checksum is wrong, so it is either refused as damaged or cut out: its text never comes through.
+  try {
+    const out = stripPhoto(Buffer.concat([p.subarray(0, iend), phys, p.subarray(iend)]));
+    assert.ok(!out.bytes.toString("latin1").includes("hidden in pHYs"));
+  } catch (e) {
+    assert.ok(e instanceof HrvstError && e.status === 400);
+  }
 });

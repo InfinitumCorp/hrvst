@@ -38,3 +38,81 @@ test("ordinary observations keep their numbers", () => {
     assert.deepEqual(out.redactions, [], note);
   }
 });
+
+test("SNILS, passport numbers, international phone numbers and IBANs are removed", () => {
+  const cases: Array<[string, string, string]> = [
+    ["СНИЛС 112-233-445 95 на стенде", "СНИЛС [id] на стенде", "national-id"],
+    ["Паспорт 4510 123456 забыли у кассы", "Паспорт [id] забыли у кассы", "national-id"],
+    ["Паспорт 45 10 123456 забыли", "Паспорт [id] забыли", "national-id"],
+    ["Call +44 20 7946 0958 for the key", "Call [phone] for the key", "phone"],
+    ["Звонить +375 29 123-45-67", "Звонить [phone]", "phone"],
+    ["Sign says +49 30 12345678", "Sign says [phone]", "phone"],
+    ["Pay to GB33 BUKB 2020 1555 5555 55 today", "Pay to [account] today", "bank-account"],
+    ["IBAN DE89370400440532013000.", "IBAN [account].", "bank-account"],
+  ];
+  for (const [note, text, label] of cases) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, text, note);
+    assert.deepEqual(out.redactions, [label], note);
+  }
+  assert.equal(privacyFilter("Code AB12 CDEF 1234 5678 90 on the box").text.includes("[account]"), false, "fails the IBAN check");
+  for (const note of ["Скамеек 12 из 40, 25 12 2026", "Цена 1 200 000 рублей", "+5 degrees at 10:30", "Подъезд 3, этажи 12-15"]) {
+    assert.deepEqual(privacyFilter(note).redactions, [], note);
+  }
+});
+
+test("Cyrillic email addresses and @handles are removed; a lone @ stays", () => {
+  assert.deepEqual(privacyFilter("Пишите иван@почта.рф вечером"), { text: "Пишите [email] вечером", redactions: ["email"] });
+  assert.deepEqual(privacyFilter("Telegram @ivan_petrov, ask for keys"), { text: "Telegram [handle], ask for keys", redactions: ["handle"] });
+  assert.deepEqual(privacyFilter("Mail ivan.petrov@yandex.ru"), { text: "Mail [email]", redactions: ["email"] });
+  for (const note of ["Meet @ the gate at 10:00", "Apples @5 each", "Bench @ 3rd street"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
+});
+
+test("links to a person's profile or chat are removed; a bare site name stays", () => {
+  for (const link of [
+    "t.me/ivan_petrov", "https://t.me/+AbCdEf123", "https://vk.com/id123456", "instagram.com/anna.smirnova/",
+    "https://www.facebook.com/john.doe.12", "linkedin.com/in/john-doe", "wa.me/79123456789", "ok.ru/profile/5551234", "tiktok.com/@anna_k",
+  ]) {
+    const out = privacyFilter(`Пишите ${link} вечером.`);
+    assert.equal(out.text, "Пишите [handle] вечером.", link);
+    assert.deepEqual(out.redactions, ["handle"], link);
+  }
+  assert.equal(privacyFilter("Write to t.me/anna_k.").text, "Write to [handle].", "the full stop stays");
+  for (const note of ["vk.com is down here", "The netflix.com/help poster is torn", "Sign says visit t.me for news"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});
+
+test("a Russian mobile written without 8 or +7 is removed", () => {
+  for (const phone of ["912-345-67-89", "912 345 67 89", "(912) 345-67-89", "(912)345 67 89"]) {
+    assert.equal(privacyFilter(`Тел. ${phone}, Иван.`).text, "Тел. [phone], Иван.", phone);
+  }
+  for (const note of ["Price 950 100 20 30 rubles".replace("950 100 20 30", "950, 100, 20, 30"), "Rooms 912-345 and 67-89"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});
+
+test("phone and ID numbers typed with dashes or full-width digits are removed", () => {
+  for (const phone of [
+    "+7 912 345\u201367\u201389", "8\u2011912\u2011345\u201167\u201189", "912\u2013345\u201367\u201389", "+44 20\u20137946\u20130958",
+    "(555) 123\u20134567", "\uFF18\uFF19\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18\uFF19",
+  ]) {
+    assert.equal(privacyFilter(`Тел. ${phone}, Иван.`).text, "Тел. [phone], Иван.", phone);
+  }
+  assert.equal(privacyFilter("СНИЛС 112\u2013233\u2013445 95").text, "СНИЛС [id]");
+  assert.equal(privacyFilter("SSN 123\u201345\u20136789").text, "SSN [id]");
+  assert.equal(privacyFilter("Открыто 10\u201318, этажи 2\u20135").text, "Открыто 10\u201318, этажи 2\u20135");
+});
+
+test("a Russian landline written without 8 or +7 is removed", () => {
+  for (const phone of ["(495) 123-45-67", "(812)123 45 67", "495-123-45-67", "495 123-45-67", "343 123\u201345\u201367"]) {
+    assert.equal(privacyFilter(`Тел. ${phone}, Иван.`).text, "Тел. [phone], Иван.", phone);
+  }
+  for (const note of ["Места 400 120 30 40", "Артикул 123-456-78-90"]) assert.equal(privacyFilter(note).text, note, note);
+});
+
+test("profile links on regional and mobile addresses are removed", () => {
+  for (const link of ["https://ru-ru.facebook.com/john.doe", "mobile.twitter.com/jdoe", "vk.ru/ivan_petrov", "https://m.vk.ru/id12345"]) {
+    assert.equal(privacyFilter(`Пишите ${link} вечером.`).text, "Пишите [handle] вечером.", link);
+  }
+});

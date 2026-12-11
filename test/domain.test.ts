@@ -98,6 +98,8 @@ test("architect signal requires an owner decision first", () => {
   assert.throws(() => store.signalArchitect(packet.id));
   store.decide(packet.id, "keep");
   const signal = store.signalArchitect(packet.id);
+  assert.equal(store.signalArchitect(packet.id).id, signal.id, "asking again while it waits gives the same fault");
+  assert.equal(store.signals.filter((x) => x.packetId === packet.id).length, 1);
   assert.equal(signal.type, "fault");
   assert.match(signal.goal, /approval/);
 });
@@ -112,7 +114,9 @@ test("restricted observations are not sold, and a military site is not tasked", 
     placeClass: "home_interior",
   });
   const packet = store.refine(home.id, true).packet!;
-  assert.throws(() => store.decide(packet.id, "list", 40), /not sold/);
+  const price = packet.priceCredits;
+  assert.throws(() => store.decide(packet.id, "list", price + 40), /not sold/);
+  assert.equal(packet.priceCredits, price, "a refused listing leaves the price as it was");
   store.decide(packet.id, "keep");
   packet.status = "listed";
   assert.throws(() => store.license(packet.id, "cid:buyer"), /not sold/);

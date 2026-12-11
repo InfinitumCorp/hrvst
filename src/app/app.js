@@ -313,6 +313,7 @@
     if (window.CumulusID) window.CumulusID.signOut();
     const err = new Error(t("Your sign-in ended. Please sign in again."));
     err.signedOut = true;
+    err.status = 401;
     throw err;
   }
 
@@ -320,7 +321,8 @@
   async function api(path, body, method, beforeSignOut) {
     const token = window.CumulusID && window.CumulusID.token();
     // The token ran out while the page was open: end the session the same way a 401 does.
-    if (!token) return signedOut(beforeSignOut);
+    // Same status as an ended sign-in, so waiting captures stay waiting instead of being marked failed.
+    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401, signedOut: true });
     const verb = method || (body === undefined ? "GET" : "POST");
     const res = await fetch(path, {
       method: verb,
@@ -344,22 +346,36 @@
    * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
    * file is fetched with the sign-in token and read here; it is never put in a URL anyone could share.
    */
+  // Each entry is the load itself, so a redraw while a photo is still loading waits for that load instead
+  // of fetching it again. At most PHOTO_CACHE photos (each up to ~2 MB as a data: URL) are kept; the
+  // least recently shown goes first. A failed load is forgotten so the next redraw tries again.
+  const PHOTO_CACHE = 30;
   const photoCache = new Map();
-  async function photoData(path, digest) {
+  function photoData(path, digest) {
     const key = `${path}#${digest}`;
-    if (photoCache.has(key)) return photoCache.get(key);
+    const hit = photoCache.get(key);
+    if (hit) {
+      photoCache.delete(key);
+      photoCache.set(key, hit);
+      return hit;
+    }
+    const load = loadPhoto(path);
+    photoCache.set(key, load);
+    while (photoCache.size > PHOTO_CACHE) photoCache.delete(photoCache.keys().next().value);
+    load.catch(() => { if (photoCache.get(key) === load) photoCache.delete(key); });
+    return load;
+  }
+  async function loadPhoto(path) {
     const token = window.CumulusID && window.CumulusID.token();
     const res = await fetch(path, { headers: { authorization: `Bearer ${token}` } });
     if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
     const blob = await res.blob();
-    const url = await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const r = new FileReader();
       r.onload = () => resolve(r.result);
       r.onerror = () => reject(r.error);
       r.readAsDataURL(blob);
     });
-    photoCache.set(key, url);
-    return url;
   }
 
   /** An <img> that fills in once the photo has loaded. */
@@ -458,6 +474,20 @@
     const facts = factForm(p.category);
     const note = h("textarea", { rows: 2, maxlength: 2000, "aria-label": t("What do you see now?"), placeholder: t("What do you see now?") });
     const state = h("select", { "aria-label": t("Since last time") }, Object.entries(FOLLOW_UP).map(([value, label]) => h("option", { value }, t(label))));
+    // Each follow-up is a new capture, so a second tap while the first is being saved is ignored
+    // rather than saving the same follow-up twice.
+    let saving = false;
+    const save = () => {
+      if (saving) return;
+      saving = true;
+      return act(t("Follow up"), async () => {
+        try {
+          return await api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) });
+        } finally {
+          saving = false;
+        }
+      });
+    };
     return h("details", { class: "photo-add" },
       h("summary", {}, t("Follow up")),
       h("div", { class: "form" },
@@ -467,7 +497,7 @@
         h("p", { class: "muted" }, t("The place, its kind, category, tags and area come from the earlier observation. The follow-up is a new capture: refine it as usual.")),
         h("button", {
           type: "button",
-          onclick: () => act(t("Follow up"), () => api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) })),
+          onclick: save,
         }, t("Save follow-up")),
       ),
     );
@@ -609,7 +639,11 @@
     box.hidden = false;
   }
 
+  // Each market search gets a number; an answer that arrives after a newer search started is dropped,
+  // so a slow earlier search (or a refresh) cannot overwrite the list the person asked for last.
+  let marketSeq = 0;
   async function renderMarket() {
+    const seq = ++marketSeq;
     const f = new FormData($("market-filter"));
     const params = new URLSearchParams();
     for (const key of ["q", "maxPrice", "minQuality", "sort", "category", "tag", "minSeverity", "withPhoto", "fact", "barcode"]) {
@@ -638,6 +672,7 @@
       listings.push(...more);
       if (more.length < 500) break;
     }
+    if (seq !== marketSeq) return;
     if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
     const held = new Set(board.grants.filter((g) => g.licensee === me).map((g) => g.packetId));
@@ -872,7 +907,13 @@
     fill($("usage"), apps.map((a) => {
       const pool = h("input", { type: "checkbox", checked: pooled.has(a.app) });
       pool.addEventListener("change", () => act(t("Group reports"), async () => {
-        await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        try {
+          await api(`/v1/usage/consents/${encodeURIComponent(a.app)}/pool`, { pooled: pool.checked });
+        } catch (e) {
+          // Nothing changed on the server, so the box goes back to what is true there.
+          pool.checked = !pool.checked;
+          throw e;
+        }
         return pool.checked ? t("You are in group reports for {app}.", { app: a.app }) : t("You left group reports for {app}.", { app: a.app });
       }));
       const days = h("select", { "aria-label": t("Days to include") }, [7, 14, 30].map((d) => h("option", { value: d, selected: d === 14 }, t("{n} days", { n: d }))));
@@ -921,17 +962,14 @@
     )), t("No credit movements yet."));
   }
 
-  /*
-   * Captures made without a connection wait here, on this device only, for the person who made them.
-   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
-   */
   /** Capture templates: place, kind, category, tags and urgency, kept on this device only. */
   const TEMPLATE_MAX = 10;
   const templateKey = () => `hrvst:templates:${me}`;
   function readTemplates() {
     try {
       const list = JSON.parse(localStorage.getItem(templateKey()) || "[]");
-      return Array.isArray(list) ? list : [];
+      // A damaged or hand-edited entry is skipped rather than breaking the capture form.
+      return Array.isArray(list) ? list.filter((x) => x && typeof x === "object" && typeof x.name === "string") : [];
     } catch {
       return [];
     }
@@ -947,7 +985,7 @@
   function renderTemplates() {
     const list = readTemplates();
     $("templates").hidden = !list.length;
-    $("template-pick").replaceChildren(h("option", { value: "" }, "—"), ...list.map((x, i) => h("option", { value: String(i) }, x.name)));
+    $("template-pick").replaceChildren(h("option", { value: "" }, "—"), ...list.map((x) => h("option", { value: x.name }, x.name)));
   }
   function saveTemplate() {
     const form = $("capture-form").elements;
@@ -965,8 +1003,9 @@
     renderTemplates();
     return tpl.name;
   }
-  function useTemplate(index) {
-    const tpl = readTemplates()[Number(index)];
+  /** By name, not position: another tab may have saved or deleted templates since the list was drawn. */
+  function useTemplate(name) {
+    const tpl = readTemplates().find((x) => x.name === name);
     if (!tpl) return;
     const form = $("capture-form").elements;
     form.placeLabel.value = tpl.placeLabel || "";
@@ -978,13 +1017,21 @@
     form.note.focus();
   }
 
+  /*
+   * Captures made without a connection wait here, on this device only, for the person who made them.
+   * Each carries its own clientRef, so sending one twice (a reply lost on the way back) cannot make two.
+   */
   const QUEUE_MAX = 50;
   const queueKey = () => `hrvst:queue:${me}`;
   const newRef = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 32);
+  /** Queues the browser would not store (storage full or blocked), by key: kept while the tab is open. */
+  const unstored = new Map();
   function readQueue() {
+    if (unstored.has(queueKey())) return unstored.get(queueKey());
     try {
       const q = JSON.parse(localStorage.getItem(queueKey()) || "[]");
-      return Array.isArray(q) ? q : [];
+      // A damaged or hand-edited entry is skipped rather than breaking the list and every later send.
+      return Array.isArray(q) ? q.filter((x) => x && typeof x === "object" && x.body && typeof x.body === "object" && typeof x.body.clientRef === "string") : [];
     } catch {
       return [];
     }
@@ -993,13 +1040,17 @@
     try {
       if (q.length) localStorage.setItem(queueKey(), JSON.stringify(q));
       else localStorage.removeItem(queueKey());
+      unstored.delete(queueKey());
     } catch {
-      // Storage may be full or blocked; the list on screen still shows what is waiting.
+      // Storage may be full or blocked: held in memory, so it is still listed and still sent.
+      unstored.set(queueKey(), q);
     }
     renderQueue(q);
   }
   /** fetch rejects with a TypeError when the network is down, not when the server says no. */
   const offline = (e) => !navigator.onLine || e instanceof TypeError || Boolean(e && e.unavailable);
+  /** Replies that say "not now" rather than "no": an ended sign-in, too many requests, a busy or failing server. */
+  const later = (e) => offline(e) || (e && (e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500));
 
   /** Send a capture, or keep it for later when there is no connection. Returns true when it was kept. */
   async function sendCapture(body) {
@@ -1020,7 +1071,10 @@
     }
   }
 
-  /** Send what is waiting, oldest first. Stops at the first network failure; a refusal stays listed with its reason. */
+  /**
+   * Send what is waiting, oldest first. Stops at the first network failure or "not now" reply (kept for the
+   * next try); a refusal stays listed with its reason.
+   */
   let flushing = false;
   async function flushQueue() {
     if (flushing) return;
@@ -1036,9 +1090,7 @@
           sent++;
           writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
         } catch (e) {
-          // Not the capture's fault: offline, signed out, or over the rate limit. It waits, unmarked, and
-          // goes out by itself next time; only a real refusal is recorded against it.
-          if (offline(e) || e.signedOut || e.status === 429) break;
+          if (later(e) || e.signedOut) break;
           writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
         }
       }
@@ -1216,36 +1268,49 @@
     for (const b of document.querySelectorAll("[data-tab]")) b.addEventListener("click", () => showTab(b.dataset.tab));
     document.querySelector('[data-tab="activity"]').addEventListener("click", () => setTimeout(markActivitySeen, 1500));
 
-    // One device id per filled-in form: a double tap, or a second tap while the position is still being
-    // found, sends the same capture again and the server answers with the first one instead of a copy.
+    // A second tap while a capture is still being sent would send the same observation again under a
+    // new clientRef, so it is ignored until the first one is done.
+    let capturing = false;
+    // One device id per filled-in form: a second tap while the position is still being found, or a retry
+    // after a failure, sends the same capture again and the server answers with the first one instead of a copy.
     let captureRef = null;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (capturing) return;
+      capturing = true;
       const f = new FormData(ev.target);
       act(t("Capture"), async () => {
-        const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
-        const ref = captureRef || (captureRef = newRef());
-        const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
-        const area = wantsArea ? await roughPosition() : null;
-        const queued = await sendCapture({
-          note: f.get("note"),
-          placeLabel: f.get("placeLabel"),
-          placeClass: f.get("placeClass"),
-          mediaKind: "note",
-          category: f.get("category"),
-          ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
-          ...(tags.length ? { tags } : {}),
-          ...factsIfAny(captureFacts.read()),
-          ...(area ? { area } : {}),
-          clientRef: ref,
-          observedAt: new Date().toISOString(),
-        });
-        if (captureRef === ref) captureRef = null;
-        ev.target.reset();
-        showCaptureFacts();
-        if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
+        try {
+          return await captureFrom(ev.target, f);
+        } finally {
+          capturing = false;
+        }
       });
     });
+    /** Send the capture form's observation, or keep it on the device when there is no connection. */
+    async function captureFrom(form, f) {
+      const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
+      const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
+      const area = wantsArea ? await roughPosition() : null;
+      const ref = captureRef || (captureRef = newRef());
+      const queued = await sendCapture({
+        note: f.get("note"),
+        placeLabel: f.get("placeLabel"),
+        placeClass: f.get("placeClass"),
+        mediaKind: "note",
+        category: f.get("category"),
+        ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
+        ...(tags.length ? { tags } : {}),
+        ...factsIfAny(captureFacts.read()),
+        ...(area ? { area } : {}),
+        clientRef: ref,
+        observedAt: new Date().toISOString(),
+      });
+      if (captureRef === ref) captureRef = null;
+      form.reset();
+      showCaptureFacts();
+      if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
+    }
 
     $("capture-form").elements.category.addEventListener("change", showCaptureFacts);
     $("template-save").addEventListener("click", () => {
@@ -1259,7 +1324,7 @@
     $("template-delete").addEventListener("click", () => {
       const pick = $("template-pick").value;
       if (pick === "") return status(t("Pick a template to delete."), true);
-      writeTemplates(readTemplates().filter((_, i) => String(i) !== pick));
+      writeTemplates(readTemplates().filter((x) => x.name !== pick));
       renderTemplates();
     });
     $("market-filter").elements.category.addEventListener("change", showMarketFacts);
@@ -1298,29 +1363,50 @@
       });
     });
 
+    // Posting holds the reward in escrow, so a second tap while the first post is under way is ignored
+    // rather than posting (and paying for) the mission twice.
+    let posting = false;
+    // The last post that got no answer: sent again unchanged, it keeps its clientRef, so the server hands
+    // back the mission it already made instead of holding a second reward.
+    let unanswered = null;
     $("mission-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
+      if (posting) return;
+      posting = true;
       const f = new FormData(ev.target);
       act(t("Post mission"), async () => {
-        const days = f.get("deadlineDays");
-        const questions = parseQuestions(f.get("questions"));
-        const copies = Number(f.get("copies") || 1);
-        const every = f.get("everyDays");
-        const area = f.get("missionArea") ? await roughPosition() : null;
-        await api("/v1/missions", {
-          title: f.get("title"),
-          brief: f.get("brief"),
-          rewardCredits: Number(f.get("rewardCredits")),
-          placeClass: f.get("placeClass"),
-          ...(days ? { deadlineDays: Number(days) } : {}),
-          ...(questions.length ? { questions } : {}),
-          ...(copies > 1 ? { copies } : {}),
-          ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
-          ...(area ? { area, withinKm: Number(f.get("withinKm")) } : {}),
-        });
-        ev.target.reset();
+        try {
+          return await postMissionFrom(ev.target, f);
+        } finally {
+          posting = false;
+        }
       });
     });
+    /** Post the mission in the form: one copy, several copies or a repeating one. */
+    async function postMissionFrom(form, f) {
+      const days = f.get("deadlineDays");
+      const questions = parseQuestions(f.get("questions"));
+      const copies = Number(f.get("copies") || 1);
+      const every = f.get("everyDays");
+      const area = f.get("missionArea") ? await roughPosition() : null;
+      const mission = {
+        title: f.get("title"),
+        brief: f.get("brief"),
+        rewardCredits: Number(f.get("rewardCredits")),
+        placeClass: f.get("placeClass"),
+        ...(days ? { deadlineDays: Number(days) } : {}),
+        ...(questions.length ? { questions } : {}),
+        ...(copies > 1 ? { copies } : {}),
+        ...(every ? { everyDays: Number(every), times: Number(f.get("times")) } : {}),
+        ...(area ? { withinKm: Number(f.get("withinKm")) } : {}),
+      };
+      // The position is left out of the comparison: it can drift between two tries.
+      const same = JSON.stringify(mission);
+      if (!unanswered || unanswered.same !== same) unanswered = { same, clientRef: newRef() };
+      await api("/v1/missions", { ...mission, ...(area ? { area } : {}), clientRef: unanswered.clientRef });
+      unanswered = null;
+      form.reset();
+    }
 
     $("missions-near").addEventListener("change", (ev) => {
       if (!ev.target.checked) {
@@ -1329,6 +1415,8 @@
         return;
       }
       roughPosition().then((here) => {
+        // Unticked while the position was being found.
+        if (!ev.target.checked) return;
         missionHere = here;
         renderMissions();
       }).catch((e) => {

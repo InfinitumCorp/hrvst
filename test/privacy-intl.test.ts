@@ -36,7 +36,7 @@ test("Russian identity numbers are removed: SNILS, INN with valid check digits, 
 test("an IBAN that passes the mod-97 check is removed whole", () => {
   for (const iban of ["DE89 3704 0044 0532 0130 00", "GB82WEST12345698765432", "FR14 2004 1010 0505 0001 3M02 606"]) {
     const out = privacyFilter(`Pay to ${iban} today.`);
-    assert.equal(out.text, "Pay to [iban] today.", iban);
+    assert.equal(out.text, "Pay to [account] today.", iban);
     assert.deepEqual(out.redactions, ["bank-account"], iban);
   }
 });

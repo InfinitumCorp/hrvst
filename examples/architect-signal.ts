@@ -29,7 +29,11 @@ export async function deliverFault(opts: {
     }),
     signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000),
   });
-  if (!response.ok) throw new Error(`architect ${response.status}`);
+  if (!response.ok) {
+    // Free the connection now instead of at garbage collection.
+    await response.body?.cancel().catch(() => {});
+    throw new Error(`architect ${response.status}`);
+  }
   const body = (await response.json().catch(() => ({}))) as { runId?: unknown } | null;
   return typeof body?.runId === "string" ? { runId: body.runId } : {};
 }
@@ -47,9 +51,14 @@ export async function deliverPending(opts: {
 }): Promise<string[]> {
   const auth: Record<string, string> = opts.hrvstToken ? { authorization: `Bearer ${opts.hrvstToken}` } : {};
   const deadline = () => AbortSignal.timeout(opts.timeoutMs ?? 15_000);
-  const pending = await fetch(`${opts.hrvstUrl}/v1/signals?pending=1`, { headers: auth, signal: deadline() });
-  if (!pending.ok) throw new Error(`hrvst ${pending.status}`);
-  const signals = (await pending.json()) as Array<{ id: string; goal: string; packetId: string; delivered: boolean }>;
+  const board = await fetch(`${opts.hrvstUrl}/v1/board`, { headers: auth, signal: deadline() });
+  if (!board.ok) {
+    await board.body?.cancel().catch(() => {});
+    throw new Error(`hrvst ${board.status}`);
+  }
+  const { signals } = (await board.json()) as {
+    signals: Array<{ id: string; goal: string; packetId: string; delivered: boolean }>;
+  };
   const done: string[] = [];
   for (const signal of signals.filter((s) => !s.delivered)) {
     const { runId } = await deliverFault({ ...opts, signalId: signal.id, goal: signal.goal, packetId: signal.packetId });
@@ -60,6 +69,7 @@ export async function deliverPending(opts: {
       signal: deadline(),
     });
     // 404: the owner deleted the packet meanwhile and the fault was withdrawn; carry on with the rest.
+    await marked.body?.cancel().catch(() => {});
     if (marked.status === 404) continue;
     if (!marked.ok) throw new Error(`hrvst mark ${signal.id}: ${marked.status}`);
     done.push(signal.id);

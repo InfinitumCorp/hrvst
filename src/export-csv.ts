@@ -1,16 +1,18 @@
-import type { Delivery } from "./types.ts";
+import type { CreditEntry, Delivery } from "./types.ts";
 
 /**
  * One CSV cell. Quoted when it holds a comma, quote or line break. A cell that a spreadsheet would run as
  * a formula (starting with =, +, -, @, tab or carriage return) gets a leading apostrophe, so an
- * observation someone typed cannot execute in the buyer's spreadsheet.
+ * observation someone typed cannot execute in the buyer's spreadsheet. A real finite number (a western
+ * longitude, a negative temperature) is left as it is: it cannot hold a formula, and an apostrophe would turn
+ * it into text the spreadsheet can no longer sort or sum.
  */
 export function csvCell(value: unknown): string {
   if (value === undefined || value === null) return "";
   // Numbers (a negative longitude, a count) are written as numbers; only text can carry a formula.
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   let text = typeof value === "string" ? value : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (!(typeof value === "number" && Number.isFinite(value)) && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
@@ -45,4 +47,20 @@ export function purchasesCsv(deliveries: Delivery[]): string {
 export function usageEventsCsv(events: Array<{ app: string; name: string; at: string; props?: unknown }>): string {
   const header = ["app", "name", "at", "props"];
   return toCsv(header, events.map((e) => [e.app, e.name, e.at, e.props === undefined ? "" : JSON.stringify(e.props)]));
+}
+
+/**
+ * One account's credit lines, oldest first, with the balance after each: what a contributor earned and a
+ * buyer spent. `from` and `to` (times in ms, both included) cut the rows shown; the running balance still
+ * counts everything before them.
+ */
+export function statementCsv(entries: CreditEntry[], { from = -Infinity, to = Infinity } = {}): string {
+  let balance = 0;
+  const rows: unknown[][] = [];
+  for (const e of entries) {
+    balance += e.delta;
+    const at = Date.parse(e.at);
+    if (at >= from && at <= to) rows.push([e.at, e.delta, balance, e.reason, e.ref]);
+  }
+  return toCsv(["at", "credits", "balance", "reason", "paymentRef"], rows);
 }

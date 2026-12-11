@@ -50,6 +50,26 @@ test("an import adds good rows, reports bad ones and skips what is already there
   assert.equal(s.importCaptures("cid:b", [{ note: "Already here.", placeLabel: "Park", placeClass: "field" }]).imported, 1, "duplicates are per owner");
 });
 
+test("an import matches earlier captures whatever whitespace or a missing place label came with", () => {
+  const s = new HrvstBackend();
+  s.capture({ owner: "cid:a", note: "Queue by door.", placeLabel: " Park ", placeClass: "field" });
+  const first = s.importCaptures("cid:a", [
+    { note: "Queue by door.", placeLabel: "Park", placeClass: "field" },
+    { note: "No label given.", placeLabel: "", placeClass: "street" as const },
+  ]);
+  // The stored form is what counts: " Park " was kept as "Park", and no label as "unspecified".
+  assert.deepEqual(first.duplicates, [1], "the padded label still matches");
+  assert.deepEqual(first.imported, 1);
+  s.capture({ owner: "cid:a", note: "No label given.", placeLabel: "", placeClass: "street" });
+  const onceMore = s.importCaptures("cid:a", [
+    { note: "No label given.", placeLabel: "", placeClass: "street" as const },
+    { note: "No label given.", placeLabel: "", placeClass: "street" as const },
+    { note: "Queue by door.", placeLabel: "  Park  ", placeClass: "field" },
+  ]);
+  assert.deepEqual(onceMore.duplicates, [1, 2, 3], "missing label column and extra whitespace dedupe");
+  assert.deepEqual(onceMore.imported, 0);
+});
+
 test("with refine, each new capture is filtered into a packet; restricted places stay on the device", () => {
   const s = new HrvstBackend();
   const result = s.importCaptures(
@@ -101,4 +121,23 @@ test("POST /v1/captures/import takes CSV or rows", async () => {
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("CSV saved with semicolons (Excel in Russia) or pasted with tabs is read the same", () => {
+  assert.deepEqual(parseCsv('\uFEFFnote;placeLabel;severity;tags\r\nМусор, снова;Остановка;3;"bins;bus-stop"\r\n"Яма; глубокая";;;\r\n'), [
+    { note: "Мусор, снова", placeLabel: "Остановка", severity: "3", tags: "bins;bus-stop" },
+    { note: "Яма; глубокая" },
+  ]);
+  assert.deepEqual(parseCsv("\nnote\tplace label\nBin full; again, still\tStop"), [{ note: "Bin full; again, still", placeLabel: "Stop" }]);
+  // A comma header stays a comma file, whatever the rows hold.
+  assert.deepEqual(parseCsv("note,tags\nOne; two,a;b"), [{ note: "One; two", tags: "a;b" }]);
+  assert.deepEqual(parseCsv("note\nOne; two"), [{ note: "One; two" }]);
+});
+
+test("a large file of blank space is refused quickly, and blank lines before the header still work", () => {
+  const start = performance.now();
+  assert.throws(() => parseCsv(" ".repeat(190_000)), /empty/);
+  assert.throws(() => parseCsv(`${" ".repeat(190_000)}\n\t`), /empty/);
+  assert.ok(performance.now() - start < 5_000);
+  assert.deepEqual(parseCsv("\n  \r\nnote;severity\nA bin;2\n"), [{ note: "A bin", severity: "2" }]);
 });

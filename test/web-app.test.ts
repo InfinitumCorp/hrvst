@@ -60,3 +60,14 @@ test("the store pages (privacy policy, account deletion) are public and load onl
     await new Promise((r) => server.close(r));
   }
 });
+
+test("a $ pattern in a configured value is inserted as text, not expanded by the placeholder replace", async () => {
+  const { createWebApp } = await import("../src/web-app.ts");
+  const serve = createWebApp({ cidClient: "a$'b$&c", cidIssuer: "https://id.example/$`", usageEndpoint: "" });
+  let body = "";
+  const res = { writeHead() { return res; }, end(chunk?: string) { body = chunk ?? ""; } };
+  assert.equal(serve("GET", "/", res as never), true);
+  assert.match(body, /data-client="a\$'b\$&amp;c"/);
+  assert.match(body, /data-issuer="https:\/\/id\.example\/\$`"/);
+  assert.equal(body.split("<html").length, 2, "the page is not duplicated into itself");
+});

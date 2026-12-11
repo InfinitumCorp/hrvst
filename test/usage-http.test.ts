@@ -48,7 +48,7 @@ test("over HTTP: pooling, group reports for sale, buying one, and revoking", asy
     assert.ok(priceCredits > 0);
     assert.doesNotMatch(JSON.stringify(report), /cid:/);
     assert.equal((await call(`/v1/usage/cohorts/${APP}/buy`, "svc", { buyer: "cid:httpcohort-other", days: 0 })).status, 400);
-    assert.equal((await call(`/v1/usage/cohorts/${APP}/buy`, "svc", { buyer: "cid:httpcohort-buyer" })).status, 409, "one report per app per window");
+    assert.equal((await call(`/v1/usage/cohorts/${APP}/buy`, "svc", { buyer: "cid:httpcohort-buyer" })).status, 201, "buying the same report again hands it back (no second charge)");
     assert.equal((await call(`/v1/usage/cohorts/${APP}/nope`, "svc", {})).status, 404);
 
     // A person cannot buy for someone else, nor a report they are part of.

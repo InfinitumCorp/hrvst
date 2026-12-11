@@ -41,9 +41,9 @@ test("no report, and no mention, below 10 people", () => {
 
 test("a report holds only group figures, and rare actions are left out", () => {
   const s = crowd(12);
-  assert.deepEqual(s.usage.cohortsAvailable(), [{ app: APP, days: 14, people: 10, priceCredits: 100 }]);
+  assert.deepEqual(s.usage.cohortsAvailable(), [{ app: APP, days: 14, people: 10, priceCredits: 100 }], "priced on the shown 10, so the exact 12 stays hidden");
   const { report, priceCredits } = s.buyCohort(APP, "cid:buyer");
-  assert.equal(priceCredits, 100, "priced on the rounded count, so the price does not reveal the exact size");
+  assert.equal(priceCredits, 100);
   assert.equal(report.people, 10, "rounded down to a multiple of 5");
   assert.deepEqual(report.actions, [{ name: "note.edit", share: 1 }], "search (4 people) and rare.feature (1) are left out");
   assert.equal(report.medianActiveDays, 1);
@@ -55,14 +55,12 @@ test("the buyer pays per person, the platform keeps 15%, and each person gets an
   const s = crowd(12);
   s.buyCohort(APP, "cid:buyer");
   assert.equal(s.balance("cid:buyer"), 10_000 - 100);
-  // 100 credits (10 counted people): platform exactly 15; the pool of 85 is split over all 12, 7 each
-  // and the one credit left over to one of them, so nothing is lost to rounding.
-  const got = Array.from({ length: 12 }, (_, i) => s.balance(`cid:p${String(i).padStart(2, "0")}`));
-  assert.equal(got.reduce((a, b) => a + b, 0), 85);
-  assert.ok(got.every((c) => c === 7 || c === 8));
-  assert.equal(s.balance("platform"), 15);
+  // 12 people shown as 10, so 100 credits: platform 15, pool 85; each share is 85 / 14 (the most people shown
+  // as 10) = 6, so 12 get 6 each (72) and the remaining 13 go to the platform.
+  for (let i = 0; i < 12; i++) assert.equal(s.balance(`cid:p${String(i).padStart(2, "0")}`), 6);
+  assert.equal(s.balance("platform"), 28);
   const line = s.snapshotFor("cid:p03").activity[0]!;
-  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, s.balance("cid:p03")]);
+  assert.deepEqual([line.kind, line.title, line.credits], ["cohort_sold", `${APP} app`, 6]);
   assert.equal(JSON.stringify(line).includes("cid:buyer"), false);
 });
 
@@ -85,23 +83,38 @@ test("leaving the pool or turning sharing off takes a person out of later report
 test("one buyer gets one report per app per window, so two reports cannot be compared", () => {
   const s = crowd(12);
   const now = Date.now();
-  s.buyCohort(APP, "cid:buyer", 14, now);
+  const bought = s.buyCohort(APP, "cid:buyer", 14, now);
+  const paid = s.balance("cid:buyer");
   s.usage.setPooled("cid:p00", APP, false);
-  assert.throws(() => s.buyCohort(APP, "cid:buyer", 14, now + 60_000), /already bought/);
+  const retry = s.buyCohort(APP, "cid:buyer", 14, now + 60_000);
+  assert.deepEqual(retry, { report: bought.report, priceCredits: 0 }, "the same request again returns the report already paid for, unchanged");
+  assert.equal(s.balance("cid:buyer"), paid, "and charges nothing");
+  assert.equal(s.cohortSales.length, 1);
   assert.throws(() => s.buyCohort(APP, "cid:buyer", 7, now + 60_000), /already bought/, "a shorter window does not get round it");
   s.credit("cid:other-buyer", 500, "top up");
   s.buyCohort(APP, "cid:other-buyer", 14, now + 60_000);
   const again = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
-  assert.throws(() => again.buyCohort(APP, "cid:buyer", 14, now + 120_000), /already bought/, "remembered across a restart");
+  assert.throws(() => again.buyCohort(APP, "cid:buyer", 7, now + 120_000), /already bought/, "remembered across a restart");
+  assert.deepEqual(again.buyCohort(APP, "cid:buyer", 14, now + 120_000).report, bought.report, "the report is kept across a restart");
   assert.equal(again.pruneCohortSales(now + 31 * 24 * 60 * 60 * 1000), 2, "records go after 30 days");
 });
 
-test("action shares do not give away the exact group size", () => {
+test("action shares are given to one decimal, so they do not reveal the exact head count", () => {
+  for (const n of [12, 13, 14]) {
+    const s = crowd(n);
+    // Ten of the n people also use "export".
+    for (let i = 0; i < 10; i++) s.usage.record(`cid:p${String(i).padStart(2, "0")}`, APP, [{ name: "export" }]);
+    const { report } = s.buyCohort(APP, "cid:buyer");
+    const share = report.actions.find((a) => a.name === "export")!.share;
+    assert.equal(share * 10, Math.round(share * 10), `share ${share} for ${n} people has one decimal at most`);
+  }
+});
+
+test("a member's share is the same for every group size shown alike, so it does not give the exact size away", () => {
   const shares = [10, 11, 12, 13, 14].map((n) => {
     const s = crowd(n);
-    // Exactly ten of them save.
-    for (let i = 0; i < 10; i++) s.usage.record(`cid:p${String(i).padStart(2, "0")}`, APP, [{ name: "note.save" }]);
-    return s.usage.cohortReport(APP).report.actions.find((a) => a.name === "note.save")!.share;
+    s.buyCohort(APP, "cid:buyer");
+    return s.balance("cid:p00");
   });
-  assert.deepEqual(shares, [1, 1, 1, 1, 1]);
+  assert.deepEqual(new Set(shares).size, 1, `shares ${shares.join(", ")}`);
 });

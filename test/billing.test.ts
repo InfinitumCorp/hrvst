@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
-import { createHrvstServer } from "../src/server.ts";
+import { billingReturnUrl, createHrvstServer } from "../src/server.ts";
 import { billingEnabled, createRevenueClient, formatPrice, planCard, type Plan } from "../src/billing.ts";
 
 const PLANS: Plan[] = [
@@ -70,6 +70,8 @@ test("the plan card lists HRVST plans only and marks the current one", () => {
 test("billing turns off for MIL and defense deployments", () => {
   assert.equal(billingEnabled({}), true);
   assert.equal(billingEnabled({ HRVST_BILLING: "off" }), false);
+  assert.equal(billingEnabled({ HRVST_BILLING: " OFF \r\n" }), false);
+  assert.equal(billingEnabled({ HRVST_BILLING: "on" }), true);
 });
 
 test("a person sees the plan card, with their Cumulus ID token sent to the revenue Worker", async () => {
@@ -112,6 +114,12 @@ test("Buyer Access switches to business first and waits for Infinitum's approval
     const paths = pending.calls.map((c) => c.path).filter((p) => p !== "/v1/catalog");
     assert.deepEqual(paths, ["/v1/me/org", "/v1/subscriptions/checkout"]);
     assert.deepEqual(pending.calls[0].body, { kind: "business", name: "Ada Ltd" });
+    const before = pending.calls.length;
+    for (const orgName of [{ admin: true }, ["Ada"], 42, "x".repeat(121)]) {
+      const bad = await post(base, "/v1/account/plan/checkout", { planId: "hrvst_buyer", returnUrl: "https://hrvst.example/a", orgName });
+      assert.equal(bad.status, 400, JSON.stringify(orgName).slice(0, 20));
+    }
+    assert.equal(pending.calls.filter((c) => c.path === "/v1/me/org").length, pending.calls.slice(0, before).filter((c) => c.path === "/v1/me/org").length, "nothing reaches the revenue Worker");
   });
   const approved = fakeRevenue({ approved: true });
   await withServer(approved.client, async (base) => {
@@ -154,4 +162,63 @@ test("a revenue Worker answering null or a non-list is an empty answer, not a cr
 test("a 401 from the revenue Worker is a 502, so a product does not sign the person out", async () => {
   const client = createRevenueClient("https://rev.example", async () => new Response(JSON.stringify({ error: { message: "bad token" } }), { status: 401 }));
   await assert.rejects(client.entitlement("cid-token"), (e: Error & { status?: number }) => e.status === 502);
+});
+
+test("the return address after checkout is an http(s) URL, on HRVST_RETURN_URL's origin once that is set", () => {
+  assert.equal(billingReturnUrl("https://evil.example/x", undefined), "https://evil.example/x", "no configured origin: any http(s) URL");
+  assert.equal(billingReturnUrl(undefined, "https://hrvst.example/account"), "https://hrvst.example/account");
+  assert.equal(billingReturnUrl("https://hrvst.example/a?b=1", "https://hrvst.example/account"), "https://hrvst.example/a?b=1");
+  assert.throws(() => billingReturnUrl("https://evil.example/account", "https://hrvst.example/account"), /must be on https:\/\/hrvst.example/);
+  assert.throws(() => billingReturnUrl("https://hrvst.example.evil.example/", "https://hrvst.example/"), /must be on/);
+  for (const bad of ["javascript:alert(1)", "ftp://hrvst.example/", "hrvst.example/account", "", undefined]) {
+    assert.throws(() => billingReturnUrl(bad, undefined), /returnUrl is required/, String(bad));
+  }
+  // The canonical form goes on, so Stripe and the Worker read the same address this check approved.
+  assert.equal(billingReturnUrl("https://hrvst.example\\@evil.example/", "https://hrvst.example/"), "https://hrvst.example/@evil.example/");
+  assert.equal(billingReturnUrl("https://hrvst.ex\nample/a\tb", "https://hrvst.example/"), "https://hrvst.example/ab");
+  assert.equal(billingReturnUrl(" https://HRVST.example/a ", "https://hrvst.example/"), "https://hrvst.example/a");
+  assert.throws(() => billingReturnUrl("https://hrvst.example/" + "a".repeat(2100), "https://hrvst.example/"), /at most 2048/);
+});
+
+test("an odd answer from the revenue Worker is a clear 502, never a crash or a page without an address", async () => {
+  const answers: Record<string, Response> = {};
+  const fetchImpl = async (url: string) => answers[new URL(url).pathname] ?? new Response("{}", { status: 404 });
+  const client = createRevenueClient("https://revenue.example", fetchImpl);
+  const failsWith = async (run: () => Promise<unknown>, status: number) => {
+    await assert.rejects(run, (e: unknown) => (e as { status?: number }).status === status && e instanceof Error && !(e instanceof TypeError));
+  };
+  // A failing answer whose body is JSON null, a list or a bare string.
+  for (const body of ["null", "[1]", '"down"']) {
+    answers["/v1/billing/portal"] = new Response(body, { status: 503 });
+    await failsWith(() => client.portal("t", "https://hrvst.example/"), 502);
+  }
+  // A 4xx keeps its status and only a text message is taken.
+  answers["/v1/billing/portal"] = new Response(JSON.stringify({ error: { message: { html: 1 }, code: 7 } }), { status: 409 });
+  await assert.rejects(() => client.portal("t", "https://hrvst.example/"), (e: { status?: number; message?: string; code?: unknown }) =>
+    e.status === 409 && e.message === "billing request failed (409)" && e.code === undefined);
+  // A 200 without a usable web address.
+  for (const body of ["null", "{}", JSON.stringify({ url: 5 }), JSON.stringify({ url: "javascript:alert(1)" }), JSON.stringify({ url: "not a url" })]) {
+    answers["/v1/subscriptions/checkout"] = new Response(body, { status: 200 });
+    await failsWith(() => client.checkout("t", "hrvst_pro", "https://hrvst.example/"), 502);
+  }
+  answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: "https://checkout.stripe.test/x", status: "paid" }), { status: 200 });
+  assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/x" });
+  // The canonical form goes on, so the browser opens the same address that was checked.
+  answers["/v1/subscriptions/checkout"] = new Response(JSON.stringify({ url: " https://checkout.stripe.test\\pay/a\tb\n" }), { status: 200 });
+  assert.deepEqual(await client.checkout("t", "hrvst_pro", "https://hrvst.example/"), { url: "https://checkout.stripe.test/pay/ab" });
+});
+
+test("a damaged plan in the Worker's catalog is left out instead of breaking the plan card", async () => {
+  const good = PLANS[1]!;
+  const fetchImpl = async () => new Response(JSON.stringify({ plans: [null, 7, { ...good, priceCents: "9.99" }, { ...good, interval: "week" }, { ...good, features: [{}] }, good] }), { status: 200 });
+  const plans = await createRevenueClient("https://revenue.example", fetchImpl).catalog();
+  assert.deepEqual(plans, [good]);
+  assert.equal(planCard(plans, null).plans[0]!.price, "$9.99 / month");
+});
+
+test("an entitlement answer that is not a list of products reads as no plan", async () => {
+  for (const body of [{ products: "hrvst" }, { products: [null, { product: "hrvst", plan: 3, status: "active" }] }]) {
+    const fetchImpl = async () => new Response(JSON.stringify(body), { status: 200 });
+    assert.equal(await createRevenueClient("https://revenue.example", fetchImpl).entitlement("t"), null);
+  }
 });

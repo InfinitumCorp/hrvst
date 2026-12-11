@@ -62,6 +62,7 @@ test("the API takes details on a capture and validates market filters", async ()
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = (body: unknown) =>
     fetch(`${base}/v1/captures`, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: JSON.stringify(body) });
+  const market = (q: string) => fetch(`${base}/v1/market?${q}`, { headers: { authorization: "Bearer svc" } });
   try {
     const base_ = { owner: "cid:api", note: "Overflowing bin by the bus stop.", placeLabel: "Bus stop", placeClass: "street" };
     const made = await post({ ...base_, category: "cleanliness", severity: "2", tags: "bins, bus-stop" });
@@ -71,8 +72,16 @@ test("the API takes details on a capture and validates market filters", async ()
     assert.equal(getBackend().captures.get(cap.id)?.category, "cleanliness");
     assert.equal((await post({ ...base_, category: "gossip" })).status, 400);
     assert.equal((await post({ ...base_, tags: "a,b,c,d,e,f" })).status, 400);
+    for (const severity of [true, [3], { level: 3 }]) assert.equal((await post({ ...base_, severity })).status, 400, `severity ${JSON.stringify(severity)}`);
+    assert.equal((await post({ ...base_, area: { lat: null, lon: null } })).status, 400, "no point, not the 0,0 area");
+    for (const note of [{ text: "Bin" }, ["Overflowing bin"], true]) {
+      const r = await post({ ...base_, note });
+      assert.equal(r.status, 400, `note ${JSON.stringify(note)}`);
+      assert.match((await r.json()).error, /note must be text/);
+    }
+    assert.equal((await post({ ...base_, placeLabel: { x: 1 } })).status, 400);
+    for (const bad of ["near=,", "near=,37.6", "near=55.7,"]) assert.equal((await market(bad)).status, 400, bad);
 
-    const market = (q: string) => fetch(`${base}/v1/market?${q}`, { headers: { authorization: "Bearer svc" } });
     assert.equal((await market("category=hazard&tag=road&minSeverity=3&sort=urgent")).status, 200);
     for (const bad of ["category=gossip", "minSeverity=9", "sort=loudest", `tag=${"x".repeat(25)}`]) assert.equal((await market(bad)).status, 400, bad);
   } finally {

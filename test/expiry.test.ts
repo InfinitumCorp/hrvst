@@ -64,47 +64,35 @@ test("the sweep retires expired packets but keeps the owner's text", () => {
   assert.throws(() => s.license(packet.id, "cid:buyer"), /not listed/);
 });
 
-test("licensing a packet that expired since the last sweep retires it fully: owner told, waiting mission reopened", () => {
+test("a sale or acceptance refused for expiry leaves retiring to the sweep, so the owner still hears the packet expired", () => {
   const s = store();
-  const m = s.postMission({ buyer: "cid:buyer", title: "Bins", brief: "", rewardCredits: 30, placeClass: "street" });
-  s.claimMission(m.id, "cid:field");
-  const cap = s.capture({ owner: "cid:field", note: "Overflowing bins.", placeLabel: "Yard", placeClass: "street" });
+  const activity = (cid: string) => s.snapshotFor(cid).activity.map((a) => a.kind);
+  const cap = s.capture({ owner: "cid:field", note: "Loose paving slab.", placeLabel: "Square", placeClass: "street" });
   const packet = s.refine(cap.id).packet!;
   s.decide(packet.id, "list", 10);
+  const m = s.postMission({ buyer: "cid:buyer", title: "Paving", brief: "", rewardCredits: 10, placeClass: "street" });
+  s.claimMission(m.id, "cid:field");
   s.submitMission(m.id, packet.id);
   packet.expiresAt = new Date(Date.now() - 1000).toISOString();
-  s.credit("cid:other", 50, "top up");
-  assert.throws(() => s.license(packet.id, "cid:other"), /expired/);
+  assert.throws(() => s.license(packet.id, "cid:buyer"), /expired/);
+  assert.throws(() => s.acceptMission(m.id, "cid:buyer"), /expired/);
+  assert.equal(packet.status, "listed", "a refused call changes nothing (it is not saved either)");
+  assert.equal(s.sweep().packetsRetired, 1);
   assert.equal(packet.status, "retired");
-  assert.equal(s.balance("cid:other"), 50, "nothing charged");
-  assert.notEqual(m.status, "submitted", "the mission no longer waits on a packet that cannot be delivered");
-  const kinds = s.activity.map((a) => `${a.account} ${a.kind}`);
-  assert.ok(kinds.includes("cid:field packet_expired"), kinds.join(", "));
-  assert.ok(kinds.includes("cid:buyer mission_released"), kinds.join(", "));
-  assert.equal(s.sweep().packetsRetired, 0, "the sweep has nothing left to do");
+  assert.ok(activity("cid:field").includes("packet_expired"), "the owner is told");
 });
 
-test("a submission whose packet expired since the last sweep cannot be accepted or sent", () => {
+test("the owner can still delete a packet retired at expiry, once", () => {
   const s = store();
-  const m = s.postMission({ buyer: "cid:buyer", title: "Signs", brief: "", rewardCredits: 30, placeClass: "street" });
-  s.claimMission(m.id, "cid:field");
-  const cap = s.capture({ owner: "cid:field", note: "Bent sign.", placeLabel: "Corner", placeClass: "street" });
+  const cap = s.capture({ owner: "cid:field", note: "Faded crossing paint.", placeLabel: "Crossing", placeClass: "street" });
   const packet = s.refine(cap.id).packet!;
-  s.decide(packet.id, "keep");
-  s.submitMission(m.id, packet.id);
-  const before = s.balance("cid:buyer");
-  packet.expiresAt = new Date(Date.now() - 1000).toISOString();
-  assert.throws(() => s.acceptMission(m.id, "cid:buyer"), /expired/);
-  assert.equal(packet.status, "retired");
-  assert.equal(m.status, "open", "reopened, reward still held");
-  assert.equal(s.balance("cid:field"), 0, "the contributor is not paid for an expired packet");
-  assert.equal(s.balance("cid:buyer"), before);
-
-  s.claimMission(m.id, "cid:field");
-  const cap2 = s.capture({ owner: "cid:field", note: "Another bent sign.", placeLabel: "Corner", placeClass: "street" });
-  const p2 = s.refine(cap2.id).packet!;
-  s.decide(p2.id, "keep");
-  p2.expiresAt = new Date(Date.now() - 1000).toISOString();
-  assert.throws(() => s.submitMission(m.id, p2.id), /expired/);
-  assert.equal(p2.status, "retired");
+  s.decide(packet.id, "list", 10);
+  s.sweep(Date.now() + 181 * DAY);
+  assert.throws(() => s.decide(packet.id, "list", 10, "cid:field"), /retired/);
+  assert.throws(() => s.decide(packet.id, "delete", undefined, "cid:other"), /owner/);
+  s.decide(packet.id, "delete", undefined, "cid:field");
+  assert.equal(packet.observation, "");
+  assert.equal(packet.placeLabel, "deleted");
+  assert.equal(cap.note, "");
+  assert.throws(() => s.decide(packet.id, "delete", undefined, "cid:field"), /retired/);
 });

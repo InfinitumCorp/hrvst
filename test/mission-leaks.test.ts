@@ -41,26 +41,25 @@ test("accepting is refused when the buyer already holds the packet", () => {
   const { store, mission, packet } = setup();
   // A licence that got there by another path (a data file from before the license check).
   store.grants.push({ id: "grn_old", packetId: packet.id, licensee: "cid:buyer", terms: "x", priceCredits: 0, contributorCredits: 0, platformCredits: 0, issuedAt: new Date().toISOString() });
-  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /already hold this packet/);
+  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /already hold this/);
 });
 
-test("a packet that expires while its submission waits reopens the mission; it cannot be accepted", () => {
+test("a packet that expires while its submission waits cannot be accepted; the buyer rejects it to reopen the mission", () => {
   const { store, mission, packet } = setup();
   store.sweep(Date.now() + 181 * DAY);
   assert.equal(store.packets.get(packet.id)!.status, "retired");
   const m = store.missions.get(mission.id)!;
-  assert.equal(m.status, "open");
-  assert.equal(m.packetId, undefined);
-  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /no submission/);
+  assert.equal(m.status, "submitted");
+  assert.throws(() => store.acceptMission(mission.id, "cid:buyer"), /deleted or expired/);
   assert.equal(store.balance("cid:alice"), 0);
-  assert.ok(store.snapshotFor("cid:buyer").activity.some((a) => a.kind === "mission_released"));
+  assert.equal(store.rejectMission(mission.id, "cid:buyer").status, "open");
   assert.equal(store.verifyLedger().ok, true);
 });
 
-test("turned-down packet ids are shown to nobody, and the buyer cannot buy the one they turned down", () => {
+test("turned-down packet ids are shown only to the buyer, and the buyer cannot buy the one they turned down", () => {
   const { store, mission, packet } = setup();
   store.rejectMission(mission.id, "cid:buyer");
-  assert.equal(mine(store, "cid:buyer", mission.id).rejectedPackets, undefined);
+  assert.deepEqual(mine(store, "cid:buyer", mission.id).rejectedPackets, [packet.id]);
   assert.throws(() => store.license(packet.id, "cid:buyer"), /turned this packet down/);
   assert.equal(store.balance("cid:alice"), 0);
   assert.equal(mine(store, "cid:bob", mission.id).rejectedPackets, undefined);

@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
-  COHORT_PRICE_PER_PERSON,
+  cohortPrice,
+  cohortShownPeople,
   describeUsage,
   UsageLedger,
   USAGE_MIN_EVENTS,
@@ -9,7 +10,7 @@ import {
   type UsageState,
   type UsageSummary,
 } from "./usage.ts";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { StrippedPhoto } from "./photo.ts";
 import {
@@ -42,8 +43,10 @@ import {
   type ProofCheck,
   type SubmissionPreview,
   type FactValue,
+  type BooksReport,
 } from "./types.ts";
 import { CHECKLISTS } from "./checklists.ts";
+import { getMasterKey, openValue, SealCache } from "./atrest.ts";
 import {
   SUMMARY_MAX_PACKETS,
   SUMMARY_MIN_PACKETS,
@@ -115,8 +118,11 @@ export interface MarketFilter {
 export const ANONYMOUS = "anonymous";
 /** How many activity lines the store keeps in all (and per person, below); a person's board shows their latest 50. */
 export const ACTIVITY_CAP = 20_000;
-/** And per person, so one very busy account cannot push everyone else's lines out. */
-export const ACTIVITY_PER_ACCOUNT = 100;
+/**
+ * How many activity lines one account keeps. Without it, one person claiming and releasing someone's
+ * mission over and over (each a line for the buyer) could fill the shared store and push out everyone's feed.
+ */
+export const ACTIVITY_PER_ACCOUNT = 200;
 /** Holds mission rewards between posting and acceptance. */
 export const ESCROW = "escrow";
 
@@ -125,6 +131,13 @@ export const SUBMISSION_NUDGE_MS = 1000 * 60 * 60 * 24 * 3;
 
 /** After this long without a submission, the buyer may cancel a claimed mission. */
 export const CLAIM_TIMEOUT_MS = 1000 * 60 * 60 * 24 * 7;
+/**
+ * How many missions one person can hold claimed (not yet submitted) at a time, so nobody can claim every
+ * open mission and sit on them until the buyers may cancel.
+ */
+export const OPEN_CLAIMS_PER_PERSON = 10;
+/** After giving a mission back, the same person waits this long to claim it again (each claim and release tells the buyer). */
+export const RECLAIM_WAIT_MS = 10 * 60_000;
 
 const RESTRICTED = new Set<PlaceClass>(["private_residence", "school", "hospital", "military", "home_interior"]);
 
@@ -133,6 +146,9 @@ function restrictedSalePlace(packet: { permittedUses: string[] }): string | null
   const mark = packet.permittedUses.find((use) => use.startsWith("restricted:"));
   return mark ? mark.slice("restricted:".length) : null;
 }
+
+/** Activity lines whose title is a packet's place name (the others carry a mission title, a category or an app). */
+const PLACE_TITLED = new Set<ActivityKind>(["sold", "packet_expired", "look_again", "follow_up_asked", "follow_up_listed"]);
 
 export class HrvstError extends Error {
   readonly status: number;
@@ -143,21 +159,6 @@ export class HrvstError extends Error {
   }
 }
 
-/**
- * Split `total` credits over `n` shares as evenly as whole credits allow: the first `total % n` shares
- * get one more. Nothing is lost to rounding, so the platform keeps exactly its fee.
- */
-export function splitEvenly(total: number, n: number): number[] {
-  const base = Math.floor(total / n);
-  const extra = total - base * n;
-  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
-}
-
-/** The price of a group report: per person, counted the way the report shows them (down to a multiple of 5). */
-export function cohortPrice(people: number): number {
-  return Math.floor(people / 5) * 5 * COHORT_PRICE_PER_PERSON;
-}
-
 function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
@@ -165,12 +166,6 @@ function sha256(value: string): string {
 function sha256Bytes(value: Buffer): string {
   return createHash("sha256").update(value).digest("hex");
 }
-
-/**
- * How many missions one person may hold claimed and not yet submitted. Without a cap one account could
- * claim every open mission and keep buyers waiting the 7 days before they may cancel.
- */
-export const MAX_OPEN_CLAIMS = 10;
 
 /** The most copies one mission can be posted in. */
 export const MISSION_MAX_COPIES = 20;
@@ -189,34 +184,48 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How far back a capture sent late may say it was seen. */
 export const OBSERVED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/**
- * How many captures one person may keep (deleted ones do not count). It keeps one account from filling
- * the store, which is written whole on every change.
- */
-export const CAPTURE_LIMIT = 5000;
-
 /** How many photos one person can keep on captures at a time. */
 export const PHOTO_LIMIT = 50;
 
+/**
+ * How many captures one person can hold at a time (deleted ones do not count). The store is one data file,
+ * so without a ceiling one account inside the write rate limit could add tens of thousands a day.
+ */
+export const CAPTURES_PER_PERSON = 25_000;
+
+/**
+ * A new id: 80 random bits as 20 hex digits. (It was 36 bits, so two of 20,000 captures shared an id
+ * about once in 300 stores, and the newer silently replaced the older in its map.) Ids already stored
+ * keep their shorter form.
+ */
 function nid(prefix: string): string {
-  return `${prefix}_${randomUUID().slice(0, 10)}`;
+  return `${prefix}_${randomBytes(10).toString("hex")}`;
 }
 
 function iso(ms = Date.now()): string {
   return new Date(ms).toISOString();
 }
 
-export function privacyFilter(raw: string): { text: string; redactions: string[] } {
+/** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
+export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
-  let text = raw;
+  // Full-width digits (an East Asian keyboard) become ordinary ones, or no number rule would see them.
+  // Phone keyboards also turn a hyphen into a dash, so the phone and ID rules accept those (\u2010-\u2015, \u2212).
+  let text = raw.replace(/[\uFF10-\uFF19]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
-    // Email, including addresses in Cyrillic or other scripts (иван@почта.рф). Matched only from the start
-    // of a run of address characters: the same matches, but linear instead of quadratic on long words.
+    // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
+    // Matched only from the start of a run of address characters: the same matches, but linear instead of quadratic on long words.
     [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
-    // Bank accounts: an IBAN (two letters, two check digits, up to 30 more), spaced in fours or not,
-    // that passes the mod-97 check. Before cards and plates, which would take pieces of it.
-    [/(?<![\p{L}\d])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![\p{L}\d])/gu, "[iban]", "bank-account", ibanValid],
+    // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
+    // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
+    // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
+    // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
+    // Infinitum's own @mentions (@conjure, @search, @scalvs...) name a product, not a person, and stay.
+    [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_@])/gu, "[handle]", "handle", (m) => !PRODUCT_MENTIONS.has(m.slice(1).toLowerCase())],
+    // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
+    [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
@@ -227,23 +236,27 @@ export function privacyFilter(raw: string): { text: string; redactions: string[]
     // Russian passport: series and number, 45 12 345678 or 4512 345678.
     [/(?<![\d+])(?:\d{2} \d{2}|\d{4}) \d{6}(?!\d)/g, "[id]", "national-id"],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
-    [/(?:\+7|(?<!\d)8)[\s-]*\(?\d{3}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?!\d)/g, "[phone]", "phone"],
-    // Any other number written with a + country code (+44 20 7946 0958, +380 44 123 4567): 8 to 15 digits.
-    [/(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){1,6}(?!\d)/g, "[phone]", "phone", (m) => {
-      const n = m.replace(/\D/g, "").length;
-      return n >= 8 && n <= 15;
-    }],
-    [/(?:\+?\d{1,3}[\s.-]?)?(?:\(?\d{3}\)?[\s.-]*)\d{3}[\s.-]*\d{4}\b/g, "[phone]", "phone"],
-    [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
-    // Social and messenger handles (@ivan_petrov on Telegram, X, Instagram). Infinitum's own @mentions
-    // (@conjure, @search, @scalvs...) name a product, not a person, and stay.
-    [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_@])/gu, "[handle]", "handle", (m) => !PRODUCT_MENTIONS.has(m.slice(1).toLowerCase())],
+    [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
+    [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],
+    // A Russian mobile without the 8 or +7, grouped 3-3-2-2 and starting with 9 (912-345-67-89).
+    [/(?<![\d\u2010-\u2015\u2212-])(?:\(9\d{2}\)\s?|9\d{2}[\s\u2010-\u2015\u2212-])\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
+    // A Russian landline without the 8 or +7: (495) 123-45-67 or 495 123-45-67. Without brackets the last
+    // two groups need their dashes, so a row of prices is not taken for one.
+    [/(?<![\d\u2010-\u2015\u2212-])(?:\([348]\d{2}\)\s?\d{3}[\s\u2010-\u2015\u2212-]\d{2}[\s\u2010-\u2015\u2212-]\d{2}|[348]\d{2}[\s\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{2})(?![\d\u2010-\u2015\u2212-])/g, "[phone]", "phone"],
+    // Any other number written in international form (+44 20 7946 0958, +375 29 123-45-67): a plus,
+    // then 8 to 15 digits in groups.
+    [/(?<![\w+])\+\d{1,3}(?:[\s.\u2010-\u2015\u2212-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
+    [/\b\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{4}\b/g, "[id]", "national-id"],
+    // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
+    [/(?<![\d\u2010-\u2015\u2212-])\d{3}[\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{3}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[id]", "national-id"],
+    [/(?<![\d-])\d{2}\s?\d{2}\s(?:№\s?)?\d{6}(?![\d-])/g, "[id]", "national-id"],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
     [/\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
   ];
   for (const [pattern, token, label, check] of rules) {
+    if (!plates && label === "plate-like") continue;
     let hit = false;
     text = text.replace(pattern, (match) => {
       if (check && !check(match)) return match;
@@ -263,20 +276,14 @@ export function isGtin(digits: string): boolean {
   return (10 - (sum % 10)) % 10 === Number(digits[digits.length - 1]);
 }
 
+/** Whether the match holds from `min` to `max` digits. */
+function digitCount(match: string, min: number, max: number): boolean {
+  const n = match.replace(/\D/g, "").length;
+  return n >= min && n <= max;
+}
+
 /** @mentions that call an Infinitum product rather than name a person; the privacy filter leaves them. */
 const PRODUCT_MENTIONS = new Set(["conjure", "search", "scalvs", "scalus", "architect", "hrvst", "harvest", "openclaw"]);
-
-/** The IBAN check: move the first four characters to the end, letters become 10 to 35, and mod 97 is 1. */
-function ibanValid(match: string): boolean {
-  const iban = match.replace(/ /g, "");
-  if (iban.length < 15 || iban.length > 34) return false;
-  let rest = 0;
-  for (const ch of iban.slice(4) + iban.slice(0, 4)) {
-    const digits = /\d/.test(ch) ? ch : String(ch.charCodeAt(0) - 55);
-    for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
-  }
-  return rest === 1;
-}
 
 /** The check digits of a Russian INN: one for an organisation's 10 digits, two for a person's 12. */
 function innValid(match: string): boolean {
@@ -284,6 +291,19 @@ function innValid(match: string): boolean {
   const check = (weights: number[]) => (weights.reduce((sum, w, i) => sum + w * d[i]!, 0) % 11) % 10;
   if (d.length === 10) return check([2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[9];
   return check([7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[10] && check([3, 7, 2, 4, 10, 3, 5, 9, 4, 6, 8]) === d[11];
+}
+
+/** The IBAN check: country and check digits moved to the end, letters as 10-35, the number mod 97 is 1. */
+function iban(match: string): boolean {
+  const compact = match.replace(/\s/g, "");
+  if (compact.length < 15 || compact.length > 34) return false;
+  const moved = compact.slice(4) + compact.slice(0, 4);
+  let rest = 0;
+  for (const ch of moved) {
+    const v = ch >= "A" && ch <= "Z" ? String(ch.charCodeAt(0) - 55) : ch;
+    for (const d of v) rest = (rest * 10 + Number(d)) % 97;
+  }
+  return rest === 1;
 }
 
 /** The Luhn checksum that payment card numbers carry; random digit runs fail it nine times in ten. */
@@ -308,6 +328,17 @@ function bounded(value: string, max: number, what: string): string {
   const text = value.trim();
   if (text.length > max) throw new HrvstError(`${what} is too long (at most ${max} characters)`);
   return text;
+}
+
+/**
+ * Text, or a number written out; missing or null is "". Anything else is refused: String() would keep an object as
+ * "[object Object]", and one carrying its own "toString" key would throw instead of being a 400.
+ */
+export function textFrom(value: unknown, what: string): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  throw new HrvstError(`${what} must be text`);
 }
 
 function creditsIn(value: number, what: string): number {
@@ -349,10 +380,20 @@ const TAG = /^[\p{Ll}\p{N}][\p{Ll}\p{N}-]{0,23}$/u;
 /** The area grid: 0.01 degrees, about 1.1 km north to south. */
 export const AREA_GRID = 0.01;
 
+/**
+ * A number given as a number or as a numeric string. Anything else (null, true, "", [], an object) is NaN,
+ * where Number() would have turned null, "" and [] into 0 and true into 1.
+ */
+export function numberFrom(v: unknown): number {
+  if (typeof v === "number") return v;
+  if (typeof v === "string" && v.trim()) return Number(v);
+  return NaN;
+}
+
 /** Snap a point to the area grid. Anything finer than the grid never reaches the store. */
 export function coarseArea(lat: unknown, lon: unknown): Area {
-  const la = Number(lat);
-  const lo = Number(lon);
+  const la = numberFrom(lat);
+  const lo = numberFrom(lon);
   if (!Number.isFinite(la) || !Number.isFinite(lo) || Math.abs(la) > 90 || Math.abs(lo) > 180) {
     throw new HrvstError("area needs a latitude from -90 to 90 and a longitude from -180 to 180");
   }
@@ -378,13 +419,13 @@ export function questionsFrom(input: unknown): Question[] {
   if (input.length > 10) throw new HrvstError("at most 10 questions");
   return input.map((raw, i) => {
     const q = (raw ?? {}) as Record<string, unknown>;
-    const text = bounded(String(q.text ?? ""), LIMITS.title + 80, "question").trim();
+    const text = bounded(textFrom(q.text, "question"), LIMITS.title + 80, "question").trim();
     if (!text) throw new HrvstError(`question ${i + 1} has no text`);
-    const kind = String(q.kind ?? "text") as QuestionKind;
+    const kind = (textFrom(q.kind, "kind") || "text") as QuestionKind;
     if (!QUESTION_KINDS.includes(kind)) throw new HrvstError(`question ${i + 1}: kind must be yesno, number, choice or text`);
     const question: Question = { id: `q${i + 1}`, text, kind, required: q.required !== false };
     if (kind === "choice") {
-      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => String(o).trim()).filter(Boolean))] : [];
+      const options = Array.isArray(q.options) ? [...new Set(q.options.map((o) => textFrom(o, "option").trim()).filter(Boolean))] : [];
       if (options.length < 2 || options.length > 8) throw new HrvstError(`question ${i + 1}: a choice needs 2 to 8 options`);
       for (const o of options) bounded(o, 60, "option");
       question.options = options;
@@ -414,15 +455,15 @@ export function answersFor(questions: Question[], input: unknown): Record<string
       if (typeof value !== "boolean") throw new HrvstError(`${q.id}: answer yes or no`);
       out[q.id] = value;
     } else if (q.kind === "number") {
-      // A number, or text that is one ("12"); never true, [] or {} turned into a number.
-      const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+      const n = numberFrom(value);
       if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
       out[q.id] = n;
     } else if (q.kind === "choice") {
-      if (!q.options!.includes(String(value))) throw new HrvstError(`${q.id}: pick one of the options`);
-      out[q.id] = String(value);
+      const picked = textFrom(value, q.id);
+      if (!q.options!.includes(picked)) throw new HrvstError(`${q.id}: pick one of the options`);
+      out[q.id] = picked;
     } else {
-      const text = bounded(String(value), 300, "answer");
+      const text = bounded(textFrom(value, q.id), 300, "answer");
       out[q.id] = privacyFilter(text).text;
     }
   }
@@ -441,7 +482,7 @@ export function details(input: Details): Details {
   }
   if (input.tags !== undefined) {
     if (!Array.isArray(input.tags) || input.tags.length > 5) throw new HrvstError("at most 5 tags");
-    const tags = [...new Set(input.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+    const tags = [...new Set(input.tags.map((t) => textFrom(t, "a tag").trim().toLowerCase()).filter(Boolean))];
     for (const tag of tags) {
       if (!TAG.test(tag)) throw new HrvstError("a tag is up to 24 letters, digits or hyphens");
       if (/\d{5,}/.test(tag)) throw new HrvstError("a tag cannot hold a long number");
@@ -507,6 +548,12 @@ function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): n
   return Math.round(score * 100) / 100;
 }
 
+/** A poster's own id for a mission request (POST /v1/missions `clientRef`), like a capture's clientRef. */
+export const MISSION_REF = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** A payment reference on a top-up (POST /v1/credits `ref`). */
+const TOP_UP_REF = /^[A-Za-z0-9._:-]{1,120}$/;
+
 export class HrvstBackend {
   captures = new Map<string, Capture>();
   packets = new Map<string, Packet>();
@@ -519,48 +566,89 @@ export class HrvstBackend {
   /** Built-in usage collection for Infinitum user files; see usage.ts. */
   usage = new UsageLedger();
   /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
-  cohortSales: Array<{ buyer: string; app: string; at: string }> = [];
-  /** Recent summary sales, by the packets each covered, so overlapping summaries cannot be subtracted. */
-  summarySales: Array<{ buyer: string; category: Category; at: string; packets: string[] }> = [];
+  /** Group reports sold: who bought which app's report when, and the report itself (records before it was kept have none). */
+  cohortSales: Array<{ buyer: string; app: string; at: string; report?: CohortReport }> = [];
+  /** Checklist summaries sold in the last 30 days, with the packets each covered (see buySummary). */
+  summarySales: SummarySale[] = [];
   /** Photo files by capture id, metadata already stripped. Kept apart from the board, which only shows PhotoRef. */
   photos = new Map<string, { type: PhotoRef["type"]; bytes: Buffer }>();
   balances = new Map<string, number>();
   private chainTip: string | null = null;
-  /** Captures each person keeps that are not deleted, for CAPTURE_LIMIT. */
-  private liveCaptures = new Map<string, number>();
+  /** Sealed values from the last save; see SealCache. */
+  private seals = new SealCache();
 
   constructor() {
     this.credit("platform", 0, "open");
   }
 
-  /** Captures sent with a device id, by `owner|clientRef`, so a resend is found without a scan. Built on first use. */
-  private clientRefs?: Map<string, Capture>;
-  private byClientRef(): Map<string, Capture> {
-    if (!this.clientRefs) {
-      this.clientRefs = new Map();
-      for (const c of this.captures.values()) if (c.clientRef) this.clientRefs.set(`${c.owner}|${c.clientRef}`, c);
-    }
-    return this.clientRefs;
-  }
-
   /** Add a line to one person's activity feed. The oldest lines go once the feed store passes its cap. */
   private notify(account: string, kind: ActivityKind, title: string, extra: Pick<Activity, "packetId" | "missionId" | "credits"> = {}) {
+    const count = this.activityCounts();
+    let mine = (count.get(account) ?? 0) + 1;
     this.activity.push({ id: nid("act"), account, kind, at: iso(), title, ...extra });
-    let mine = 0;
-    for (const a of this.activity) if (a.account === account) mine++;
-    if (mine > ACTIVITY_PER_ACCOUNT) this.activity.splice(this.activity.findIndex((a) => a.account === account), 1);
-    if (this.activity.length > ACTIVITY_CAP) this.activity.splice(0, this.activity.length - ACTIVITY_CAP);
+    // Past the cap this account's oldest lines go, so its feed stays at the cap without touching anyone else's.
+    while (mine > ACTIVITY_PER_ACCOUNT) {
+      this.activity.splice(this.activity.findIndex((a) => a.account === account), 1);
+      mine--;
+    }
+    count.set(account, mine);
+    if (this.activity.length > ACTIVITY_CAP) {
+      for (const gone of this.activity.splice(0, this.activity.length - ACTIVITY_CAP)) count.set(gone.account, (count.get(gone.account) ?? 1) - 1);
+    }
   }
 
-  credit(account: string, delta: number, reason: string) {
+  /** Account to its number of activity lines, built once per activity list. */
+  private activityCount?: { of: Activity[]; count: Map<string, number> };
+
+  private activityCounts(): Map<string, number> {
+    if (this.activityCount?.of !== this.activity) {
+      const count = new Map<string, number>();
+      for (const a of this.activity) count.set(a.account, (count.get(a.account) ?? 0) + 1);
+      this.activityCount = { of: this.activity, count };
+    }
+    return this.activityCount.count;
+  }
+
+  credit(account: string, delta: number, reason: string, ref?: string) {
     const next = (this.balances.get(account) ?? 0) + delta;
     if (next < 0) throw new HrvstError(`${account} does not have enough Harvest Credits`);
     this.balances.set(account, next);
-    this.ledger.push({ id: nid("led"), account, delta, reason, at: iso() });
+    this.ledger.push({ id: nid("led"), account, delta, reason, at: iso(), ...(ref !== undefined ? { ref } : {}) });
   }
 
   balance(account: string): number {
     return this.balances.get(account) ?? 0;
+  }
+
+  /**
+   * Do the money books hold? Every balance must equal the sum of that account's credit lines and not be
+   * below zero, and escrow must hold exactly the rewards of missions still to be decided. At most 20
+   * problems are listed.
+   */
+  checkBooks(): BooksReport {
+    const sums = new Map<string, number>();
+    for (const e of this.ledger) sums.set(e.account, (sums.get(e.account) ?? 0) + e.delta);
+    const problems: string[] = [];
+    let credits = 0;
+    for (const account of new Set([...this.balances.keys(), ...sums.keys()])) {
+      const balance = this.balance(account);
+      const sum = sums.get(account) ?? 0;
+      credits += balance;
+      if (balance !== sum) problems.push(`${account}: balance ${balance}, but its credit lines add up to ${sum}`);
+      else if (balance < 0) problems.push(`${account}: balance ${balance} is below zero`);
+    }
+    let held = 0;
+    for (const m of this.missions.values()) {
+      if (m.escrowed && (m.status === "open" || m.status === "claimed" || m.status === "submitted")) held += m.rewardCredits;
+    }
+    const escrow = this.balance(ESCROW);
+    if (escrow !== held) problems.push(`escrow holds ${escrow}, but missions still to be decided add up to ${held}`);
+    return { ok: problems.length === 0, accounts: this.balances.size, credits, escrow, held, problems: problems.slice(0, 20) };
+  }
+
+  /** One account's credit lines, oldest first. */
+  ledgerFor(account: string): CreditEntry[] {
+    return this.ledger.filter((e) => e.account === account);
   }
 
   capture(input: {
@@ -576,17 +664,17 @@ export class HrvstBackend {
     if (!input.owner.trim() || !note) throw new HrvstError("owner and note are required");
     const owner = account(input.owner, "owner");
     if (note.length > 2000) throw new HrvstError("note is too long");
-    const live = this.liveCaptures.get(owner) ?? 0;
-    if (live >= CAPTURE_LIMIT) throw new HrvstError(`at most ${CAPTURE_LIMIT} captures per person; delete some first`, 409);
+    const placeLabel = bounded(input.placeLabel, LIMITS.label, "placeLabel") || "unspecified";
     const capture: Capture = {
       id: nid("cap"),
       owner,
       note,
-      placeLabel: bounded(input.placeLabel, LIMITS.label, "placeLabel") || "unspecified",
+      placeLabel,
       placeClass: input.placeClass,
       mediaKind: input.mediaKind ?? "glasses",
       capturedAt: iso(),
-      rawDigest: sha256(`${owner}|${note}|${input.placeLabel}`),
+      // Over the trimmed values actually kept, so the same capture twice digests the same.
+      rawDigest: sha256(`${owner}|${note}|${placeLabel}`),
       status: "captured",
       redactions: [],
       ...details(input),
@@ -595,9 +683,24 @@ export class HrvstBackend {
       if (RESTRICTED.has(input.placeClass)) throw new HrvstError("a restricted place cannot carry an area", 400);
       capture.area = coarseArea(input.area.lat, input.area.lon);
     }
+    const held = this.heldCaptures();
+    const count = held.get(owner) ?? 0;
+    if (count >= CAPTURES_PER_PERSON) throw new HrvstError(`at most ${CAPTURES_PER_PERSON} captures per person; delete some first`, 409);
     this.captures.set(capture.id, capture);
-    this.liveCaptures.set(owner, live + 1);
+    held.set(owner, count + 1);
     return capture;
+  }
+
+  /** Owner to the number of captures they hold (not deleted), built once per captures map so a capture is not a scan. */
+  private held?: { of: Map<string, Capture>; count: Map<string, number> };
+
+  private heldCaptures(): Map<string, number> {
+    if (this.held?.of !== this.captures) {
+      const count = new Map<string, number>();
+      for (const c of this.captures.values()) if (c.status !== "deleted") count.set(c.owner, (count.get(c.owner) ?? 0) + 1);
+      this.held = { of: this.captures, count };
+    }
+    return this.held.count;
   }
 
   /**
@@ -611,9 +714,8 @@ export class HrvstBackend {
     const ref = input.clientRef;
     if (ref !== undefined) {
       if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
-      const owner = input.owner.trim();
-      const known = this.byClientRef().get(`${owner}|${ref}`);
-      if (known) return { capture: known, created: false };
+      const earlier = this.byClientRef(input.owner.trim(), ref);
+      if (earlier) return { capture: earlier, created: false };
     }
     let observedAt: string | undefined;
     if (input.observedAt !== undefined) {
@@ -627,10 +729,25 @@ export class HrvstBackend {
     const capture = this.capture(rest);
     if (ref) {
       capture.clientRef = ref;
-      this.byClientRef().set(`${capture.owner}|${ref}`, capture);
+      this.byClientRef(capture.owner, ref);
+      this.clientRefs!.index.set(`${capture.owner}\u0000${ref}`, capture.id);
     }
     if (observedAt) capture.observedAt = observedAt;
     return { capture, created: true };
+  }
+
+  /** Owner + clientRef to capture id, built once per captures map so a retry is not a scan of every capture. */
+  private clientRefs?: { of: Map<string, Capture>; index: Map<string, string> };
+
+  /** The owner's capture sent with this clientRef, if it is still there (erasing a capture drops its clientRef). */
+  private byClientRef(owner: string, ref: string): Capture | undefined {
+    if (this.clientRefs?.of !== this.captures) {
+      const index = new Map<string, string>();
+      for (const c of this.captures.values()) if (c.clientRef) index.set(`${c.owner}\u0000${c.clientRef}`, c.id);
+      this.clientRefs = { of: this.captures, index };
+    }
+    const c = this.captures.get(this.clientRefs.index.get(`${owner}\u0000${ref}`) ?? "");
+    return c && c.owner === owner && c.clientRef === ref ? c : undefined;
   }
 
   /**
@@ -739,7 +856,9 @@ export class HrvstBackend {
     rows.forEach((row, n) => {
       const line = n + 1;
       if ("error" in row) return void result.errors.push({ row: line, error: row.error });
-      const digest = sha256(`${who}|${String(row.note ?? "").trim()}|${row.placeLabel}`);
+      // The same rule capture() digests by: trimmed note and place label, with the label
+      // it would keep when the column is missing.
+      const digest = sha256(`${who}|${String(row.note ?? "").trim()}|${String(row.placeLabel ?? "").trim().slice(0, LIMITS.label) || "unspecified"}`);
       if (seen.has(digest)) return void result.duplicates.push(line);
       try {
         const capture = this.capture({ ...row, owner: who });
@@ -763,19 +882,23 @@ export class HrvstBackend {
     const capture = this.requireCapture(captureId);
     mustBe(actor, capture.owner, "owner");
     if (capture.status === "deleted") throw new HrvstError("capture was deleted", 409);
-    // One capture makes one packet: refining again would put the same observation on sale twice.
-    if (capture.status === "refined") throw new HrvstError("capture is already refined", 409);
+    // Refined already (a double tap, a retry after a lost reply): hand back the packet it made. A second
+    // packet would put the same observation on sale twice, and deleting one would leave the other behind.
+    if (capture.status === "refined") {
+      for (const packet of this.packets.values()) if (packet.captureId === capture.id) return { capture, packet };
+      throw new HrvstError("capture was already refined", 409);
+    }
     if (RESTRICTED.has(capture.placeClass) && !optedIn) {
       capture.status = "excluded";
       capture.excludedReason = `${capture.placeClass} stays on the device until the owner opts in`;
       return { capture };
     }
     const filtered = privacyFilter(capture.note);
-    // The place label is shown in the market to anyone, so it is filtered like the note.
-    const label = privacyFilter(capture.placeLabel);
+    // Every buyer sees the place on the market before paying, so it is filtered like the note.
+    const place = privacyFilter(capture.placeLabel, { plates: false });
     capture.note = filtered.text;
-    capture.placeLabel = label.text.trim() || "unspecified";
-    capture.redactions = [...new Set([...filtered.redactions, ...label.redactions])];
+    capture.placeLabel = place.text.slice(0, LIMITS.label);
+    capture.redactions = [...new Set([...filtered.redactions, ...place.redactions])];
     capture.status = "refined";
     const packet = this.packagePacket(capture);
     if (RESTRICTED.has(capture.placeClass)) packet.permittedUses = [`restricted:${capture.placeClass}`];
@@ -815,6 +938,9 @@ export class HrvstBackend {
   decide(packetId: string, action: "keep" | "list" | "delete", priceCredits?: number, actor?: string): Packet {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
+    // A packet retired at expiry still holds the owner's words, so they can still delete it.
+    const deletable = action === "delete" && this.captures.get(packet.captureId)?.status !== "deleted";
+    if (packet.status === "retired" && !deletable) throw new HrvstError("packet is retired", 409);
     if (action === "delete") {
       // An expired packet is retired but its text is still the owner's to wipe; a deleted one is done.
       const capture = this.captures.get(packet.captureId);
@@ -827,6 +953,7 @@ export class HrvstBackend {
       packet.status = "private";
       return packet;
     }
+    // Refuse before changing anything: a refused listing must not leave a new price behind.
     const restricted = restrictedSalePlace(packet);
     if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
     if (priceCredits !== undefined) {
@@ -1077,16 +1204,20 @@ export class HrvstBackend {
     lapsed(mission);
     owner = account(owner, "owner");
     if (owner === mission.buyer) throw new HrvstError("buyer cannot claim their own mission");
-    let holding = 0;
-    for (const m of this.missions.values()) if (m.status === "claimed" && m.claimer === owner) holding++;
-    if (holding >= MAX_OPEN_CLAIMS) {
-      throw new HrvstError(`you already hold ${MAX_OPEN_CLAIMS} claimed missions; submit or give one back first`, 409);
-    }
     if (mission.batch) {
       const taken = [...this.missions.values()].some((m) =>
         m.batch?.id === mission.batch!.id && m.id !== mission.id && m.claimer === owner &&
         (m.status === "claimed" || m.status === "submitted" || m.status === "accepted"));
       if (taken) throw new HrvstError("you already have a copy of this mission; each copy goes to someone else", 409);
+    }
+    const gaveBack = this.releasedAt.get(`${mission.id} ${owner}`);
+    if (gaveBack !== undefined && Date.now() - gaveBack < RECLAIM_WAIT_MS) {
+      throw new HrvstError("you gave this mission back a moment ago; try again in a few minutes", 429);
+    }
+    let holding = 0;
+    for (const m of this.missions.values()) if (m.status === "claimed" && m.claimer === owner) holding++;
+    if (holding >= OPEN_CLAIMS_PER_PERSON) {
+      throw new HrvstError(`you already hold ${OPEN_CLAIMS_PER_PERSON} claimed missions; submit or give one back first`, 409);
     }
     mission.status = "claimed";
     mission.claimer = owner;
@@ -1095,12 +1226,18 @@ export class HrvstBackend {
     return mission;
   }
 
+  /** "<mission id> <person>" → when they last gave it back. In memory only: the wait is minutes, not worth keeping over a restart. */
+  private releasedAt = new Map<string, number>();
+
   /** The claimer gives the mission back so someone else can take it. */
   releaseMission(missionId: string, actor?: string): Mission {
     const mission = this.requireMission(missionId);
     mustBe(actor, mission.claimer, "claimer");
     if (mission.status !== "claimed") throw new HrvstError("only a claimed mission can be released", 409);
     this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+    const now = Date.now();
+    if (this.releasedAt.size >= 10_000) for (const [key, at] of this.releasedAt) if (now - at >= RECLAIM_WAIT_MS) this.releasedAt.delete(key);
+    this.releasedAt.set(`${mission.id} ${mission.claimer}`, now);
     return this.reopen(mission);
   }
 
@@ -1133,17 +1270,16 @@ export class HrvstBackend {
     const packet = this.requirePacket(packetId);
     if (packet.owner !== mission.claimer) throw new HrvstError("packet is not owned by the claimer");
     if (mission.rejectedPackets?.includes(packet.id)) throw new HrvstError("the buyer already turned this packet down", 409);
-    // The buyer would pay twice for one observation: once already, or through another of their missions.
-    const held = this.grants.some((g) => g.packetId === packet.id && g.licensee === mission.buyer) ||
-      [...this.missions.values()].some((m) => m.id !== mission.id && m.buyer === mission.buyer && m.packetId === packet.id &&
-        (m.status === "submitted" || m.status === "accepted"));
-    if (held) throw new HrvstError("the buyer already has this packet; send a different one", 409);
-    if (this.retireIfExpired(packet)) throw new HrvstError("packet has expired", 409);
     if (packet.status === "draft" || packet.status === "retired") {
       throw new HrvstError("packet must be kept or listed before it can fulfil a mission");
     }
     const restricted = restrictedSalePlace(packet);
     if (restricted) throw new HrvstError(`observations from ${restricted} are not sold`, 403);
+    // A packet past its expiry is out of the sale window even before the sweep retires it; it must not
+    // fulfil a mission. Refuse here the same way selling it directly does (license()).
+    if (new Date(packet.expiresAt).getTime() < Date.now()) {
+      throw new HrvstError("this observation has passed its sale window", 409);
+    }
     if (mission.area) {
       const km = mission.withinKm ?? MISSION_DEFAULT_KM;
       if (!packet.area) throw new HrvstError(`this mission wants an observation within ${km} km of its area: capture with the approximate area turned on`);
@@ -1187,12 +1323,25 @@ export class HrvstBackend {
     if (mission.status !== "submitted" || !mission.packetId || !mission.claimer) {
       throw new HrvstError("mission has no submission", 409);
     }
-    const sent = this.requirePacket(mission.packetId);
-    // Expired since the last sweep: retire it now (which reopens this mission) rather than pay for it.
-    if (this.retireIfExpired(sent)) throw new HrvstError("the packet sent for this mission has expired; the mission is open again", 409);
-    if (sent.status === "retired") throw new HrvstError("the packet sent for this mission has expired or was deleted", 409);
-    if (this.grants.some((g) => g.packetId === sent.id && g.licensee === mission.buyer)) {
-      throw new HrvstError("you already hold this packet; turn the submission down instead", 409);
+    // The buyer commits to a real observation. A packet the contributor deleted meanwhile, or one
+    // that lapsed past expiry, is retired and the text is gone (or no longer sellable), so accepting
+    // would charge full price for nothing. Refuse, leaving the reward in escrow for the buyer to
+    // reject the submission and reopen the mission with another packet.
+    const packet = this.requirePacket(mission.packetId);
+    if (packet.status === "retired") {
+      throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
+    }
+    // The packet may have crossed its expiry without the sweep running yet: a plain answer would
+    // deliver (and charge for) an observation past its sale window. Refused without retiring it here:
+    // a refused call is not saved, and the sweep retires it and tells the owner it expired.
+    if (new Date(packet.expiresAt).getTime() < Date.now()) {
+      throw new HrvstError("the submission's observation was deleted or expired; reject it to reopen the mission", 409);
+    }
+    // The same packet sent again (to the next round of a repeating mission, or to another of the buyer's
+    // missions) would charge the buyer a second time for an observation they already hold. Checked here, not
+    // at submit, so the contributor does not learn that this anonymous buyer bought it before.
+    if (this.grants.some((g) => g.packetId === packet.id && g.licensee === mission.buyer)) {
+      throw new HrvstError("you already hold this observation; reject it to reopen the mission", 409);
     }
     this.credit(mission.escrowed ? ESCROW : mission.buyer, -mission.rewardCredits, `mission ${mission.id}`);
     const platform = Math.round((mission.rewardCredits * PLATFORM_FEE_BPS) / 10_000);
@@ -1224,6 +1373,10 @@ export class HrvstBackend {
     if (this.grants.some((g) => g.packetId === packet.id && g.licensee === licensee)) {
       throw new HrvstError("licensee already holds this packet", 409);
     }
+    // Past its sale window before the sweep ran: refused, and left for the sweep to retire (and tell the owner).
+    if (new Date(packet.expiresAt).getTime() < Date.now()) {
+      throw new HrvstError("packet has expired", 409);
+    }
     for (const m of this.missions.values()) {
       if (m.buyer !== licensee) continue;
       if (m.status === "submitted" && m.packetId === packet.id) {
@@ -1231,8 +1384,6 @@ export class HrvstBackend {
       }
       if (m.rejectedPackets?.includes(packet.id)) throw new HrvstError("you turned this packet down for one of your missions", 409);
     }
-    // Expired since the last sweep: retire it properly here (the sweep skips retired packets).
-    if (this.retireIfExpired(packet)) throw new HrvstError("packet has expired", 409);
     const price = packet.priceCredits;
     this.credit(licensee, -price, `license ${packet.id}`);
     const platform = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
@@ -1254,23 +1405,10 @@ export class HrvstBackend {
     return grant;
   }
 
-  /** True (and the packet retired as the sweep would) when it is past its expiry but not yet retired. */
-  private retireIfExpired(packet: Packet, now = Date.now()): boolean {
-    if (packet.status === "retired" || Date.parse(packet.expiresAt) >= now) return false;
-    this.expirePacket(packet);
-    return true;
-  }
-
-  /** Retire an expired packet: its owner hears, and a mission still waiting on it reopens (reward held). */
+  /** Retire an expired packet: its owner hears. A mission waiting on it stays with the buyer, who rejects it to reopen. */
   private expirePacket(packet: Packet) {
     if (packet.status === "listed" || packet.status === "private") this.notify(packet.owner, "packet_expired", packet.placeLabel, { packetId: packet.id });
     packet.status = "retired";
-    for (const mission of this.missions.values()) {
-      if (mission.status !== "submitted" || mission.packetId !== packet.id) continue;
-      this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
-      if (mission.claimer) this.notify(mission.claimer, "submission_rejected", mission.title, { missionId: mission.id, packetId: packet.id });
-      this.reopen(mission);
-    }
   }
 
   /**
@@ -1380,28 +1518,35 @@ export class HrvstBackend {
   }
 
   /** The licensee collects what they paid for. The contributor stays anonymous. */
-  delivery(grantId: string, actor?: string): Delivery {
+  delivery(grantId: string, actor?: string, chain = this.walkChain()): Delivery {
     const grant = this.grants.find((g) => g.id === grantId);
     if (!grant) throw new HrvstError("grant not found", 404);
     mustBe(actor, grant.licensee, "licensee");
-    return this.deliver(grant, this.cachedChain());
+    return this.deliveryOf(grant, chain);
   }
 
-  /** Every licence this person holds, as they would collect it, oldest first. The chain is walked once. */
-  purchasesFor(cid: string): Delivery[] {
-    const chain = this.cachedChain();
-    return this.grants.filter((g) => g.licensee === cid).map((g) => this.deliver(g, chain));
-  }
-
-  private deliver(grant: Grant, { report, sealed }: { report: ChainReport; sealed: Set<string> }): Delivery {
+  private deliveryOf(grant: Grant, chain: ReturnType<HrvstBackend["walkChain"]>): Delivery {
     const { owner: _o, captureId: _c, status: _s, priceCredits: _p, remindAt: _r, ...packet } = this.requirePacket(grant.packetId);
+    const { report, sealed } = chain;
     const check: ProofCheck = !report.ok ? "broken" : sealed.has(packet.id) ? "verified" : "linked";
     const mission = grant.terms.startsWith("mission:") ? this.missions.get(grant.terms.slice("mission:".length)) : undefined;
     if (mission?.questions) return { grant, packet, check, questions: mission.questions, answers: mission.answers ?? {} };
     return { grant, packet, check };
   }
 
-  /** Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved. */
+  /** Every licence this person holds, as they would collect it, oldest first. */
+  purchasesFor(cid: string): Delivery[] {
+    // One walk of the proof chain serves every purchase, not one walk per purchase; and each grant is
+    // used as found, not looked up again among all grants.
+    const chain = this.walkChain();
+    return this.grants.filter((g) => g.licensee === cid).map((g) => this.deliveryOf(g, chain));
+  }
+
+  /**
+   * Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved.
+   * While a packet's fault is still waiting to be handed to Architect, asking again returns that same
+   * signal, so a double tap does not open two service requests.
+   */
   signalArchitect(packetId: string, actor?: string, routingNote?: string): ArchitectSignal {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
@@ -1411,9 +1556,8 @@ export class HrvstBackend {
     if (restrictedSalePlace(packet) === "military" || this.captures.get(packet.captureId)?.placeClass === "military") {
       throw new HrvstError("HRVST does not task military systems", 403);
     }
-    if (this.signals.some((sig) => sig.packetId === packet.id && !sig.delivered)) {
-      throw new HrvstError("this packet is already waiting to go to Architect", 409);
-    }
+    const pending = this.signals.find((item) => item.packetId === packet.id && !item.delivered);
+    if (pending) return pending;
     let goal = `Field observation ${packet.id} at ${packet.placeLabel}: ${packet.observation}. Prepare a service request and stop for approval before any irreversible step.`;
     if (
       routingNote &&
@@ -1445,7 +1589,12 @@ export class HrvstBackend {
   }
 
   /** Issue Harvest Credits to an account (a purchase or a grant settled outside HRVST). */
-  topUp(account: string, credits: number, reason: string): number {
+  /**
+   * Issue credits after payment. With `ref` (the payment's own reference), the same ref for the same account
+   * is credited once: a settlement service that retries after a lost reply does not pay the person twice.
+   * The ref is kept in the ledger entry's own `ref` field, so this holds across restarts.
+   */
+  topUp(account: string, credits: number, reason: string, ref?: string): number {
     const who = account.trim();
     if (!who || who === ESCROW || who === "platform") throw new HrvstError("a person or buyer account is required");
     if (!Number.isInteger(credits) || credits < 1) throw new HrvstError("credits must be a whole number of at least 1");
@@ -1453,9 +1602,26 @@ export class HrvstBackend {
     bounded(who, LIMITS.id, "account");
     bounded(reason, LIMITS.title, "reason");
     if (!reason.trim()) throw new HrvstError("a reason is required");
-    this.credit(who, credits, `top up: ${reason.trim()}`);
+    if (ref !== undefined && !TOP_UP_REF.test(ref)) throw new HrvstError("ref must be 1 to 120 letters, digits or . _ : -");
+    if (ref !== undefined && this.topUpSeen(who, ref)) return this.balance(who);
+    this.credit(who, credits, `top up: ${reason.trim()}`, ref);
+    if (ref !== undefined) this.topUpRefs!.keys.add(`${who} ${ref}`);
     return this.balance(who);
   }
+
+  /** Whether a top-up with this payment reference was already credited to this account. */
+  topUpSeen(account: string, ref: string): boolean {
+    if (!this.topUpRefs || this.topUpRefs.ledger !== this.ledger) {
+      const keys = new Set<string>();
+      // Only the dedicated field counts: the reason is the caller's own text and must not be able to mark a ref as used.
+      for (const e of this.ledger) if (typeof e.ref === "string") keys.add(`${e.account} ${e.ref}`);
+      this.topUpRefs = { ledger: this.ledger, keys };
+    }
+    return this.topUpRefs.keys.has(`${account.trim()} ${ref}`);
+  }
+
+  /** "<account> <ref>" of every top-up made with a payment reference; rebuilt from the ledger when it is replaced (load). */
+  private topUpRefs?: { ledger: CreditEntry[]; keys: Set<string> };
 
   snapshot(): Board {
     return {
@@ -1475,23 +1641,49 @@ export class HrvstBackend {
   missionFor(mission: Mission, cid?: string): Mission {
     if (cid === undefined) return mission;
     const hide = (who: string) => (who === cid ? who : ANONYMOUS);
-    const { answers, packetId, rejectedPackets: _rejected, ...rest } = mission;
+    const { answers, clientRef, rejectedPackets, packetId, ...rest } = mission;
     // Answers are part of what the buyer pays for: the claimer sees their own, the buyer only after accepting.
     const seesAnswers = answers && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
     // Which packet was sent is part of it too: with the id a buyer could buy a listed packet cheaply in the
     // market and then turn the submission down. The claimer sees their own; the buyer after accepting.
     const seesPacket = packetId && (mission.claimer === cid || (mission.buyer === cid && mission.status === "accepted"));
-    // Turned-down packet ids stay with HRVST: anyone else could tie them to market listings, and the buyer
-    // could buy the one they just turned down for its listing price. The preview carries the count.
-    // (A service sees the whole mission above.)
-        return {
+    return {
       ...rest,
+      ...(seesPacket ? { packetId } : {}),
       buyer: hide(mission.buyer),
       ...(mission.claimer ? { claimer: hide(mission.claimer) } : {}),
       ...(seesAnswers ? { answers } : {}),
-      ...(seesPacket ? { packetId } : {}),
+      ...(clientRef && mission.buyer === cid ? { clientRef } : {}),
+      // Earlier claimers' packet ids are theirs and the buyer's business, not every passer-by's.
+      ...(rejectedPackets && mission.buyer === cid ? { rejectedPackets } : {}),
     };
   }
+
+  /**
+   * The mission a buyer already posted with this clientRef (the first copy of a batch, the first occurrence
+   * of a repeating one), so a request repeated after a lost reply is answered with what was posted instead
+   * of escrowing the reward again.
+   */
+  missionPostedWith(buyer: string, clientRef: string): Mission | undefined {
+    if (this.missionRefs?.of !== this.missions) {
+      const index = new Map<string, string>();
+      for (const m of this.missions.values()) if (m.clientRef) index.set(`${m.buyer}\u0000${m.clientRef}`, m.id);
+      this.missionRefs = { of: this.missions, index };
+    }
+    const m = this.missions.get(this.missionRefs.index.get(`${buyer}\u0000${clientRef}`) ?? "");
+    return m && m.buyer === buyer && m.clientRef === clientRef ? m : undefined;
+  }
+
+  /** Remember the clientRef a mission was posted with (see missionPostedWith). */
+  tagMissionRef(mission: Mission, clientRef: string) {
+    if (!MISSION_REF.test(clientRef)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+    this.missionPostedWith(mission.buyer, clientRef); // builds the index if needed
+    mission.clientRef = clientRef;
+    this.missionRefs!.index.set(`${mission.buyer}\u0000${clientRef}`, mission.id);
+  }
+
+  /** Buyer + clientRef to mission id, built once per missions map. */
+  private missionRefs?: { of: Map<string, Mission>; index: Map<string, string> };
 
   /**
    * What one person may see: their own silo, credits and grants, plus open missions and their own
@@ -1524,51 +1716,53 @@ export class HrvstBackend {
    * wiped too, unless someone already holds a licence to it: they paid for that copy, so it stays for them.
    * Proof hashes stay so the chain still verifies.
    */
-  private erasePacket(packet: Packet) {
-    this.chainWalk = undefined;
+  private erasePacket(packet: Packet, licensed = this.grants.some((g) => g.packetId === packet.id)) {
     packet.status = "retired";
-    // A mission waiting on this packet cannot be paid for an observation that is gone: it reopens, the
-    // reward stays held, and the buyer hears that it was given back.
-    for (const mission of this.missions.values()) {
-      if (mission.status !== "submitted" || mission.packetId !== packet.id) continue;
-      this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
-      this.reopen(mission);
-    }
-    const licensed = this.grants.some((g) => g.packetId === packet.id);
     if (!licensed) {
       packet.observation = "";
+      // The place and tags are the owner's own words too.
       packet.placeLabel = "deleted";
+      delete packet.tags;
       delete packet.area;
       delete packet.photo;
       delete packet.facts;
-      delete packet.tags;
+      this.erasePlaceTitles(new Set([packet.id]));
     }
     delete packet.remindAt;
-    this.withdrawSignals(packet);
+    this.eraseSignals(new Set([packet.id]));
     const capture = this.captures.get(packet.captureId);
     if (capture) this.eraseCapture(capture, licensed);
   }
 
   /**
-   * A fault report carries the observation in its words. One not yet handed to Architect is withdrawn;
-   * HRVST's copy of one already handed over keeps only which packet it was about.
+   * A fault signal's goal repeats the observation and the place, so it goes with them: a fault still
+   * waiting is dropped (Architect must not be sent words their owner deleted), and one already handed
+   * over keeps its record without the words.
    */
-  private withdrawSignals(packet: Packet) {
-    this.signals = this.signals.filter((sig) => sig.packetId !== packet.id || sig.delivered);
-    for (const sig of this.signals) if (sig.packetId === packet.id) sig.goal = `Field observation ${packet.id}: erased by its owner.`;
+  private eraseSignals(packetIds: Set<string>) {
+    if (!packetIds.size) return;
+    this.signals = this.signals.filter((s) => s.delivered || !packetIds.has(s.packetId));
+    for (const s of this.signals) if (packetIds.has(s.packetId)) s.goal = "";
+  }
+
+  /** Activity lines that repeat a deleted packet's place name lose it too, in anyone's feed. */
+  private erasePlaceTitles(packetIds: Set<string>) {
+    if (!packetIds.size) return;
+    for (const a of this.activity) if (a.packetId && packetIds.has(a.packetId) && PLACE_TITLED.has(a.kind)) a.title = "deleted";
   }
 
   /** keepPhoto: a buyer licensed the packet, so the photo they paid for stays for them. */
   private eraseCapture(capture: Capture, keepPhoto = false) {
-    this.chainWalk = undefined;
-    if (capture.status !== "deleted") this.liveCaptures.set(capture.owner, Math.max(0, (this.liveCaptures.get(capture.owner) ?? 1) - 1));
+    if (capture.status !== "deleted") {
+      const held = this.heldCaptures();
+      held.set(capture.owner, Math.max(0, (held.get(capture.owner) ?? 1) - 1));
+    }
     capture.status = "deleted";
     capture.note = "";
     capture.placeLabel = "deleted";
     delete capture.excludedReason;
     delete capture.area;
     delete capture.photo;
-    if (capture.clientRef) this.clientRefs?.delete(`${capture.owner}|${capture.clientRef}`);
     delete capture.clientRef;
     delete capture.facts;
     if (!keepPhoto) this.photos.delete(capture.id);
@@ -1579,12 +1773,20 @@ export class HrvstBackend {
     owner: string;
     exportedAt: string;
     usage: { consents: ReturnType<UsageLedger["consents"]>; events: UsageEvent[] };
+    /** Group reports and checklist summaries this person bought in the last 30 days. Never who is in them. */
+    reportsBought: Array<{ app: string; at: string; report?: CohortReport }>;
+    summariesBought: Array<{ category: Category; at: string; packets: string[] }>;
     photos: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   } {
     return {
       owner: cid,
       exportedAt: iso(),
       ...this.snapshotFor(cid),
+      // The board shows the latest 50 lines; the download holds every one kept.
+      activity: this.activity.filter((a) => a.account === cid).reverse(),
+      reportsBought: this.cohortSales.filter((s) => s.buyer === cid).map(({ app, at, report }) => ({ app, at, ...(report ? { report } : {}) })),
+      // Without `owners`: whose packets a summary covered is not the buyer's to know.
+      summariesBought: this.summarySales.filter((s) => s.buyer === cid).map(({ category, at, packets }) => ({ category, at, packets: [...packets] })),
       usage: { consents: this.usage.consents(cid), events: this.usage.events(cid) },
       photos: [...this.captures.values()]
         .filter((c) => c.owner === cid && c.photo && this.photos.has(c.id))
@@ -1594,11 +1796,12 @@ export class HrvstBackend {
 
   /** Drop group report sale records older than 30 days; past that, no limit depends on them. */
   pruneCohortSales(now = Date.now()): number {
-    const since = now - 30 * 24 * 60 * 60 * 1000;
-    const before = this.cohortSales.length + this.summarySales.length;
-    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > since);
-    this.summarySales = this.summarySales.filter((s) => Date.parse(s.at) > since);
-    return before - this.cohortSales.length - this.summarySales.length;
+    const before = this.cohortSales.length;
+    const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+    this.cohortSales = this.cohortSales.filter((s) => Date.parse(s.at) > cutoff);
+    const summaries = this.summarySales.length;
+    this.summarySales = this.summarySales.filter((s) => Date.parse(s.at) > cutoff);
+    return before - this.cohortSales.length + summaries - this.summarySales.length;
   }
 
   /**
@@ -1639,70 +1842,103 @@ export class HrvstBackend {
    * Buy the summary. The price is per packet covered; after the platform fee, each packet's owner gets an
    * equal share per packet and sees the sale in their activity without learning who bought.
    */
-  buySummary(filter: MarketFilter, buyer: string): { summary: FactSummary; priceCredits: number } {
-    buyer = account(buyer, "buyer");
+  buySummary(filter: MarketFilter, buyer: string, now = Date.now()): { summary: FactSummary; priceCredits: number } {
+    if (!buyer.trim()) throw new HrvstError("buyer is required");
+    bounded(buyer, LIMITS.id, "buyer");
     const { category, packets } = this.summaryPool(filter, buyer);
     const summary = summarise(category, packets);
     if (summary.packets < SUMMARY_MIN_PACKETS || summary.contributors < SUMMARY_MIN_PEOPLE) {
       throw new HrvstError(`a summary needs at least ${SUMMARY_MIN_PACKETS} packets from ${SUMMARY_MIN_PEOPLE} people`, 409);
     }
-    // Two summaries whose packets differ by only a few would, subtracted, give those few packets' answers.
+    // Two summaries that differ by only a packet or a few would let a buyer subtract one from the other
+    // and work out those packets' own answers. Against this buyer's summaries of the last 30 days, the
+    // packets covered must be the same, or differ by at least SUMMARY_MIN_PACKETS.
     const ids = new Set(packets.map((p) => p.id));
+    // Exactly the same packets as a summary bought in that window: the buyer already paid for these figures
+    // (a double tap, a retry after a lost reply, or opening it again), so it is handed back without charge.
+    const cutoff = now - 30 * 24 * 60 * 60 * 1000;
+    let boughtAlready = false;
     for (const sale of this.summarySales) {
-      if (sale.buyer !== buyer || sale.category !== category) continue;
-      // Counted overall and per field (only packets that answered it), since a field's figures could be
-      // subtracted even when other packets pad the overall difference.
+      if (sale.buyer !== buyer || sale.category !== category || Date.parse(sale.at) <= cutoff) continue;
       const before = new Set(sale.packets);
-      const changed = [...sale.packets.filter((id) => !ids.has(id)), ...[...ids].filter((id) => !before.has(id))]
-        .map((id) => this.packets.get(id)).filter((p): p is Packet => Boolean(p));
-      const counts = [changed.length, ...(CHECKLISTS[category] ?? []).map((f) => changed.filter((p) => p.facts?.[f.key] !== undefined).length)];
-      const differ = counts.find((n) => n > 0 && n < SUMMARY_MIN_PACKETS);
-      if (differ !== undefined) {
-        throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet(s); widen or narrow the search so at least ${SUMMARY_MIN_PACKETS} differ`, 409);
+      // The packets that differ must also come from SUMMARY_MIN_PEOPLE people: five packets added (or gone) that
+      // are all one person's would otherwise give away that person's own answers. An owner no longer known (an
+      // older sale record, a packet since erased) counts as one and the same person, so in doubt it is refused.
+      const differing = new Set<string>();
+      let differ = 0;
+      for (const p of packets) if (!before.has(p.id)) (differ++, differing.add(p.owner));
+      sale.packets.forEach((id, k) => {
+        if (ids.has(id)) return;
+        differ++;
+        differing.add(this.packets.get(id)?.owner ?? sale.owners?.[k] ?? "\u0000unknown");
+      });
+      // The same per field: a field's figures could be subtracted even when other packets pad the overall difference.
+      const changed = [
+        ...packets.filter((p) => !before.has(p.id)),
+        ...sale.packets.filter((id) => !ids.has(id)).map((id) => this.packets.get(id)).filter((p): p is Packet => Boolean(p)),
+      ];
+      for (const field of CHECKLISTS[category] ?? []) {
+        const n = changed.filter((p) => p.facts?.[field.key] !== undefined).length;
+        if (n > 0 && n < SUMMARY_MIN_PACKETS) {
+          throw new HrvstError(`this summary differs from one you bought recently by only ${n} packet${n === 1 ? "" : "s"} that answered ${field.key}; narrow or widen the search, or wait for more observations`, 409);
+        }
+      }
+      if (differ === 0) boughtAlready = true;
+      else if (differ < SUMMARY_MIN_PACKETS) {
+        throw new HrvstError(`this summary differs from one you bought recently by only ${differ} packet${differ === 1 ? "" : "s"}; narrow or widen the search, or wait for more observations`, 409);
+      } else if (differing.size < SUMMARY_MIN_PEOPLE) {
+        throw new HrvstError(`the packets that differ from a summary you bought recently come from fewer than ${SUMMARY_MIN_PEOPLE} people; narrow or widen the search, or wait for more observations`, 409);
       }
     }
+    if (boughtAlready) return { summary, priceCredits: 0 };
     const price = summary.packets * SUMMARY_PRICE_PER_PACKET;
     if (this.balance(buyer) < price) throw new HrvstError(`a summary of ${summary.packets} packets costs ${price} credits`, 402);
     const fee = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
-    const shares = splitEvenly(price - fee, packets.length);
+    const perPacket = Math.floor((price - fee) / summary.packets);
     const owed = new Map<string, number>();
-    packets.forEach((p, i) => owed.set(p.owner, (owed.get(p.owner) ?? 0) + shares[i]!));
+    for (const p of packets) owed.set(p.owner, (owed.get(p.owner) ?? 0) + perPacket);
     const label = `${category} summary`;
     this.credit(buyer, -price, label);
     for (const [owner, credits] of owed) {
       this.credit(owner, credits, label);
       this.notify(owner, "summary_sold", category, { credits });
     }
-    this.credit("platform", fee, `${label} fee`);
-    this.summarySales.push({ buyer, category, at: iso(), packets: [...ids] });
+    this.credit("platform", price - perPacket * summary.packets, `${label} fee`);
+    this.summarySales.push({ buyer, category, at: iso(now), packets: packets.map((p) => p.id), owners: packets.map((p) => p.owner) });
     return { summary, priceCredits: price };
   }
 
   /**
-   * Sell a group report on `app` to `buyer`. The price is cohortPrice of the rounded group size; the
-   * platform keeps exactly its 15% and the rest is split evenly among the people in it. Each of them
-   * sees the sale in their activity, without the buyer.
+   * Sell a group report on `app` to `buyer`. The buyer pays COHORT_PRICE_PER_PERSON for each person it
+   * shows (the count rounded down to a multiple of 5, so the price never reveals the exact number); the platform keeps its 15% and each of those people gets an equal
+   * share sized for the largest group shown alike (see below), the rest going to the platform. Each of them sees the sale in their activity, without the buyer.
    */
   buyCohort(app: string, buyer: string, days = 14, now = Date.now()): { report: CohortReport; priceCredits: number } {
     buyer = account(buyer, "buyer");
     const since = now - Math.max(days, 14) * 24 * 60 * 60 * 1000;
-    if (this.cohortSales.some((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since)) {
+    const earlier = this.cohortSales.find((s) => s.buyer === buyer && s.app === app && Date.parse(s.at) > since);
+    if (earlier) {
+      // The same request again (a double tap, a retry after a lost reply): the report they paid for, unchanged
+      // and free. It is the old figures, so it cannot be compared with a newer report.
+      if (earlier.report && earlier.report.days === days) return { report: earlier.report, priceCredits: 0 };
       throw new HrvstError("you already bought a group report on this app recently; one per app per window", 409);
     }
     const { report, people } = this.usage.cohortReport(app, days, now);
     const sellers = people.filter((cid) => cid !== buyer);
     if (sellers.length < people.length) throw new HrvstError("you are part of this group; buy a report you are not in", 409);
-    // Priced on the rounded count the report shows, so the price does not give away the exact group size.
     const price = cohortPrice(people.length);
-    const fee = Math.round((price * PLATFORM_FEE_BPS) / 10_000);
-    const shares = splitEvenly(price - fee, people.length);
+    const pool = price - Math.round((price * PLATFORM_FEE_BPS) / 10_000);
+    // Everyone gets the share for the largest group that rounds to the shown count (shown + 4): dividing by
+    // the exact head count would put that count in each member's payout (85 credits: 8 each for 10 people,
+    // 7 for 11 or 12, 6 for 13 or 14). The unpaid part goes to the platform.
+    const each = Math.floor(pool / (cohortShownPeople(people.length) + 4));
     this.credit(buyer, -price, `group report ${app}`);
-    people.forEach((cid, i) => {
-      this.credit(cid, shares[i]!, `group report ${app}`);
-      this.notify(cid, "cohort_sold", `${app} app`, { credits: shares[i]! });
-    });
-    this.credit("platform", fee, `group report fee ${app}`);
-    this.cohortSales.push({ buyer, app, at: new Date(now).toISOString() });
+    for (const cid of people) {
+      this.credit(cid, each, `group report ${app}`);
+      this.notify(cid, "cohort_sold", `${app} app`, { credits: each });
+    }
+    this.credit("platform", price - each * people.length, `group report fee ${app}`);
+    this.cohortSales.push({ buyer, app, at: new Date(now).toISOString(), report });
     return { report, priceCredits: price };
   }
 
@@ -1717,9 +1953,16 @@ export class HrvstBackend {
     if (summary.events < USAGE_MIN_EVENTS) {
       throw new HrvstError(`not enough usage yet: ${summary.events} of ${USAGE_MIN_EVENTS} actions in the last ${days} days`, 409);
     }
+    // The same figures packaged again (a double tap, a retry) give back the packet already made: two packets
+    // of one summary would sell the same observation twice.
+    const note = describeUsage(summary);
+    for (const c of this.captures.values()) {
+      if (c.owner !== cid || c.status !== "refined" || c.placeClass !== "digital" || c.placeLabel !== `${app} app` || c.note !== note) continue;
+      for (const p of this.packets.values()) if (p.captureId === c.id && p.status !== "retired") return { summary, packet: p };
+    }
     const capture = this.capture({
       owner: cid,
-      note: describeUsage(summary),
+      note,
       placeLabel: `${app} app`,
       placeClass: "digital",
       mediaKind: "note",
@@ -1729,8 +1972,9 @@ export class HrvstBackend {
   }
 
   /**
-   * Erase a person's data: every capture and packet (as delete does), every open mission they posted
-   * (reward refunded), and every mission they claimed but did not finish (given back). Credits, licences
+   * Erase a person's data: every capture and packet (as delete does), every mission they posted that is
+   * still open (reward refunded) or waiting on their decision (submission turned down, reward refunded),
+   * and every mission they claimed but did not finish, submitted or not (given back). Credits, licences
    * already sold and the ledger stay: they are other people's purchases and the money record.
    */
   eraseAccount(cid: string): { captures: number; packets: number; missionsCancelled: number; missionsReleased: number } {
@@ -1738,30 +1982,27 @@ export class HrvstBackend {
     let packets = 0;
     let missionsCancelled = 0;
     let missionsReleased = 0;
-    const licensedCaptures = new Set<string>();
+    // Which packets were licensed, worked out once: asking per packet walked every grant for every packet in the store.
+    const licensed = new Set(this.grants.map((g) => g.packetId));
+    // Captures behind a licensed packet keep their photo: the buyer paid for it (a packet retired at expiry
+    // is skipped below, so its capture is only reached by the capture loop).
+    const soldCaptures = new Set<string>();
+    const theirs = new Set<string>();
     for (const packet of this.packets.values()) {
       if (packet.owner !== cid) continue;
-      const licensed = this.grants.some((g) => g.packetId === packet.id);
-      if (licensed) licensedCaptures.add(packet.captureId);
-      if (packet.status === "retired" && (!packet.observation || licensed)) {
-        // Already erased, or expired after a sale: its text stays for the buyer, but no fault report
-        // may still carry it to Architect.
-        this.withdrawSignals(packet);
-        delete packet.remindAt;
-        continue;
-      }
-      // erasePacket wipes the capture too, so count it here; the loop below skips it.
-      const capture = this.captures.get(packet.captureId);
-      if (capture && !(capture.status === "deleted" && !capture.note)) captures++;
-      this.erasePacket(packet);
+      theirs.add(packet.id);
+      if (licensed.has(packet.id)) soldCaptures.add(packet.captureId);
+      if (packet.status === "retired" && (!packet.observation || licensed.has(packet.id))) continue;
+      this.erasePacket(packet, licensed.has(packet.id));
       packets++;
     }
     for (const capture of this.captures.values()) {
       if (capture.owner !== cid || (capture.status === "deleted" && !capture.note)) continue;
-      // A photo a buyer paid for stays for them, as when a single packet is deleted.
-      this.eraseCapture(capture, licensedCaptures.has(capture.id));
+      this.eraseCapture(capture, soldCaptures.has(capture.id));
       captures++;
     }
+    // Every packet of theirs, including those skipped above because a buyer holds them.
+    this.eraseSignals(theirs);
     for (const recurrence of this.recurrences.values()) {
       if (recurrence.buyer === cid && recurrence.status === "active") this.endRecurrence(recurrence, "erased");
     }
@@ -1769,11 +2010,27 @@ export class HrvstBackend {
       if (mission.buyer === cid && mission.status === "open") {
         this.cancelMission(mission.id);
         missionsCancelled++;
-      } else if (mission.claimer === cid && mission.status === "claimed") {
-        this.releaseMission(mission.id);
+      } else if (mission.buyer === cid && (mission.status === "claimed" || mission.status === "submitted")) {
+        // Only the buyer can accept or turn work down, so without them neither a claimed nor a
+        // submitted mission can ever settle: refund the held reward and tell the contributor.
+        if (mission.escrowed) {
+          this.credit(ESCROW, -mission.rewardCredits, `refund ${mission.id}`);
+          this.credit(cid, mission.rewardCredits, `refund ${mission.id}`);
+        }
+        if (mission.claimer) this.notify(mission.claimer, "claim_cancelled", mission.title, { missionId: mission.id });
+        mission.status = "cancelled";
+        // Answers nobody paid for are not kept on a mission that can no longer be accepted.
+        delete mission.answers;
+        missionsCancelled++;
+      } else if (mission.claimer === cid && (mission.status === "claimed" || mission.status === "submitted")) {
+        // Their work (submitted or not) goes back; the buyer must not pay for an emptied packet.
+        this.notify(mission.buyer, "mission_released", mission.title, { missionId: mission.id });
+        this.reopen(mission);
         missionsReleased++;
       }
     }
+    // A follow-up they asked for is no longer awaited: listing one later must not write to their erased feed.
+    for (const grant of this.grants) if (grant.licensee === cid) delete grant.followUpAskedAt;
     this.activity = this.activity.filter((a) => a.account !== cid);
     this.summarySales = this.summarySales.filter((s) => s.buyer !== cid);
     this.cohortSales = this.cohortSales.filter((s) => s.buyer !== cid);
@@ -1853,62 +2110,135 @@ export class HrvstBackend {
     return result();
   }
 
-  /** Everything needed to rebuild the store, including the proof-chain tip. */
-  toJSON(withPhotos = true): StoredState {
-    const photos = withPhotos ? [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type, data: p.bytes.toString("base64") })) : [];
-    return { version: 1, ...this.snapshot(), chainTip: this.chainTip, usage: this.usage.toJSON(), cohortSales: this.cohortSales, summarySales: this.summarySales, photos };
+  /**
+   * Everything needed to rebuild the store, including the proof-chain tip.
+   * Sensitive fields (capture notes, packet observations, mission answers, photo bytes,
+   * usage events) are sealed here with inf512-v1 when a master key is configured; see
+   * atrest.ts. In memory they stay plaintext — this is the write path of the migration:
+   * any value still plaintext is sealed by this call on every save.
+   */
+  toJSON(inlinePhotos = true): StoredState {
+    const key = getMasterKey();
+    const seals = this.seals;
+    seals.begin(key);
+    const photos = [...this.photos].map(([captureId, p]) => ({
+      captureId,
+      type: p.type,
+      data: seals.seal("photo", captureId, p.bytes, () => p.bytes.toString("base64")),
+    }));
+    // Sealed COPIES: snapshot() hands out the live records, and sealing must never
+    // mutate them — the store stays plaintext in memory across any number of saves.
+    const board = this.snapshot();
+    const state: StoredState = {
+      version: 1,
+      ...board,
+      captures: board.captures.map((c) => ({ ...c, note: seals.seal("capture-note", c.id, c.note) })),
+      packets: board.packets.map((p) => ({ ...p, observation: seals.seal("packet-observation", p.id, p.observation) })),
+      signals: board.signals.map((s) => ({ ...s, goal: seals.seal("signal-goal", s.id, s.goal) })),
+      // Without a key too: answers are always written as one envelope string (plain text when unsealed).
+      missions: board.missions.map((m) => (m.answers ? { ...m, answers: sealedAnswers(seals, m.id, m.answers) } : m)),
+      chainTip: this.chainTip,
+      usage: key ? sealedUsage(seals, this.usage.toJSON()) : this.usage.toJSON(),
+      cohortSales: this.cohortSales,
+      summarySales: this.summarySales,
+      ...(inlinePhotos ? { photos } : {}),
+    };
+    seals.end();
+    return state;
   }
 
   static fromJSON(state: StoredState): HrvstBackend {
     if (state.version !== 1) throw new Error(`unknown HRVST data version ${String(state.version)}`);
+    const key = getMasterKey();
     const store = new HrvstBackend();
     store.balances = new Map(Object.entries(state.balances));
-    store.captures = new Map(state.captures.map((c) => [c.id, c]));
-    for (const c of store.captures.values()) if (c.status !== "deleted") store.liveCaptures.set(c.owner, (store.liveCaptures.get(c.owner) ?? 0) + 1);
-    store.packets = new Map(state.packets.map((p) => [p.id, p]));
-    store.missions = new Map(state.missions.map((m) => [m.id, m]));
+    // Values without the "inf5:" marker are legacy plaintext from before inf512-v1; they
+    // load unchanged and are sealed on the next save (migration on read).
+    const open = (purpose: string, id: string, stored: string) => {
+      const text = openValue(key, purpose, id, stored);
+      store.seals.remember(key, purpose, id, text, stored);
+      return text;
+    };
+    store.captures = new Map(state.captures.map((c) => [c.id, { ...c, note: open("capture-note", c.id, c.note) }]));
+    store.packets = new Map(state.packets.map((p) => [p.id, { ...p, observation: open("packet-observation", p.id, p.observation) }]));
+    store.missions = new Map(state.missions.map((m) => [m.id, openedMission(open, m)]));
     store.recurrences = new Map((state.recurrences ?? []).map((r) => [r.id, r]));
     store.grants = state.grants;
     store.ledger = state.ledger;
-    store.signals = state.signals;
+    store.signals = state.signals.map((s) => ({ ...s, goal: open("signal-goal", s.id, s.goal) }));
     store.activity = state.activity ?? [];
-    store.usage = UsageLedger.fromJSON(state.usage);
+    store.usage = UsageLedger.fromJSON(openedUsage(open, state.usage));
     store.cohortSales = state.cohortSales ?? [];
     store.summarySales = state.summarySales ?? [];
-    store.photos = new Map((state.photos ?? []).map((p) => [p.captureId, { type: p.type, bytes: Buffer.from(p.data, "base64") }]));
+    store.photos = new Map(
+      (state.photos ?? []).map((p) => {
+        const bytes = Buffer.from(openValue(key, "photo", p.captureId, p.data), "base64");
+        store.seals.remember(key, "photo", p.captureId, bytes, p.data);
+        return [p.captureId, { type: p.type, bytes }];
+      }),
+    );
     store.chainTip = state.chainTip;
+    store.filterPlaceLabels();
+    // Files written before deleting reached the signals may still hold the words of deleted observations.
+    store.eraseSignals(new Set(store.signals.map((s) => s.packetId).filter((id) => store.captures.get(store.packets.get(id)?.captureId ?? "")?.status === "deleted")));
+    // The same for activity lines: older files kept the place name there after the packet was deleted.
+    store.erasePlaceTitles(new Set([...store.packets.values()].filter((p) => !p.observation && p.placeLabel === "deleted").map((p) => p.id)));
     return store;
   }
 
   /**
-   * Write the store to disk atomically (temp file, then rename). No-op without a data file. Photos are
-   * kept as their own files next to it (`<file>.photos/<capture id>`), written once when added, so a
-   * change to the board does not rewrite every picture. New photo files are written before the data
-   * file that names them; files no longer named are removed after it.
+   * Packets made before place names went through the privacy filter may still show a phone number or a
+   * profile link to every buyer, so refined captures and their packets are filtered again on load. The
+   * proof does not cover the place name, so the chain still verifies.
+   */
+  private filterPlaceLabels() {
+    for (const record of [...this.captures.values(), ...this.packets.values()]) {
+      // A capture not yet refined keeps what its owner typed; refine() filters it.
+      if ("note" in record && record.status !== "refined") continue;
+      const place = privacyFilter(record.placeLabel, { plates: false });
+      if (place.redactions.length) record.placeLabel = place.text.slice(0, LIMITS.label);
+    }
+  }
+
+  /**
+   * Write the store to disk atomically (temp file, flushed to disk, then rename). No-op without a data
+   * file. The flush means a power cut right after the rename cannot leave an empty data file; a failed
+   * write (disk full) leaves the old file as it was and removes the half-written temp file.
    */
   save(file = this.file) {
     if (!file) return;
     mkdirSync(dirname(file), { recursive: true });
+    // With a master key the photos are sealed inside the data file itself (see toJSON), so no plain photo
+    // files are written beside it. Without one they live in their own files, written once each.
+    const inline = getMasterKey() !== null;
     const dir = photoDir(file);
     const written = this.photoFilesWritten.get(file) ?? new Set<string>();
     this.photoFilesWritten.set(file, written);
-    for (const [captureId, photo] of this.photos) {
-      if (written.has(captureId)) continue;
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const target = join(dir, captureId);
-      const part = `${target}.${process.pid}.tmp`;
-      writeDurable(part, photo.bytes);
-      renameSync(part, target);
-      written.add(captureId);
+    if (!inline) {
+      for (const [captureId, photo] of this.photos) {
+        if (written.has(captureId)) continue;
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        const target = join(dir, captureId);
+        const part = `${target}.${process.pid}.tmp`;
+        writeDurable(part, photo.bytes);
+        renameSync(part, target);
+        written.add(captureId);
+      }
     }
-    const { photos: _inline, ...state } = this.toJSON(false);
-    const photoFiles = [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type }));
+    const state = this.toJSON(inline);
+    const photoFiles = inline ? [] : [...this.photos].map(([captureId, p]) => ({ captureId, type: p.type }));
     const tmp = `${file}.${process.pid}.tmp`;
-    writeDurable(tmp, JSON.stringify({ ...state, photoFiles }));
-    renameSync(tmp, file);
+    try {
+      writeDurable(tmp, JSON.stringify({ ...state, photoFiles }));
+      renameSync(tmp, file);
+    } catch (error) {
+      // A failed write (disk full) leaves the old file as it was and no half-written temp file.
+      rmSync(tmp, { force: true });
+      throw error;
+    }
     syncDir(dirname(file));
     for (const captureId of [...written]) {
-      if (this.photos.has(captureId)) continue;
+      if (!inline && this.photos.has(captureId)) continue;
       rmSync(join(dir, captureId), { force: true });
       written.delete(captureId);
     }
@@ -1953,13 +2283,68 @@ export class HrvstBackend {
   }
 }
 
-/** Files written before the activity feed have no `activity`; they load with an empty one. */
+/**
+ * Mission answers, usage events and photo bytes are stored as one sealed string each: the
+ * whole blob goes into a single GCM envelope bound to the mission's, person's or capture's id.
+ */
+function sealedAnswers(seals: SealCache, missionId: string, answers: Record<string, Answer>): Record<string, Answer> {
+  return { __inf5: seals.seal("mission-answers", missionId, JSON.stringify(answers)) } as unknown as Record<string, Answer>;
+}
+
+/** Reads one stored value back to text. */
+type Open = (purpose: string, id: string, stored: string) => string;
+
+function openedMission(open: Open, m: Mission): Mission {
+  if (!m.answers) return m;
+  const raw = (m.answers as { __inf5?: string }).__inf5;
+  // No marker: answers written before inf512-v1, already plain objects.
+  if (!raw) return m;
+  return { ...m, answers: JSON.parse(open("mission-answers", m.id, raw)) as Record<string, Answer> };
+}
+
+/** On disk a person's usage events hold either a sealed envelope or, before inf512-v1, the plain array. */
+export type StoredUsage = { consents: UsageState["consents"]; events: Record<string, string | UsageEvent[]> };
+
+function sealedUsage(seals: SealCache, usage: UsageState): StoredUsage {
+  // Each person's events are their own envelope; consents are not sensitive (app ids + times).
+  return {
+    consents: usage.consents,
+    events: Object.fromEntries(Object.entries(usage.events).map(([cid, events]) => [cid, seals.seal("usage-events", cid, JSON.stringify(events))])),
+  };
+}
+
+function openedUsage(open: Open, usage: UsageState | StoredUsage | undefined): UsageState | undefined {
+  if (!usage) return usage;
+  const events: Record<string, UsageEvent[]> = {};
+  for (const [cid, value] of Object.entries(usage.events)) {
+    // A plain array is legacy data from before inf512-v1; a string is a sealed envelope.
+    events[cid] = typeof value === "string" ? (JSON.parse(open("usage-events", cid, value)) as UsageEvent[]) : value;
+  }
+  return { consents: usage.consents, events };
+}
+
+/** A checklist summary sale: who bought which category, when, and the packet ids it covered. */
+export interface SummarySale {
+  buyer: string;
+  category: Category;
+  at: string;
+  packets: string[];
+  /** The owner of each packet in `packets` (same order), so a later summary can tell whose packets differ. */
+  owners?: string[];
+}
+
+/**
+ * The on-disk shape. `note`, `observation`, signal `goal`, mission `answers`, photo `data` and usage
+ * `events` values carry the "inf5:" prefix and a base64 inf512-v1 envelope when a master
+ * key is configured; without one (or before inf512-v1) they are plaintext.
+ */
 export type StoredState = Omit<Board, "activity"> & {
+  /** Files written before the activity feed have no `activity`; they load with an empty one. */
   activity?: Activity[];
-  usage?: UsageState;
-  cohortSales?: Array<{ buyer: string; app: string; at: string }>;
-  summarySales?: Array<{ buyer: string; category: Category; at: string; packets: string[] }>;
-  /** Photo files by capture, base64. Files written before photos have none. */
+  usage?: StoredUsage;
+  cohortSales?: Array<{ buyer: string; app: string; at: string; report?: CohortReport }>;
+  summarySales?: SummarySale[];
+  /** Photo files by capture, base64 (sealed when a master key is configured). Files written before photos have none. */
   photos?: Array<{ captureId: string; type: PhotoRef["type"]; data: string }>;
   /** Photos kept as files beside the data file (`<file>.photos/<captureId>`). */
   photoFiles?: Array<{ captureId: string; type: PhotoRef["type"] }>;
@@ -2032,11 +2417,9 @@ export function openBackend(file?: string, seedDemo = !file): HrvstBackend {
     store.file = file;
     const chain = store.verifyChain();
     if (!chain.ok) console.warn(`HRVST proof chain does not hold (${chain.reason}${chain.brokenAt ? ` at ${chain.brokenAt}` : ""}); the data file may have been edited`);
-    const money = store.verifyLedger();
-    if (!money.ok) {
-      const first = money.mismatches[0];
-      console.warn(`HRVST credits do not add up (issued ${money.issued}, held ${money.held}${first ? `; ${first.account} has ${first.balance}, ledger says ${first.ledger}` : ""}); the data file may have been edited`);
-    }
+    const books = store.checkBooks();
+    // No account names in the log; GET /v1/books lists them for a service.
+    if (!books.ok) console.warn("HRVST credit books do not balance; the data file may have been edited (a service can see the details at GET /v1/books)");
     return store;
   }
   const store = new HrvstBackend();
