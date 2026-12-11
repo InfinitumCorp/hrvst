@@ -256,6 +256,13 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     // A dot between them counts too (Instagram's @ivan.petrov); a full stop at the end of a sentence does not.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z](?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
+    // A network address points at one home connection or one device: a MAC address (00:1A:2B:3C:4D:5E,
+    // 00-1a-2b-3c-4d-5e), an IPv6 address (2001:db8::8a2e:370:7334) or an IPv4 one (192.168.1.15). Not after a
+    // letter, digit or dot, or after "version" or "build", so a version (v1.2.3.4, Version 1.123.45.67) stays; an IPv4 part must be 0 to 255, so a date (10.12.2026)
+    // or a dotted phone is not one; an IPv6 one must pass ipv6(), so a time (12:30:45) is not one.
+    [/(?<![\p{L}\p{N}:.-])[0-9A-F]{2}([:-])(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}(?![\p{L}\p{N}:-])/giu, "[id]", "network-address"],
+    [/(?<![\p{L}\p{N}:.])(?:[0-9A-F:]{0,37}::|[0-9A-F:]{1,38}[0-9A-F])(?![\p{L}\p{N}]|:[0-9A-F])/giu, "[id]", "network-address", ipv6],
+    [/(?<![\p{L}\p{N}.])(?<!(?:^|[^\p{L}])(?:version|ver\.?|build|версия|сборка)\s?)(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\p{L}\p{N}]|\.\d)/giu, "[id]", "network-address"],
     // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
     // Upper or lower case (de89 3704 …): the check works on the upper-case form. Every IBAN holds at least ten
     // digits, so a run of ordinary words that happens to pass mod 97 is not taken for one.
@@ -323,6 +330,20 @@ export function isGtin(digits: string): boolean {
   let sum = 0;
   for (let i = digits.length - 2, w = 3; i >= 0; i--, w = 4 - w) sum += Number(digits[i]) * w;
   return (10 - (sum % 10)) % 10 === Number(digits[digits.length - 1]);
+}
+
+/**
+ * Whether the match is an IPv6 address: eight groups of 1 to 4 hex digits, or fewer with one "::" standing for
+ * the rest. A shortened one needs two groups and one of 3 or 4 digits (fe80::1, 2001:db8::), so a time (10::30)
+ * or a word pair is not taken for one.
+ */
+function ipv6(match: string): boolean {
+  const halves = match.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.flatMap((h) => (h ? h.split(":") : []));
+  if (!groups.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return false;
+  if (halves.length === 1) return groups.length === 8;
+  return groups.length >= 2 && groups.length <= 7 && groups.some((g) => g.length >= 3);
 }
 
 /** Whether the match holds from `min` to `max` digits. */

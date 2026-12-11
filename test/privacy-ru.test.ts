@@ -142,7 +142,7 @@ test("phones, cards and addresses written with dots, invisible characters or odd
 });
 
 test("dotted numbers that are not phones or cards stay, and emoji keep their joiners", () => {
-  for (const note of ["Server 192.168.10.12 is down", "Version 1.123.45.67 shipped", "Prices 12.50 13.40 15.20 16.80 17.10", "Family 👨‍👩‍👧 at the gate"]) {
+  for (const note of ["Version 1.123.45.67 shipped", "Build 2.10.0.1 out", "Prices 12.50 13.40 15.20 16.80 17.10", "Family 👨‍👩‍👧 at the gate"]) {
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
@@ -239,4 +239,16 @@ test("vehicle identification numbers are removed; a plain digit run or a code wi
   }
   assert.equal(privacyFilter("SKU ABC123DEF456GHI78").text, "SKU ABC123DEF456GHI78");
   assert.deepEqual(privacyFilter("No 12345678901234567").redactions, ["national-id"]);
+});
+
+test("network addresses (MAC, IPv6, IPv4) are removed; versions, dates, times and dotted phones are not taken for one", () => {
+  for (const addr of ["00:1A:2B:3C:4D:5E", "00-1a-2b-3c-4d-5e", "2001:db8::8a2e:370:7334", "2001:0db8:85a3:0000:0000:8a2e:0370:7334", "fe80::1", "192.168.1.15"]) {
+    const out = privacyFilter(`Роутер ${addr}, спросить Ивана.`);
+    assert.equal(out.text, "Роутер [id], спросить Ивана.", addr);
+    assert.deepEqual(out.redactions, ["network-address"], addr);
+  }
+  for (const note of ["Release v1.2.3.4 is out", "Open 10.12.2026 at 12:30:45", "Score 10::30", "Build 1.2.3.4.5", "Mark cafe:beef"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+  assert.deepEqual(privacyFilter("Call 8.912.345.67.89").redactions, ["phone"]);
 });
