@@ -62,6 +62,9 @@ test("properties that could identify or locate someone are dropped", () => {
     { screen: "inbox", count: 3.142, dark_mode: true },
   );
   assert.equal(cleanProps({ email: "x" }), undefined);
+  // A long number in another script's digits is dropped like an ASCII one.
+  assert.equal(cleanProps({ ref: "\u0661\u0662\u0663\u0664\u0665\u0666" }), undefined);
+  assert.equal(cleanProps({ ref: "\u0967\u0968\u0969\u096a\u096b" }), undefined);
   for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile", "ipv4", "client_ipv6", "imsi", "msisdn", "ssn", "iban", "inn", "snils"]) {
     assert.equal(cleanProps({ [key]: "x" }), undefined, key);
   }

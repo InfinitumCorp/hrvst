@@ -17,6 +17,8 @@ test("category, tags and severity are checked", () => {
   assert.throws(() => details({ tags: ["has space"] }), /letters, digits or hyphens/);
   assert.throws(() => details({ tags: ["a@b.co"] }), /letters, digits or hyphens/);
   assert.throws(() => details({ tags: ["call-5551234"] }), /long number/);
+  assert.throws(() => details({ tags: ["call-٥٥٥١٢٣٤"] }), /long number/, "Arabic-Indic digits");
+  assert.throws(() => details({ tags: ["call-５５５１２３４"] }), /long number/, "full-width digits");
   assert.throws(() => details({ tags: ["x".repeat(25)] }), /letters, digits or hyphens/);
 });
 

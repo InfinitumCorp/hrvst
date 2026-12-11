@@ -132,6 +132,8 @@ test("phones, cards and addresses written with dots, invisible characters or odd
     ["Карта 4111 1111 1111 1111, спросить Ивана.", "card"],
     ["Карта 4111–1111–1111–1111, спросить Ивана.", "card"],
     ["Карта 4111.1111.1111.1111, спросить Ивана.", "card"],
+    ["Звоните ٨٩١٢٣٤٥٦٧٨٩, спросить Ивана.", "phone"],
+    ["Звоните ८ ९१२ ३४५ ६७ ८९, спросить Ивана.", "phone"],
   ] as const) {
     const out = privacyFilter(note);
     assert.match(out.text, new RegExp(`^\\S+ \\[${label}\\], спросить Ивана\\.$`), note);

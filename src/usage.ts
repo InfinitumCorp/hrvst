@@ -1,4 +1,4 @@
-import { HrvstError, privacyFilter } from "./domain.ts";
+import { asciiDigits, HrvstError, privacyFilter } from "./domain.ts";
 
 /**
  * Built-in usage collection for Infinitum user files.
@@ -168,7 +168,7 @@ export function cleanProps(raw: unknown): UsageProps | undefined {
     if (typeof value === "boolean") out[key] = value;
     else if (typeof value === "number" && Number.isFinite(value)) out[key] = Math.round(value * 1000) / 1000;
     else if (typeof value === "string") {
-      if (value.length > MAX_PROP_TEXT || /\d{5,}/.test(value)) continue;
+      if (value.length > MAX_PROP_TEXT || /\d{5,}/.test(asciiDigits(value))) continue;
       const { text, redactions } = privacyFilter(value);
       if (redactions.length || !text) continue;
       out[key] = text;

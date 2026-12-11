@@ -203,13 +203,29 @@ function iso(ms = Date.now()): string {
   return new Date(ms).toISOString();
 }
 
+/**
+ * Every decimal digit in any script (Arabic-Indic ٨٩١, Devanagari, full-width ８, and so on) as its ASCII digit,
+ * so the number rules and the "five or more digits" checks see it. Unicode lays each script's digits out as one
+ * run of 0 to 9 (some runs hold several sets back to back), so a digit's value is its distance from the start of
+ * its run, modulo 10.
+ */
+export function asciiDigits(text: string): string {
+  return text.replace(/[^\x00-\x7F]/gu, (c) => {
+    if (!/\p{Nd}/u.test(c)) return c;
+    let cp = c.codePointAt(0)!;
+    let n = 0;
+    while (/\p{Nd}/u.test(String.fromCodePoint(cp - 1))) { cp--; n++; }
+    return String(n % 10);
+  });
+}
+
 /** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
 export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
-  // Full-width digits (an East Asian keyboard) become ordinary ones, or no number rule would see them.
+  // Digits in any script (full-width from an East Asian keyboard, Arabic-Indic, ...) become ordinary ones, or no number rule would see them.
   // Phone keyboards also turn a hyphen into a dash, so the phone and ID rules accept those (\u2010-\u2015, \u2212).
   // The same for full-width Latin letters and the @ + - . _ that addresses and numbers use, as in a full-width email address.
-  let text = raw.replace(/[\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A\uFF20\uFF0B\uFF0D\uFF0E\uFF3F]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  let text = asciiDigits(raw).replace(/[\uFF21-\uFF3A\uFF41-\uFF5A\uFF20\uFF0B\uFF0D\uFF0E\uFF3F]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
   // Invisible characters inside a number or address (pasted from a chat, or put there to slip past) would
   // split it so no rule sees it whole. Zero-width space, word joiner, BOM and soft hyphen always go; the
   // zero-width joiner and non-joiner go only next to a Latin letter, digit or punctuation mark, so emoji
@@ -466,7 +482,7 @@ export function details(input: Details): Details {
     const tags = [...new Set(input.tags.map((t) => textFrom(t, "a tag").trim().toLowerCase()).filter(Boolean))];
     for (const tag of tags) {
       if (!TAG.test(tag)) throw new HrvstError("a tag is up to 24 letters, digits or hyphens");
-      if (/\d{5,}/.test(tag)) throw new HrvstError("a tag cannot hold a long number");
+      if (/\d{5,}/.test(asciiDigits(tag))) throw new HrvstError("a tag cannot hold a long number");
     }
     if (tags.length) out.tags = tags;
   }
