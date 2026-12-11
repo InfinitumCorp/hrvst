@@ -399,9 +399,12 @@ export function answersFor(questions: Question[], input: unknown): Record<string
       if (!Number.isFinite(n) || Math.abs(n) > 1_000_000_000) throw new HrvstError(`${q.id}: answer with a number`);
       out[q.id] = n;
     } else if (q.kind === "choice") {
-      if (!q.options!.includes(String(value))) throw new HrvstError(`${q.id}: pick one of the options`);
-      out[q.id] = String(value);
+      // Only the option's text: a list holding it (["gravel"]) would otherwise pass as "gravel".
+      if (typeof value !== "string" || !q.options!.includes(value)) throw new HrvstError(`${q.id}: pick one of the options`);
+      out[q.id] = value;
     } else {
+      // Text or a number only: an object or list would reach the buyer as "[object Object]".
+      if (typeof value !== "string" && !(typeof value === "number" && Number.isFinite(value))) throw new HrvstError(`${q.id}: answer with text`);
       const text = bounded(String(value), 300, "answer");
       out[q.id] = privacyFilter(text).text;
     }

@@ -41,6 +41,11 @@ test("answers must fit their questions, and text answers are privacy-filtered", 
   assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: "gravel", q9: 1 }), /there is no question q9/);
   assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: "gravel", q4: "x".repeat(301) }), /too long/);
   assert.deepEqual(answersFor([], undefined), {});
+  for (const bad of [{ text: "hi" }, ["hi"], true]) {
+    assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: "gravel", q4: bad }), /answer with text/, `${JSON.stringify(bad)} is not text, no "[object Object]" answer`);
+  }
+  assert.equal(answersFor(qs, { q1: true, q2: 1, q3: "gravel", q4: 12 }).q4, "12", "a number is a text answer");
+  assert.throws(() => answersFor(qs, { q1: true, q2: 1, q3: ["gravel"] }), /pick one of the options/, "a list holding an option is not the option");
 });
 
 function mission() {
