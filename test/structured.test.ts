@@ -14,6 +14,10 @@ test("category, tags and severity are checked", () => {
   assert.throws(() => details({ category: "gossip" as never }), /category must be one of/);
   for (const severity of [0, 6, 2.5]) assert.throws(() => details({ severity }), /1 to 5/);
   assert.throws(() => details({ tags: ["a", "b", "c", "d", "e", "f"] }), /at most 5/);
+  // Counted after blanks and repeats are dropped: a trailing comma or a tag given twice is not a sixth tag.
+  assert.deepEqual(details({ tags: ["a", "b", "c", "d", "e", ""] }).tags, ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(details({ tags: ["a", "b", "c", "d", "e", "A", " b "] }).tags, ["a", "b", "c", "d", "e"]);
+  assert.throws(() => details({ tags: Array.from({ length: 51 }, () => "a") }), /at most 5/, "the raw list stays bounded");
   assert.throws(() => details({ tags: ["has space"] }), /letters, digits or hyphens/);
   assert.throws(() => details({ tags: ["a@b.co"] }), /letters, digits or hyphens/);
   assert.throws(() => details({ tags: ["call-5551234"] }), /long number/);
@@ -72,6 +76,9 @@ test("the API takes details on a capture and validates market filters", async ()
     assert.equal(getBackend().captures.get(cap.id)?.category, "cleanliness");
     assert.equal((await post({ ...base_, category: "gossip" })).status, 400);
     assert.equal((await post({ ...base_, tags: "a,b,c,d,e,f" })).status, 400);
+    const trailing = await post({ ...base_, tags: "a, b, c, d, e," });
+    assert.equal(trailing.status, 201, "a trailing comma is not a sixth tag");
+    assert.deepEqual((await trailing.json()).tags, ["a", "b", "c", "d", "e"]);
     for (const severity of [true, [3], { level: 3 }]) assert.equal((await post({ ...base_, severity })).status, 400, `severity ${JSON.stringify(severity)}`);
     assert.equal((await post({ ...base_, area: { lat: null, lon: null } })).status, 400, "no point, not the 0,0 area");
     for (const note of [{ text: "Bin" }, ["Overflowing bin"], true]) {

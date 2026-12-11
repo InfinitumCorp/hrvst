@@ -419,8 +419,11 @@ export function details(input: Details): Details {
     out.severity = input.severity;
   }
   if (input.tags !== undefined) {
-    if (!Array.isArray(input.tags) || input.tags.length > 5) throw new HrvstError("at most 5 tags");
+    // Counted after blanks and repeats are dropped, so "flood, street," or a tag given twice is not refused;
+    // the raw list is still bounded so one request cannot hand over a huge array.
+    if (!Array.isArray(input.tags) || input.tags.length > 50) throw new HrvstError("at most 5 tags");
     const tags = [...new Set(input.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))];
+    if (tags.length > 5) throw new HrvstError("at most 5 tags");
     for (const tag of tags) {
       if (!TAG.test(tag)) throw new HrvstError("a tag is up to 24 letters, digits or hyphens");
       if (/\d{5,}/.test(tag)) throw new HrvstError("a tag cannot hold a long number");
