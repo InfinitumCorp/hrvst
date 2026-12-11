@@ -173,7 +173,7 @@ Without `copies`, or with `copies: 1`, the endpoint answers with the single miss
 A buyer can ask for the same observation again and again, for example the queue at one supermarket every week for 8 weeks. Send `everyDays` (1 to 30) and `times` (2 to 12) with `POST /v1/missions`. The answer is `{ recurrence, mission }`, and the first round is posted straight away.
 
 - The sweep posts each later round when it falls due. Each round is an ordinary mission with its own held reward, for one person at a time, and is marked `series: { id, index, size }`.
-- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one.
+- A round lapses before the next one comes: its deadline is the gap, or shorter if the buyer set one. A round the sweep posted a little late still ends by the next round's time.
 - The buyer pays only for rounds that were actually posted, and at most one reward per round is held at a time.
 - If the buyer cannot cover a round when it falls due, the repeating mission stops and the buyer hears how much was needed (`recurring_stopped`). Each posted round shows up in their Activity (`recurring_posted`).
 - A sweep that ran late posts one round, not a backlog.

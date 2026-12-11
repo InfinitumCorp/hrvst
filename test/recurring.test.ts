@@ -33,6 +33,23 @@ test("the first occurrence is posted now and each later one when it falls due, u
   assert.equal(s.snapshotFor("cid:other").recurrences!.length, 0, "nobody else sees it");
 });
 
+test("an occurrence posted late still lapses before the next one, so a buyer who can cover one reward is not stopped", () => {
+  const s = new HrvstBackend();
+  s.credit("cid:buyer", 20, "top up");
+  const now = Date.now();
+  const { recurrence } = s.postRecurring(ask, 7, 3, now);
+  assert.equal(s.balance("cid:buyer"), 0);
+  // The second occurrence is posted 30 s after it fell due (the sweep runs once a minute).
+  assert.equal(s.sweep(now + 7 * DAY + 30_000).missionsPosted, 1);
+  const second = s.missions.get(recurrence.missionIds[1]!)!;
+  assert.equal(Date.parse(second.deadline!), now + 14 * DAY, "it lapses by the time the third comes, not 30 s after");
+  // After a restart the sweep runs at another second: 10 s after the third falls due.
+  const third = s.sweep(now + 14 * DAY + 10_000);
+  assert.deepEqual([third.missionsLapsed, third.missionsPosted], [1, 1], "the second lapsed and its reward paid for the third");
+  assert.equal(recurrence.status, "done");
+  assert.equal(s.balance("cid:buyer"), 0);
+});
+
 test("bad schedules are refused", () => {
   const s = new HrvstBackend();
   s.credit("cid:buyer", 1000, "top up");

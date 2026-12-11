@@ -1077,6 +1077,10 @@ export class HrvstBackend {
         let next = Date.parse(recurrence.nextAt) + recurrence.everyDays * DAY_MS;
         if (next <= now) next = now + recurrence.everyDays * DAY_MS;
         recurrence.nextAt = iso(next);
+        // Posted late (a sweep after a restart runs at another second of the minute), this occurrence's
+        // deadline would run past the next one's time: both would be open, two rewards held at once, and a
+        // buyer who can cover one would have the series stopped. It lapses by the time the next comes.
+        if (mission.deadline && Date.parse(mission.deadline) > next) mission.deadline = iso(next);
       }
     }
     return posted;
