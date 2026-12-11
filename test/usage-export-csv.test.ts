@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { usageEventsCsv } from "../src/export-csv.ts";
+import { UsageLedger } from "../src/usage.ts";
+
+// A person's kept events for one app as a spreadsheet. Same rows as the JSON export, one line per event.
+
+test("the CSV has a header and one line per kept event, oldest first", () => {
+  const u = new UsageLedger();
+  const now = Date.parse("2026-12-05T10:00:00Z");
+  u.grant("cid:ada", "veil", now);
+  u.record("cid:ada", "veil", [{ name: "connect" }, { name: "connect", props: { region: "ru" } }], now);
+  const out = u.exportApp("cid:ada", "veil", now);
+  const lines = usageEventsCsv(out.events).trimEnd().split("\r\n");
+  assert.equal(lines[0], "app,name,at,props");
+  assert.equal(lines.length, 1 + out.events.length);
+  assert.ok(lines.slice(1).every((l) => l.startsWith("veil,connect,")));
+});
+
+test("props are JSON in one cell, with commas and quotes escaped", () => {
+  const csv = usageEventsCsv([{ app: "veil", name: "search", at: "2026-12-05T10:00:00.000Z", props: { note: 'a, "b"' } }]);
+  assert.equal(csv.split("\r\n")[1], 'veil,search,2026-12-05T10:00:00.000Z,"{""note"":""a, \\""b\\""""}"');
+});
+
+test("a formula-looking value cannot run in a spreadsheet", () => {
+  const csv = usageEventsCsv([{ app: "veil", name: "=HYPERLINK(\"x\")", at: "2026-12-05T10:00:00.000Z" }]);
+  assert.ok(csv.split("\r\n")[1].includes("'=HYPERLINK"), "a leading = is prefixed with an apostrophe");
+});
+
+test("an app the person never used gives only the header", () => {
+  const u = new UsageLedger();
+  const out = u.exportApp("cid:nobody", "veil");
+  assert.equal(usageEventsCsv(out.events), "app,name,at,props\r\n");
+});

@@ -120,6 +120,30 @@
 
   window.CumulusID = { profile: () => (current() || {}).profile || null, token: () => (current() || {}).token || null, signIn: () => signIn(), create: () => signIn({ create: true }), signOut };
 
-  const start = () => { if (!finish()) render(); };
+  // The sign-in note names only the social providers the issuer offers right now, asked through HRVST
+  // (/v1/sign-in/providers, filtered to Google and Apple). Nothing is named until that answer comes back.
+  const NOTE = {
+    none: "Use your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.",
+    google: "Use your Cumulus ID or Google account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.",
+    apple: "Use your Cumulus ID or Apple account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.",
+    both: "Use your Cumulus ID, Google or Apple account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.",
+  };
+  function setSignInNote(providers) {
+    const note = typeof document.getElementById === "function" ? document.getElementById("sign-in-note") : null;
+    if (!note) return;
+    const g = providers.includes("google"), a = providers.includes("apple");
+    const key = g && a ? "both" : g ? "google" : a ? "apple" : "none";
+    const t = window.HRVST_I18N && window.HRVST_I18N.t ? window.HRVST_I18N.t : (s) => s;
+    note.textContent = t(NOTE[key]);
+  }
+  function loadSignInNote() {
+    if (typeof fetch !== "function") return setSignInNote([]);
+    fetch("/v1/sign-in/providers", { headers: { accept: "application/json" }, credentials: "omit" })
+      .then((r) => (r.ok ? r.json() : { providers: [] }))
+      .then((b) => setSignInNote(b && Array.isArray(b.providers) ? b.providers : []))
+      .catch(() => setSignInNote([]));
+  }
+
+  const start = () => { if (!finish()) { render(); if (!current()) loadSignInNote(); } };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

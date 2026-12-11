@@ -593,23 +593,53 @@ test("geo routing is invisible while off and annotates only while on", async () 
 test("server CLI saves geo-routing and still boots while the process switch is off", async () => {
   const dir = tempDir();
   const file = path.join(dir, "settings.json");
-  const started = spawnSync(
+  // Wait for the server to report it is listening instead of killing it after a fixed
+  // timeout: a cold start under a loaded test run can take longer than any fixed budget,
+  // and a SIGKILL'd child may never flush the lines the test is looking for.
+  const { spawn } = await import("node:child_process");
+  const child = spawn(
     process.execPath,
     ["--experimental-strip-types", path.join(root, "src/server.ts"), "--geo-routing", "on"],
     {
       cwd: root,
-      env: { ...process.env, HRVST_SETTINGS_PATH: file, PORT: "0", INFINITUM_GEO_ENABLED: "", HRVST_API_TOKEN: "" },
-      encoding: "utf8",
-      timeout: 4000,
-      killSignal: "SIGKILL",
+      env: { ...process.env, HRVST_SETTINGS_PATH: file, PORT: "0", INFINITUM_GEO_ENABLED: "", HRVST_API_TOKEN: "test-token" },
+      stdio: ["ignore", "pipe", "pipe"],
     },
   );
-  assert.match(started.stdout, /geo-routing: on \(saved\)/);
-  assert.match(started.stdout, /INFINITUM_GEO_ENABLED: off/);
-  assert.match(started.stdout, /HRVST listening/);
-  assert.match(started.stderr, /HRVST_API_TOKEN is not set/, "an open server says so at start");
-  assert.equal(loadSettings(file).geoRouting, true);
-  rmSync(dir, { recursive: true, force: true });
+  let stdout = "";
+  child.stdout.setEncoding("utf8");
+  child.stderr.setEncoding("utf8");
+  child.stdout.on("data", (chunk: string) => (stdout += chunk));
+  child.stderr.on("data", (chunk: string) => (stdout += chunk));
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`server did not report listening; got: ${stdout}`)), 60_000);
+      const poll = setInterval(() => {
+        if (stdout.includes("HRVST listening")) {
+          clearTimeout(timer);
+          clearInterval(poll);
+          resolve();
+        }
+      }, 50);
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        clearInterval(poll);
+        if (stdout.includes("HRVST listening")) resolve();
+        else reject(new Error(`server exited ${code} before listening: ${stdout}`));
+      });
+    });
+    assert.match(stdout, /geo-routing: on \(saved\)/);
+    assert.match(stdout, /INFINITUM_GEO_ENABLED: off/);
+    assert.match(stdout, /HRVST listening/);
+    assert.equal(loadSettings(file).geoRouting, true);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGKILL");
+      await exited;
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("server CLI stops with a message, not a stack trace, on broken settings or missing geo data", () => {

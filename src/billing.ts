@@ -5,6 +5,7 @@
 // Billing is off when HRVST_BILLING=off; set that on any MIL or defense deployment.
 
 import { HrvstError } from "./domain.ts";
+import { checkSecureBase } from "./cid.ts";
 
 export const DEFAULT_REVENUE_URL = "https://infinitum-revenue.infinitumcorp.workers.dev";
 export const PRODUCT = "hrvst";
@@ -108,6 +109,14 @@ export interface RevenueClient {
   becomeBusiness(token: string, name?: string): Promise<unknown>;
 }
 
+/**
+ * REVENUE_URL as a base. Every call carries the person's Cumulus ID token, so it must be https (plain
+ * http only on this machine, for development) and carry no credentials of its own.
+ */
+export function checkRevenueUrl(raw: string): string {
+  return checkSecureBase(raw, "REVENUE_URL");
+}
+
 function isPlan(p: unknown): p is Plan {
   if (!p || typeof p !== "object") return false;
   const plan = p as Record<string, unknown>;
@@ -119,7 +128,7 @@ function isPlan(p: unknown): p is Plan {
 }
 
 export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_REVENUE_URL, fetchImpl: Fetch = fetch): RevenueClient {
-  const root = base.replace(/\/+$/, "");
+  const root = checkRevenueUrl(base);
   async function call<T>(path: string, token: string | null, body?: Record<string, unknown>): Promise<T> {
     let res: Response;
     try {
@@ -145,7 +154,9 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
       const err = data.error && typeof data.error === "object" ? data.error : { message: data.error };
       const message = typeof err.message === "string" && err.message ? err.message.slice(0, 300) : `billing request failed (${res.status})`;
       // Only a client error passes through as is; anything else (a redirect, an odd code, an outage) is a 502.
-      const status = res.status >= 400 && res.status < 500 ? res.status : 502;
+      // HRVST already accepted the person's sign-in; a 401 from the Worker is the Worker's problem, and passing
+      // it on would make a product end the session.
+      const status = res.status >= 400 && res.status < 500 && res.status !== 401 ? res.status : 502;
       throw new RevenueError(message, status, typeof err.code === "string" ? err.code : undefined);
     }
     return data as T;

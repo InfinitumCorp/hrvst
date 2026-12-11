@@ -59,6 +59,13 @@ test("GET /v1/grants/export.csv answers text/csv with a BOM for the signed-in li
   }
 });
 
+test("numbers stay numbers: a negative longitude is not turned into text by the formula guard", () => {
+  assert.equal(csvCell(-73.99), "-73.99");
+  assert.equal(csvCell(0), "0");
+  assert.equal(csvCell("-73.99"), "'-73.99", "typed text starting with - is still guarded");
+  assert.equal(csvCell(Number.NaN), "NaN");
+});
+
 test("purchasesFor walks the proof chain once, and each purchase matches its single delivery", () => {
   const s = new HrvstBackend();
   s.credit("cid:bob", 5000, "top up");

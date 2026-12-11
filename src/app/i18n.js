@@ -12,8 +12,16 @@
       "Фиксируйте то, что видите в общественных местах. HRVST убирает контактные данные и упаковывает наблюдение. Вы храните его в своём хранилище или выставляете на продажу, а покупатели платят вам кредитами Harvest. Вы получаете 85 процентов от каждой продажи.",
     "Homes, schools, hospitals and military sites stay on your device unless you opt in.":
       "Жилые дома, школы, больницы и военные объекты остаются на вашем устройстве, если вы сами не дадите согласие.",
-    "Sign in with your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
-      "Чтобы начать, войдите через Cumulus ID. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Use your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Use your Cumulus ID or Google account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID или Google. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Use your Cumulus ID or Apple account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID или Apple. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Use your Cumulus ID, Google or Apple account to start. No Cumulus ID yet? Create one and you come straight back here, signed in.":
+      "Чтобы начать, используйте аккаунт Cumulus ID, Google или Apple. Ещё нет Cumulus ID? Создайте его — и сразу вернётесь сюда уже с выполненным входом.",
+    "Privacy policy": "Политика конфиденциальности",
+    "How to delete your account": "Как удалить аккаунт",
     "Silo": "Хранилище",
     "Market": "Рынок",
     "Missions": "Задания",
@@ -122,6 +130,9 @@
       "Скачайте всё, что HRVST хранит о вас, или сотрите это. Стирание удаляет ваши наблюдения и пакеты, отменяет размещённые вами задания, которые никто не взял (награда возвращается), и возвращает взятые вами задания. Уже проданные лицензии остаются у покупателей, а ваши кредиты остаются вашими.",
     "Download my data": "Скачать мои данные",
     "Erase my data": "Стереть мои данные",
+    "Delete account": "Удалить аккаунт",
+    "This erases your HRVST data and signs you out. Type \"delete\" to delete your account.": "Это сотрёт ваши данные HRVST и выйдет из аккаунта. Введите \"delete\", чтобы удалить аккаунт.",
+    "Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.": "Данные HRVST стёрты, вы вышли из аккаунта. Чтобы закрыть сам Cumulus ID, используйте настройки аккаунта Cumulus ID.",
     "Sections": "Разделы",
 
     // Cumulus ID button
@@ -144,6 +155,7 @@
     "captured": "зафиксировано",
     "refined": "обработано",
     "excluded": "исключено",
+    "deleted": "удалено",
     "draft": "черновик",
     "private": "личное",
     "listed": "в продаже",
@@ -422,6 +434,7 @@
     "A submission arrived for \"{title}\". Preview it in Missions.": "По заданию «{title}» прислали работу. Посмотрите её в разделе «Задания».",
     "\"{title}\" passed its deadline and was cancelled.": "Срок задания «{title}» истёк, оно отменено.",
     "Your submission for \"{title}\" was accepted. You earned {n} credits.": "Вашу работу по заданию «{title}» приняли. Вы заработали {n} кредитов.",
+    "A submission for \"{title}\" has waited 3 days for you. Accept or reject it in Missions.": "Работа по заданию «{title}» ждёт вашего решения уже 3 дня. Примите или отклоните её в разделе «Задания».",
     "Your submission for \"{title}\" was turned down.": "Вашу работу по заданию «{title}» отклонили.",
     "\"{title}\" was cancelled after your claim went 7 days without a submission.": "Задание «{title}» отменено: за 7 дней после того, как вы его взяли, работа не пришла.",
     "sold {count}×, earned {n}": "продано {count}×, заработано {n}",

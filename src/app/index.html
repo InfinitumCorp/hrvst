@@ -20,7 +20,7 @@
     <h1>Your observations, your data.</h1>
     <p>Capture what you see in public places. HRVST strips contact details and packages it. You keep it in your silo or list it, and buyers pay you in Harvest Credits. You receive 85 percent of every sale.</p>
     <p>Homes, schools, hospitals and military sites stay on your device unless you opt in.</p>
-    <p class="muted" id="sign-in-note">Sign in with your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.</p>
+    <p class="muted" id="sign-in-note">Use your Cumulus ID to start. No Cumulus ID yet? Create one and you come straight back here, signed in.</p>
   </section>
 
   <div id="signed-in" hidden>
@@ -253,14 +253,17 @@ Anything else? (optional)"></textarea>
       <div class="actions">
         <button type="button" id="export">Download my data</button>
         <button type="button" id="erase">Erase my data</button>
+        <button type="button" id="delete-account">Delete account</button>
       </div>
+      <p class="muted"><a href="/privacy">Privacy policy</a> · <a href="/account/delete">How to delete your account</a></p>
     </section>
   </div>
 </main>
 
 <script src="/app/i18n.js" defer></script>
 <script src="/app/cumulus-id.js" data-client="{{CID_CLIENT}}" data-issuer="{{CID_ISSUER}}" defer></script>
-<script src="/app/hrvst-usage.js" defer></script>
+<script src="/app/hrvst-usage.js" data-endpoint="{{USAGE_ENDPOINT}}" data-version="{{APP_VERSION}}" defer></script>
+<script src="/app/ads.js" defer></script>
 <script src="/app/app.js" defer></script>
 </body>
 </html>

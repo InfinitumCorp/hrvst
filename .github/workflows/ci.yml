@@ -19,4 +19,63 @@ jobs:
           node-version: 22.18
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
+      - run: npm run smoke
+  container:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t hrvst:ci .
+      - name: Refuses to start without a token
+        run: |
+          if docker run --rm hrvst:ci; then echo "started without HRVST_API_TOKEN"; exit 1; fi
+      - name: Serves /healthz, the web app and an authenticated API call
+        run: |
+          docker run -d --name hrvst -p 7340:7340 -e HRVST_API_TOKEN=ci-only-token \
+            -e HRVST_DATA_FILE=/data/hrvst.json hrvst:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:7340/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:7340/healthz | grep -q '"storage":"file"'
+          curl -fsS http://127.0.0.1:7340/ | grep -qi '<html'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7340/v1/board)" = 401
+          curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7340/v1/market
+          docker exec hrvst test -s /data/hrvst.json
+          test "$(docker inspect -f '{{.Config.User}}' hrvst)" = node
+      - if: always()
+        run: docker logs hrvst || true
+  android:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.18
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+          gradle-home-cache-cleanup: true
+      - run: npm ci --no-audit --no-fund
+      - run: node --experimental-strip-types ../scripts/admob.ts check
+      - run: npx cap sync android
+      # Maven Central rate-limits shared CI runners (HTTP 429 on dependency
+      # resolution). Retry the same build a few times with a pause, so a transient
+      # limit does not fail the gate; a real build failure still fails it.
+      - name: Gradle build and unit tests (retried on transient repository errors)
+        run: |
+          chmod +x android/gradlew
+          cd android
+          for attempt in 1 2 3 4; do
+            if ./gradlew assembleDebug testDebugUnitTest --no-daemon; then exit 0; fi
+            echo "Gradle attempt $attempt failed"
+            sleep $((attempt * 60))
+          done
+          exit 1

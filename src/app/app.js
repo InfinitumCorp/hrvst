@@ -31,6 +31,8 @@
     ["other", "Other"],
   ];
   const categoryName = (c) => t((CATEGORIES.find(([v]) => v === c) || [c, c])[1]);
+  /** A place label; the server writes "deleted" over an erased one, which is shown in the page's language. */
+  const labelOf = (x) => ((x.status === "deleted" || x.status === "retired") && x.placeLabel === "deleted" ? t("deleted") : x.placeLabel);
   /** Category, urgency and tags as chips; nothing for an unstructured packet. */
   const detailChips = (d) => [
     d.category && d.category !== "other" ? chip(categoryName(d.category)) : null,
@@ -184,6 +186,8 @@
   }
   /** The checklist fields per category, fetched once from the server. */
   let checklists = null;
+  /** HRVST's own usage collector (hrvst-usage.js), set up in setup(). */
+  let usage = null;
   /** Inputs for one category's checklist; read() returns only what was filled in. */
   function factForm(category) {
     const fields = (checklists && checklists[category]) || [];
@@ -303,21 +307,38 @@
     el.className = isError ? "status error" : "status";
   }
 
-  async function api(path, body, method) {
+  /** The session is over: keep what must be kept, sign out, and say so. The error is marked `signedOut`. */
+  function signedOut(beforeSignOut) {
+    if (beforeSignOut) beforeSignOut();
+    if (window.CumulusID) window.CumulusID.signOut();
+    const err = new Error(t("Your sign-in ended. Please sign in again."));
+    err.signedOut = true;
+    err.status = 401;
+    throw err;
+  }
+
+  /** beforeSignOut, when given, runs before a 401 ends the session (so a capture can be kept first). */
+  async function api(path, body, method, beforeSignOut) {
     const token = window.CumulusID && window.CumulusID.token();
+    // The token ran out while the page was open: end the session the same way a 401 does.
     // Same status as an ended sign-in, so waiting captures stay waiting instead of being marked failed.
-    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401 });
+    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401, signedOut: true });
+    const verb = method || (body === undefined ? "GET" : "POST");
     const res = await fetch(path, {
-      method: method || (body === undefined ? "GET" : "POST"),
+      method: verb,
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    trackCall(verb, path, res.status);
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401) {
-      window.CumulusID.signOut();
-      throw Object.assign(new Error(t("Your sign-in ended. Please sign in again.")), { status: 401 });
+    if (res.status === 401) return signedOut(beforeSignOut);
+    if (!res.ok) {
+      const err = new Error(data.error || t("Request failed ({status})", { status: res.status }));
+      err.status = res.status;
+      // The server or sign-in is briefly unreachable: like being offline, a capture waits and is sent later.
+      if (res.status === 502 || res.status === 503 || res.status === 504) err.unavailable = true;
+      throw err;
     }
-    if (!res.ok) throw Object.assign(new Error(data.error || t("Request failed ({status})", { status: res.status })), { status: res.status });
     return data;
   }
 
@@ -439,6 +460,8 @@
       return;
     }
     await load();
+    // In the Android and iOS apps, a finished action is a natural break for an ad (ads.js); in a browser this does nothing.
+    if (window.HRVSTAds) window.HRVSTAds.breakpoint();
   }
 
   let me = null;
@@ -497,7 +520,7 @@
       const canRefine = c.status === "captured" || c.status === "excluded";
       return h("li", { class: "item" },
         h("p", {}, c.note),
-        h("div", { class: "meta" }, chip(t(c.status)), chip(c.placeLabel), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.observedAt ? chip(t("seen {when}", { when: when(c.observedAt) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
+        h("div", { class: "meta" }, chip(t(c.status)), chip(labelOf(c)), chip(placeName(c.placeClass)), c.followsUp ? chip(t("follow-up: {status}", { status: t(FOLLOW_UP[c.followsUp.status]) })) : null, c.observedAt ? chip(t("seen {when}", { when: when(c.observedAt) })) : null, c.redactions.length ? chip(t("removed: {list}", { list: c.redactions.join(", ") })) : null, when(c.capturedAt)),
         c.excludedReason ? h("p", { class: "muted" }, c.excludedReason) : null,
         capturePhoto(c, restricted),
         canRefine ? h("div", { class: "actions" },
@@ -512,9 +535,15 @@
       const sold = sales.get(p.id);
       const price = h("input", { type: "number", min: 1, max: 1000000, step: 1, value: p.priceCredits, "aria-label": t("Price in credits") });
       const live = p.status !== "retired";
+      // An expired packet can still be deleted; one already deleted cannot.
+      const erasable = live || board.captures.some((c) => c.id === p.captureId && c.status !== "deleted");
+      const del = h("button", {
+        type: "button",
+        onclick: () => confirm(t("Delete this packet? It leaves the market and cannot be listed again.")) && act(t("Delete"), () => api(`/v1/packets/${p.id}/decide`, { action: "delete" })),
+      }, t("Delete"));
       return h("li", { class: "item" },
         h("p", {}, p.observation),
-        h("div", { class: "meta" }, chip(t(p.status)), chip(p.placeLabel), ...detailChips(p), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
+        h("div", { class: "meta" }, chip(t(p.status)), chip(labelOf(p)), ...detailChips(p), chip(t("quality {q}", { q: p.quality })), chip(t("{n} credits", { n: p.priceCredits })), chip(p.permittedUses.join(", ")), sold ? chip(t("sold {count}×, earned {n}", { count: sold.count, n: sold.earned })) : null),
         live ? h("div", { class: "actions" },
           p.status !== "private" ? h("button", { type: "button", onclick: () => act(t("Keep"), () => api(`/v1/packets/${p.id}/decide`, { action: "keep" })) }, t("Keep private")) : null,
           price,
@@ -523,11 +552,8 @@
           p.status === "private" || p.status === "listed"
             ? h("button", { type: "button", onclick: () => act(t("Report to Architect"), () => api(`/v1/packets/${p.id}/signal`, {})) }, t("Report as a fault"))
             : null,
-          h("button", {
-            type: "button",
-            onclick: () => confirm(t("Delete this packet? It leaves the market and cannot be listed again.")) && act(t("Delete"), () => api(`/v1/packets/${p.id}/decide`, { action: "delete" })),
-          }, t("Delete")),
-        ) : null,
+          del,
+        ) : erasable ? h("div", { class: "actions" }, del) : null,
         p.status === "private" || p.status === "listed" ? followUpForm(p) : null,
       );
     }), t("No packets yet. Refine a capture to make one."));
@@ -639,7 +665,13 @@
       params.set("within", String(f.get("within") || "5"));
     }
     const query = params.toString();
-    const listings = await api(`/v1/market${query ? `?${query}` : ""}`);
+    // The market answers in pages of up to 500; read them all (to a sane cap) so nothing is left out.
+    const listings = [];
+    for (let page = 0; page < 20; page++) {
+      const more = await api(`/v1/market?${query ? `${query}&` : ""}limit=500&offset=${listings.length}`);
+      listings.push(...more);
+      if (more.length < 500) break;
+    }
     if (seq !== marketSeq) return;
     if (marketThread) listings.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     const mine = new Set(board.packets.map((p) => p.id));
@@ -659,6 +691,7 @@
         }, t("Buy for {n} credits", { n: l.priceCredits })),
       ),
     )), t("Nothing listed right now."));
+    return listings.length;
   }
 
   function renderMissions() {
@@ -848,6 +881,7 @@
     follow_up_asked: "A buyer of your packet at {title} would like a follow-up. Look again and add one from its packet.",
     follow_up_listed: "A follow-up to {title} that you asked for is on the market.",
     recurring_posted: "The next round of your repeating mission “{title}” is posted.",
+    submission_waiting: "A submission for \"{title}\" has waited 3 days for you. Accept or reject it in Missions.",
     recurring_stopped: "Your repeating mission “{title}” stopped: the next round needs {n} credits. Top up and post it again to carry on.",
   };
   const seenKey = () => `hrvst:seen:${me}`;
@@ -861,7 +895,7 @@
     badge.textContent = String(fresh);
     badge.hidden = !fresh;
     fill($("activity"), items.map((a) => h("li", { class: a.at > last ? "item fresh" : "item" },
-      h("p", {}, t(ACTIVITY[a.kind] || a.kind, { title: a.title, n: a.credits ?? 0 })),
+      h("p", {}, t(ACTIVITY[a.kind] || a.kind, { title: a.kind === "summary_sold" ? categoryName(a.title) : a.title, n: a.credits ?? 0 })),
       h("div", { class: "meta" }, when(a.at)),
     )), t("Nothing has happened yet."));
   }
@@ -1014,7 +1048,7 @@
     renderQueue(q);
   }
   /** fetch rejects with a TypeError when the network is down, not when the server says no. */
-  const offline = (e) => !navigator.onLine || e instanceof TypeError;
+  const offline = (e) => !navigator.onLine || e instanceof TypeError || Boolean(e && e.unavailable);
   /** Replies that say "not now" rather than "no": an ended sign-in, too many requests, a busy or failing server. */
   const later = (e) => offline(e) || (e && (e.status === 401 || e.status === 408 || e.status === 429 || e.status >= 500));
 
@@ -1022,13 +1056,17 @@
   async function sendCapture(body) {
     try {
       if (!navigator.onLine) throw new TypeError("offline");
-      await api("/v1/captures", body);
+      // If the session ended, keep the capture on the device before signing out, so the note is not lost.
+      await api("/v1/captures", body, undefined, () => {
+        const q = readQueue();
+        if (q.length < QUEUE_MAX && !q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+      });
       return false;
     } catch (e) {
       if (!offline(e)) throw e;
       const q = readQueue();
       if (q.length >= QUEUE_MAX) throw new Error(t("{n} captures are already waiting to be sent. Connect to send them first.", { n: q.length }));
-      writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+      if (!q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
       return true;
     }
   }
@@ -1043,17 +1081,16 @@
     flushing = true;
     let sent = 0;
     try {
-      for (const item of readQueue()) {
-        if (item.error) continue;
-        // Discarded or erased while an earlier one was being sent, or someone else signed in since:
-        // it is no longer in this person's queue and must not go out.
-        if (!readQueue().some((x) => x.body.clientRef === item.body.clientRef)) continue;
+      for (const snapshot of readQueue()) {
+        // Re-read: the person may have discarded it, or it may have failed, since the flush began.
+        const item = readQueue().find((x) => x.body.clientRef === snapshot.body.clientRef);
+        if (!item || item.error) continue;
         try {
           await api("/v1/captures", item.body);
           sent++;
           writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef));
         } catch (e) {
-          if (later(e)) break;
+          if (later(e) || e.signedOut) break;
           writeQueue(readQueue().map((x) => (x.body.clientRef === item.body.clientRef ? { ...x, error: e.message } : x)));
         }
       }
@@ -1121,7 +1158,35 @@
   }
   const factsIfAny = (facts) => (Object.keys(facts).length ? { facts } : {});
 
+  /** "android" or "ios" inside the mobile app, "web" in a browser. */
+  function appPlatform() {
+    const cap = window.Capacitor;
+    const native = !!(cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform());
+    return native && typeof cap.getPlatform === "function" ? String(cap.getPlatform()) : "web";
+  }
+
+  /**
+   * HRVST's own usage: which kind of action a person took, never what was in it. The event name is the
+   * API route with every id removed ("POST /v1/packets/pk_1a2b/decide" is "do.packets.decide"); the only
+   * properties are whether it worked and the HTTP status.
+   */
+  function trackCall(method, path, status) {
+    if (!usage || method === "GET") return;
+    const route = String(path).split("?")[0].split("/").filter((seg) => /^[a-z]+(-[a-z]+)*$/.test(seg) && seg !== "v1");
+    // An erase empties the user file; recording it there would put something straight back.
+    if (!route.length || route.join(".") === "me.erase") return;
+    usage.track(`do.${route.join(".")}`.slice(0, 64), { ok: status >= 200 && status < 300, status });
+    // Feature adoption: a change that worked counts as using that feature (same id-free route).
+    if (status >= 200 && status < 300 && usage.feature) usage.feature(route.join(".").slice(0, 40));
+  }
+
+  let currentTab = "";
   function showTab(name) {
+    if (usage) {
+      usage.track(`tab.${name}`);
+      if (usage.screen) usage.screen(`/${name}`, currentTab ? `/${currentTab}` : undefined);
+    }
+    currentTab = name;
     for (const b of document.querySelectorAll("[data-tab]")) {
       if (b.dataset.tab === name) b.setAttribute("aria-current", "page");
       else b.removeAttribute("aria-current");
@@ -1129,15 +1194,68 @@
     for (const p of document.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== name;
   }
 
+  /**
+   * In the Android app, crashes and ANRs of earlier runs (HrvstExitPlugin: kind and time only) become
+   * error.app events. A browser, or an app build without the plugin, does nothing.
+   */
+  function reportNativeExits() {
+    const cap = window.Capacitor;
+    if (!usage || !usage.error || !cap || appPlatform() === "web") return;
+    const call = cap.Plugins && cap.Plugins.HrvstExit && typeof cap.Plugins.HrvstExit.pending === "function"
+      ? () => cap.Plugins.HrvstExit.pending()
+      : typeof cap.nativePromise === "function" ? () => cap.nativePromise("HrvstExit", "pending", {}) : null;
+    if (!call) return;
+    Promise.resolve().then(call).then((r) => {
+      for (const exit of (r && Array.isArray(r.exits) ? r.exits : []).slice(0, 5)) {
+        if (exit && (exit.kind === "crash" || exit.kind === "anr")) usage.error(exit.kind, { fatal: true, code: exit.native ? "native" : "java" });
+      }
+    }).catch(() => {});
+  }
+
+  /** The native app's own version info, or null in a browser, without the plugin, or after 1.5 s. */
+  function appInfo() {
+    const cap = window.Capacitor;
+    if (!cap || appPlatform() === "web") return Promise.resolve(null);
+    const call = cap.Plugins && cap.Plugins.HrvstExit && typeof cap.Plugins.HrvstExit.info === "function"
+      ? () => cap.Plugins.HrvstExit.info()
+      : typeof cap.nativePromise === "function" ? () => cap.nativePromise("HrvstExit", "info", {}) : null;
+    if (!call) return Promise.resolve(null);
+    return Promise.race([
+      Promise.resolve().then(call).catch(() => null),
+      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
+    ]);
+  }
+
   function setup() {
     // Collection into the Infinitum user file is built in. It starts once the Cumulus ID token is present.
+    // The endpoint is this server's /v1/usage unless the server sets HRVST_USAGE_ENDPOINT (the script's data-endpoint).
     if (window.HRVSTUsage) {
-      const usage = window.HRVSTUsage.init({
+      const script = document.querySelector("script[src$='/hrvst-usage.js']");
+      const configured = script && script.dataset.endpoint;
+      const version = script && script.dataset.version;
+      usage = window.HRVSTUsage.init({
         app: "hrvst",
-        endpoint: new URL("/v1/usage", location.origin).href,
+        endpoint: configured || new URL("/v1/usage", location.origin).href,
         token: () => (window.CumulusID && window.CumulusID.token()) || null,
+        // Events kept on the device for the next launch belong to this Cumulus ID and go out only under it.
+        owner: () => { const p = window.CumulusID && window.CumulusID.profile(); return (p && p.cid) || null; },
       });
-      usage.track("app.open");
+      const platform = appPlatform();
+      const open = { platform, ...(platform === "android" || platform === "ios" ? { os: platform } : {}), ...(version ? { app_version: version } : {}) };
+      // Primary language only (en, ru): the interface language, never a region.
+      const lang = String(navigator.language || "").split("-")[0].toLowerCase();
+      if (/^[a-z]{2,3}$/.test(lang)) open.language = lang;
+      // In the Android app, the installed app's own version, build and install source (HrvstExitPlugin.info),
+      // waited for at most 1.5 s; a browser or a build without the plugin sends the page's version.
+      appInfo().then((info) => {
+        if (info && typeof info.version === "string" && /^\d{1,4}(\.\d{1,4}){0,3}$/.test(info.version)) open.app_version = info.version;
+        if (info && typeof info.build === "string" && /^[A-Za-z0-9._-]{1,24}$/.test(info.build)) open.build = info.build;
+        if (info && ["store", "sideload", "unknown"].includes(info.installSource)) open.install_source = info.installSource;
+        usage.track("app.open", open);
+      });
+      // UTM tags and the referring site, when the page was opened from a link elsewhere.
+      if (usage.campaign) usage.campaign();
+      reportNativeExits();
     }
     $("capture-place").replaceChildren(...PLACES.map(([v, label]) => h("option", { value: v }, t(label))));
     for (const sel of document.querySelectorAll(".category-select")) {
@@ -1153,6 +1271,9 @@
     // A second tap while a capture is still being sent would send the same observation again under a
     // new clientRef, so it is ignored until the first one is done.
     let capturing = false;
+    // One device id per filled-in form: a second tap while the position is still being found, or a retry
+    // after a failure, sends the same capture again and the server answers with the first one instead of a copy.
+    let captureRef = null;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (capturing) return;
@@ -1171,6 +1292,7 @@
       const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
       const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
       const area = wantsArea ? await roughPosition() : null;
+      const ref = captureRef || (captureRef = newRef());
       const queued = await sendCapture({
         note: f.get("note"),
         placeLabel: f.get("placeLabel"),
@@ -1181,9 +1303,10 @@
         ...(tags.length ? { tags } : {}),
         ...factsIfAny(captureFacts.read()),
         ...(area ? { area } : {}),
-        clientRef: newRef(),
+        clientRef: ref,
         observedAt: new Date().toISOString(),
       });
+      if (captureRef === ref) captureRef = null;
       form.reset();
       showCaptureFacts();
       if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
@@ -1306,14 +1429,29 @@
 
     $("market-filter").addEventListener("submit", (ev) => {
       ev.preventDefault();
-      renderMarket().catch((e) => status(e.message, true));
+      // A submitted search (never keystrokes): the query text and how many listings came back.
+      const q = String(new FormData($("market-filter")).get("q") || "");
+      const started = performance.now();
+      renderMarket().then((n) => {
+        if (!usage) return;
+        if (usage.search) usage.search(q, n, "market");
+        // How long the listings took to come back (the API round trip, pages included).
+        if (usage.timing) usage.timing("api", performance.now() - started, "/v1/market");
+      }).catch((e) => status(e.message, true));
+    });
+    // A tap on a listing row in the search results: only its position in the list is recorded, never its id.
+    $("market").addEventListener("click", (ev) => {
+      const row = ev.target && ev.target.closest ? ev.target.closest("li.item") : null;
+      if (!row || !usage || !usage.searchClick) return;
+      usage.searchClick(Array.prototype.indexOf.call($("market").children, row), "market");
     });
 
     $("purchases-csv").addEventListener("click", () => act(t("Download"), async () => {
       const token = window.CumulusID && window.CumulusID.token();
-      if (!token) throw new Error(t("Please sign in again."));
+      if (!token) return signedOut();
       const res = await fetch("/v1/grants/export.csv", { headers: { authorization: `Bearer ${token}` } });
-      if (!res.ok) throw new Error(t("Request failed ({status})", { status: res.status }));
+      if (res.status === 401) return signedOut();
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || t("Request failed ({status})", { status: res.status }));
       const url = URL.createObjectURL(await res.blob());
       const link = h("a", { href: url, download: "hrvst-purchases.csv" });
       document.body.append(link);
@@ -1337,9 +1475,27 @@
       if (typed !== "erase") return;
       act(t("Erase"), async () => {
         const done = await api("/v1/me/erase", { confirm: "erase" });
+        if (usage) usage.clear();
         writeQueue([]);
         writeTemplates([]);
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });
+      });
+    });
+
+    // STORE-LAUNCH-RULES §2: an in-app account deletion. It erases the HRVST data (same as above), then
+    // signs the person out. Closing the Cumulus ID itself is done in the issuer's account settings; this
+    // app has no issuer endpoint for that, so the message says so instead of pretending it happened.
+    $("delete-account").addEventListener("click", () => {
+      const typed = prompt(t('This erases your HRVST data and signs you out. Type "delete" to delete your account.'));
+      if (typed !== "delete") return;
+      act(t("Delete account"), async () => {
+        await api("/v1/me/erase", { confirm: "erase" });
+        if (usage) usage.clear();
+        writeQueue([]);
+        writeTemplates([]);
+        const message = t("Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.");
+        signedOut();
+        return message;
       });
     });
 

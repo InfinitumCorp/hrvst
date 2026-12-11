@@ -1,0 +1,24 @@
+{
+  "name": "@infinitum/hrvst-mobile",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "[HRVST] Android and iOS shell (Capacitor) around the HRVST web app, with Google AdMob.",
+  "scripts": {
+    "sync": "cap sync",
+    "sync:android": "cap sync android",
+    "sync:ios": "cap sync ios",
+    "check": "node --experimental-strip-types ../scripts/admob.ts check",
+    "build:android": "cap sync android && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor-community/admob": "8.5.1",
+    "@capacitor/android": "^8.4.3",
+    "@capacitor/core": "^8.4.3",
+    "@capacitor/ios": "^8.4.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.4.3",
+    "typescript": "5.9"
+  }
+}

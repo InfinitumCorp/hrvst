@@ -51,6 +51,7 @@ test("erasing an account wipes captures and packets, refunds open missions and g
   const untouched = packetFor(store, "cid:other", "Someone else's observation.");
 
   const done = store.eraseAccount("cid:ada");
+  // The restricted capture is the only one counted: the refined ones are wiped with their packets.
   assert.deepEqual(done, { captures: 1, packets: 2, missionsCancelled: 1, missionsReleased: 1 });
   const mine = store.snapshotFor("cid:ada");
   assert.ok(mine.captures.every((c) => c.note === "" && c.status === "deleted"));

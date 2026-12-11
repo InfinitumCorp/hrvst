@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { HrvstBackend, getBackend } from "../src/domain.ts";
 import { checkApp, cleanProps, UsageLedger, USAGE_APPS_PER_PERSON, USAGE_BATCH, USAGE_EVENTS_PER_PERSON } from "../src/usage.ts";
-import { createHrvstServer } from "../src/server.ts";
+import { createHrvstServer, usageOrigins } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -59,8 +59,10 @@ test("properties that could identify or locate someone are dropped", () => {
       nested: { a: 1 },
       long_text: "y".repeat(81),
     }),
-    { screen: "inbox", count: 3.142, dark_mode: true },
+    { screen: "inbox", dark_mode: true },
   );
+  // Numbers follow the text rule: 5+ digits (a phone, an id) or more than 2 decimals (a coordinate) go.
+  assert.deepEqual(cleanProps({ count: 79161234567, x: 55.75582, y: 37.6173, n: 42, share: 0.25, neg: -3.5 }), { n: 42, share: 0.25, neg: -3.5 });
   assert.equal(cleanProps({ email: "x" }), undefined);
   for (const key of ["username", "first_name", "lastname", "phonenumber", "ipaddress", "home_city", "zipcode", "postcode", "user_login", "mobile", "ipv4", "client_ipv6", "imsi", "msisdn", "ssn", "iban", "inn", "snils"]) {
     assert.equal(cleanProps({ [key]: "x" }), undefined, key);
@@ -88,7 +90,8 @@ test("times are rounded to the minute, odd times become now, and batches and sto
   assert.deepEqual(u.events("cid:ada").map((e) => e.at), ["2026-11-28T11:58:00.000Z", ...Array(3).fill("2026-11-28T12:00:00.000Z")]);
   assert.throws(() => u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH + 1).fill({ name: "x" }), now), /at most/);
   assert.throws(() => u.record("cid:ada", "cumulus-notes", "x", now), /list/);
-  for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now);
+  // One minute apart: the per-person cap (USAGE_PERSON_EVENTS_PER_MINUTE) is a separate limit, tested elsewhere.
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "cumulus-notes", Array(USAGE_BATCH).fill({ name: "x" }), now + i * 60_000);
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
 });
 
@@ -97,7 +100,8 @@ test("at the event cap a busy app's oldest events go first, not a quieter app's"
   const now = Date.parse("2026-11-28T12:00:00Z");
   // A quiet app's 30 events, older than everything else.
   u.record("cid:ada", "quiet-notes", Array.from({ length: 30 }, (_, i) => ({ name: "open", at: new Date(now - 3 * DAY + i * MIN).toISOString() })), now);
-  for (let i = 0; i < 60; i++) u.record("cid:ada", "busy-game", Array(USAGE_BATCH).fill({ name: "tap" }), now);
+  // One batch a minute, so the per-minute cap on a person's events never comes into it.
+  for (let i = 0; i < 60; i++) u.record("cid:ada", "busy-game", Array(USAGE_BATCH).fill({ name: "tap" }), now + i * MIN);
   assert.equal(u.events("cid:ada").length, USAGE_EVENTS_PER_PERSON);
   assert.equal(u.events("cid:ada", "quiet-notes").length, 30);
   assert.equal(u.events("cid:ada", "busy-game").length, USAGE_EVENTS_PER_PERSON - 30);
@@ -106,10 +110,46 @@ test("at the event cap a busy app's oldest events go first, not a quieter app's"
   assert.deepEqual(ats, [...ats].sort());
   // Two big apps share the cap: the bigger one gives way until they are level.
   const v = new UsageLedger();
-  for (let i = 0; i < 30; i++) v.record("cid:bo", "app-a", Array(USAGE_BATCH).fill({ name: "a" }), now);
-  for (let i = 0; i < 40; i++) v.record("cid:bo", "app-b", Array(USAGE_BATCH).fill({ name: "b" }), now);
+  for (let i = 0; i < 30; i++) v.record("cid:bo", "app-a", Array(USAGE_BATCH).fill({ name: "a" }), now + i * MIN);
+  for (let i = 0; i < 40; i++) v.record("cid:bo", "app-b", Array(USAGE_BATCH).fill({ name: "b" }), now + (30 + i) * MIN);
   assert.equal(v.events("cid:bo", "app-a").length, USAGE_EVENTS_PER_PERSON / 2);
   assert.equal(v.events("cid:bo", "app-b").length, USAGE_EVENTS_PER_PERSON / 2);
+});
+
+test("HRVST_USAGE_ORIGINS entries are compared as origins and bad ones are refused", () => {
+  assert.deepEqual([...usageOrigins({ HRVST_USAGE_ORIGINS: " https://Notes.CumulusCloud.app/ , https://veil.example:443,http://localhost:5173 " })], [
+    "https://notes.cumuluscloud.app",
+    "https://veil.example",
+    "http://localhost:5173",
+  ]);
+  assert.deepEqual([...usageOrigins({ HRVST_USAGE_ORIGINS: "https://почта.рф" })], ["https://xn--80a1acny.xn--p1ai"]);
+  assert.equal(usageOrigins({}).size, 0);
+  for (const bad of ["*", "null", "veil.example", "http://veil.example", "https://veil.example/app", "https://a:b@veil.example", "https://veil.example/?x=1", "ftp://veil.example"]) {
+    assert.throws(() => usageOrigins({ HRVST_USAGE_ORIGINS: bad }), /HRVST_USAGE_ORIGINS/, bad);
+  }
+});
+
+test("a damaged usage section loads what is well formed and leaves the rest out", () => {
+  const state = {
+    consents: { "cid:a": [{ app: "veil", grantedAt: "2026-11-01T00:00:00.000Z", pooled: true }, { app: "Bad App", grantedAt: "x" }, null], "cid:b": "nope" },
+    events: {
+      "cid:a": [
+        { app: "veil", name: "connect", at: "2026-11-28T12:00:00.000Z", props: { protocol: "wg", firstname: "Ada" } },
+        { app: "veil", name: "Bad Name", at: "2026-11-28T12:00:00.000Z" },
+        { app: "veil", name: "connect", at: "never" },
+        7,
+      ],
+      "cid:b": { not: "a list" },
+    },
+  } as unknown as Parameters<typeof UsageLedger.fromJSON>[0];
+  const u = UsageLedger.fromJSON(state);
+  assert.deepEqual(u.consents("cid:a"), [{ app: "veil", grantedAt: "2026-11-01T00:00:00.000Z", pooled: true }]);
+  assert.deepEqual(u.events("cid:a"), [{ app: "veil", name: "connect", at: "2026-11-28T12:00:00.000Z", props: { protocol: "wg" } }]);
+  assert.deepEqual(u.overview("cid:b"), { consents: [], apps: [] });
+  assert.equal(u.summarise("cid:a", "veil", 30, Date.parse("2026-11-29T00:00:00Z")).events, 1);
+  assert.deepEqual(UsageLedger.fromJSON(undefined).toJSON(), { consents: {}, events: {} });
+  // What toJSON writes comes back unchanged.
+  assert.deepEqual(UsageLedger.fromJSON(u.toJSON()).toJSON(), u.toJSON());
 });
 
 test("old events are pruned after 30 days", () => {

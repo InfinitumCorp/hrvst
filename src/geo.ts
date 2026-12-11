@@ -289,7 +289,8 @@ export class GeoIndex {
     for (const rule of this.plain) {
       if (host.includes(rule.value)) found.add(rule.category);
     }
-    for (const rule of this.regex) {
+    // A host is at most 253 characters; a longer one is never run through the dataset's regex rules.
+    for (const rule of host.length <= 253 ? this.regex : []) {
       rule.re.lastIndex = 0;
       if (rule.re.test(host)) found.add(rule.category);
     }

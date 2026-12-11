@@ -38,12 +38,32 @@ test("client and issuer come from the environment; the issuer can be a mirror", 
   assert.deepEqual(webAppConfigFromEnv({ HRVST_CID_CLIENT: "hrvst-ru", CID_ISSUER: "https://ru.id.cumuluscloud.app/" }), {
     cidClient: "hrvst-ru",
     cidIssuer: "https://ru.id.cumuluscloud.app",
+    usageEndpoint: "",
   });
+});
+
+test("the store pages (privacy policy, account deletion) are public and load only the app's own stylesheet", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const [path, heading] of [["/privacy", /HRVST privacy/], ["/account/delete", /Erase my data/]] as const) {
+      const res = await fetch(`${base}${path}`);
+      assert.equal(res.status, 200, path);
+      assert.match(res.headers.get("content-type") ?? "", /text\/html/);
+      assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'none'; style-src 'self'/);
+      const html = await res.text();
+      assert.match(html, heading);
+      assert.doesNotMatch(html, /<script/i);
+    }
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
 });
 
 test("a $ pattern in a configured value is inserted as text, not expanded by the placeholder replace", async () => {
   const { createWebApp } = await import("../src/web-app.ts");
-  const serve = createWebApp({ cidClient: "a$'b$&c", cidIssuer: "https://id.example/$`" });
+  const serve = createWebApp({ cidClient: "a$'b$&c", cidIssuer: "https://id.example/$`", usageEndpoint: "" });
   let body = "";
   const res = { writeHead() { return res; }, end(chunk?: string) { body = chunk ?? ""; } };
   assert.equal(serve("GET", "/", res as never), true);

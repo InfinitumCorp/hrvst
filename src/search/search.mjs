@@ -75,8 +75,11 @@ async function timed(doFetch, url, init = {}, ms = 8_000, signal, use) {
   const timer = new AbortController();
   const clock = setTimeout(() => timer.abort(new DOMException("timed out", "TimeoutError")), ms);
   const both = signal && typeof AbortSignal.any === "function" ? AbortSignal.any([signal, timer.signal]) : timer.signal;
+  const expired = new Promise((_, reject) => both.addEventListener("abort", () => reject(both.reason ?? new DOMException("timed out", "TimeoutError")), { once: true }));
+  expired.catch(() => {});
   try {
-    const res = await doFetch(url, { ...init, signal: both });
+    // Raced with the deadline, so a fetch that ignores its signal cannot hold the search open.
+    const res = await Promise.race([doFetch(url, { ...init, signal: both }), expired]);
     return use ? await use(res) : res;
   } finally {
     clearTimeout(clock);
@@ -149,6 +152,93 @@ export function isPublicUrl(raw) {
   return true;
 }
 
+/** True for an address (IPv4 or IPv6 literal) that is not on the public internet. */
+function privateAddress(ip) {
+  const a = String(ip).toLowerCase();
+  if (a.includes(":")) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(a);
+    if (mapped) return privateIPv4(mapped[1]);
+    return !/^[23][0-9a-f]{0,3}:/.test(a);
+  }
+  return privateIPv4(a);
+}
+
+let dnsLookup;
+/**
+ * On Node, look the host name up and refuse it when any address it resolves to is private, loopback
+ * or link-local (a public name pointing at 10.x or 169.254.169.254); a lookup that fails or takes over
+ * 2 s counts as refused. The crawler's own fetch on Node (createPublicOnlyFetch) checks the addresses
+ * again as it connects, which closes DNS rebinding; this early check saves a robots.txt request. Where there is no DNS module
+ * (Workers), the platform's own fetch refuses those addresses, so this answers true.
+ */
+export async function resolvesPublic(hostname) {
+  const host = String(hostname).replace(/^\[|\]$/g, "");
+  if (/^[\d.]+$/.test(host) || host.includes(":")) return !privateAddress(host);
+  if (dnsLookup === undefined) dnsLookup = await import("node:dns").then((m) => m.promises.lookup).catch(() => null);
+  if (!dnsLookup) return true;
+  try {
+    let clock;
+    const slow = new Promise((_, reject) => { clock = setTimeout(() => reject(new Error("slow lookup")), 2_000); });
+    const found = await Promise.race([dnsLookup(host, { all: true, verbatim: true }), slow]).finally(() => clearTimeout(clock));
+    return found.length > 0 && found.every((r) => !privateAddress(r.address));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On Node: a fetch for pages that checks the address at the moment it connects, so a name that resolves to
+ * a public address for the check and a private one for the fetch (DNS rebinding) is still refused. Every
+ * address the name resolves to must pass `allow`; IP literals are checked before connecting. No redirects
+ * are followed and no compression is asked for. Returns a web Response, like fetch.
+ */
+export function createPublicOnlyFetch({ lookup: lookupImpl, allow = (ip) => !privateAddress(ip) } = {}) {
+  let mods;
+  return async function publicOnlyFetch(url, init = {}) {
+    mods ??= await Promise.all([import("node:http"), import("node:https"), import("node:dns"), import("node:stream")]);
+    const [http, https, dns, stream] = mods;
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") throw new TypeError("only http and https");
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    if ((/^[\d.]+$/.test(host) || host.includes(":")) && !allow(host)) throw new Error("refused: not a public address");
+    const resolve = lookupImpl ?? dns.lookup;
+    const lookup = (name, options, callback) => {
+      resolve(name, { ...options, all: true, verbatim: true }, (error, found) => {
+        if (error) return callback(error);
+        const list = Array.isArray(found) ? found : [{ address: found, family: options?.family || 4 }];
+        if (!list.length || !list.every((a) => allow(a.address))) {
+          return callback(Object.assign(new Error(`refused: ${name} resolves to a non-public address`), { code: "ENOTPUBLIC" }));
+        }
+        if (options?.all) callback(null, list);
+        else callback(null, list[0].address, list[0].family);
+      });
+    };
+    const headers = { ...(init.headers ?? {}), "accept-encoding": "identity" };
+    return await new Promise((done, fail) => {
+      const req = (u.protocol === "https:" ? https : http).request(u, { method: init.method ?? "GET", headers, signal: init.signal, lookup }, (res) => {
+        try {
+          const out = new Headers();
+          for (const [k, v] of Object.entries(res.headers)) {
+            if (Array.isArray(v)) for (const one of v) out.append(k, one);
+            else if (v !== undefined) out.set(k, String(v));
+          }
+          const status = res.statusCode ?? 0;
+          const empty = status === 204 || status === 304 || init.method === "HEAD";
+          if (empty) res.resume();
+          done(new Response(empty ? null : stream.Readable.toWeb(res), { status, headers: out }));
+        } catch (error) {
+          res.destroy();
+          fail(error);
+        }
+      });
+      req.on("error", fail);
+      req.end();
+    });
+  };
+}
+
+/** True where pages should be fetched with createPublicOnlyFetch: Node, not a Worker. */
+const onNode = typeof globalThis.process?.versions?.node === "string" && globalThis.navigator?.userAgent !== "Cloudflare-Workers";
 /*
  * The HTML below comes from any page on the web and is parsed on the server's one thread, so every step
  * must stay linear in its size. A pattern such as <[^>]*> or <script[\s\S]*?</script> rescans to the end
@@ -250,7 +340,11 @@ function metaDescription(s) {
   return "";
 }
 
-/** Readable text from an HTML page: title, description and the main text, scripts and chrome removed. */
+/**
+ * Title, description and readable text of a page. Every step is linear in the page's length: tag
+ * internals stop at the next "<", and elements are found with remembered closing positions, so a
+ * hostile page (1.5 MB of "<" or of unclosed "<script>") cannot stall the server.
+ */
 export function extractText(html) {
   const src = String(html);
   const title = clean(elements(src, "title").next().value?.inner || "");
@@ -389,24 +483,31 @@ export function parseRobots(txt, agents = ["InfinitumSearch"]) {
   return { group: "none", allow: [], disallow: [] };
 }
 
-/** Google's RobotsMatchStrategy::Matches: "*" is a wildcard, a final "$" anchors the end. Linear in path length. */
+/**
+ * Google's RobotsMatchStrategy::Matches: "*" is a wildcard, a final "$" anchors the end. Done as a
+ * greedy segment match: the text before the first "*" is a prefix, and each later piece is found at its
+ * earliest place after the last (the earliest is always the best choice for what follows). Unlike a
+ * set of positions, a hostile "*a*a*a..." pattern cannot make this slow.
+ */
 export function robotsPatternMatches(path, pattern) {
-  let pos = [0];
-  for (let i = 0; i < pattern.length; i++) {
-    const ch = pattern[i];
-    if (ch === "$" && i === pattern.length - 1) return pos[pos.length - 1] === path.length;
-    if (ch === "*") {
-      const from = pos[0];
-      pos = [];
-      for (let p = from; p <= path.length; p++) pos.push(p);
-    } else {
-      const next = [];
-      for (const p of pos) if (p < path.length && path[p] === ch) next.push(p + 1);
-      if (!next.length) return false;
-      pos = next;
-    }
+  const anchored = pattern.endsWith("$");
+  const pieces = (anchored ? pattern.slice(0, -1) : pattern).split("*");
+  const first = pieces[0];
+  if (!path.startsWith(first)) return false;
+  if (pieces.length === 1) return !anchored || path.length === first.length;
+  let at = first.length;
+  const last = pieces.length - 1;
+  for (let k = 1; k < last; k++) {
+    const piece = pieces[k];
+    if (!piece) continue;
+    const found = path.indexOf(piece, at);
+    if (found < 0) return false;
+    at = found + piece.length;
   }
-  return true;
+  const tail = pieces[last];
+  if (!anchored) return path.indexOf(tail, at) >= 0;
+  // Anchored: the last piece must end the path, after everything matched so far.
+  return path.length - tail.length >= at && path.endsWith(tail);
 }
 
 /** Google's GetPathParamsQuery: the path, params and query of a URL (no fragment), always starting with "/". */
@@ -440,10 +541,16 @@ export function robotsAllows(rules, path) {
  * Fetches one page for a search: public URLs only (every redirect re-checked), robots.txt
  * respected, HTML or plain text, size and time capped. Returns null when the page can't be used.
  */
-export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, now = () => Date.now() } = {}) {
-  const doFetch = fetchImpl ?? globalThis.fetch;
+export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = true, userAgent = SEARCH_USER_AGENT, now: nowFn = () => Date.now(), clock } = {}) {
+  // On Node, pages are fetched with the address checked at connect time (closes DNS rebinding).
+  const doFetch = fetchImpl ?? (onNode ? createPublicOnlyFetch() : globalThis.fetch);
   const robotsCache = new Map();
+  const now = typeof clock === "function" ? clock : nowFn;
 
+  // RFC 9309 section 2.3.1: a robots.txt that is missing (4xx) allows everything; one that cannot be
+  // read because of a server error (5xx, 429) or a network failure means "assume complete disallow".
+  // Rules are kept for 24 hours (section 2.4); a failure only for 10 minutes, so a short outage does
+  // not shut a site out for long.
   async function rulesFor(origin, signal) {
     if (!robots) return { allow: [], disallow: [] };
     const kept = robotsCache.get(origin);
@@ -504,9 +611,12 @@ export function createCrawler({ fetch: fetchImpl, timeoutMs = 7_000, robots = tr
   return async function crawl(url, { signal } = {}) {
     let current = url;
     for (let hop = 0; hop < 4; hop++) {
-      if (!isPublicUrl(current)) return null;
+      if (!isPublicUrl(current) || !(await resolvesPublic(new URL(current).hostname))) return null;
       const u = new URL(current);
-      if (!robotsAllows(await rulesFor(u.origin, signal), u.pathname + u.search)) return null;
+      const rules = await rulesFor(u.origin, signal);
+      // A search that was called off crawls nothing more.
+      if (signal?.aborted) return null;
+      if (!robotsAllows(rules, u.pathname + u.search)) return null;
       let res;
       try {
         res = await timed(doFetch, current, { headers: { "user-agent": userAgent, accept: "text/html,text/plain;q=0.9,*/*;q=0.1", "accept-language": "en,ru;q=0.8,*;q=0.5" }, redirect: "manual" }, timeoutMs, signal);
@@ -863,8 +973,18 @@ export function enginesFromEnv(env = globalThis.process?.env ?? {}, { fetch } = 
 }
 
 /** The answer model from the environment: AI_BASE_URL first, then OmniRoute; null when neither is set. */
+/** The answer model's base URL carries its API key: https only, except on this machine (OmniRoute runs locally). */
+function checkModelUrl(raw, name) {
+  const u = new URL(raw);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+  if (u.protocol !== "https:" && !(local && u.protocol === "http:")) throw new Error(`${name} must use https`);
+  return raw;
+}
+
 export function chatFromEnv(env = globalThis.process?.env ?? {}, { fetch } = {}) {
   if (env.SEARCH_ANSWERS === "off") return null;
+  if (env.AI_BASE_URL) checkModelUrl(env.AI_BASE_URL, "AI_BASE_URL");
+  else if (env.OMNIROUTE_BASE_URL) checkModelUrl(env.OMNIROUTE_BASE_URL, "OMNIROUTE_BASE_URL");
   if (env.AI_BASE_URL) return openAiChat({ baseUrl: env.AI_BASE_URL, apiKey: env.AI_API_KEY, model: env.SEARCH_MODEL || env.AI_MODEL || "auto", fetch });
   if (env.OMNIROUTE_BASE_URL || env.OMNIROUTE_API_KEY) {
     return openAiChat({ baseUrl: env.OMNIROUTE_BASE_URL || "http://localhost:20128/v1", apiKey: env.OMNIROUTE_API_KEY, model: env.SEARCH_MODEL || env.OMNIROUTE_SMART_MODEL || "auto", fetch });

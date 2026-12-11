@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">HRVST</string>
+    <string name="title_activity_main">HRVST</string>
+    <string name="package_name">com.infinitumcorp.hrvst</string>
+    <string name="custom_url_scheme">com.infinitumcorp.hrvst</string>
+</resources>
