@@ -120,6 +120,7 @@ Every note, place name, text answer and text fact goes through the privacy filte
 | Bank account numbers written as an IBAN, in upper or lower case (checked with its mod-97 check digits), and 20-digit Russian account numbers (40817810099910004312) | `[account]` |
 | Network addresses that point at one home connection or device: IPv4 (192.168.1.15), IPv6 (2001:db8::8a2e:370:7334) and MAC (00:1A:2B:3C:4D:5E). A version such as v1.2.3.4 stays | `[id]` |
 | Crypto wallet addresses: Ethereum (0x and 40 hex digits), and Bitcoin, Litecoin and Dogecoin (1…, 3…, bc1…, ltc1…), TRON (T…) and TON (EQ…, UQ…), each checked against its checksum | `[id]` |
+| Passwords, PINs and door codes after their name (пароль: qwerty123, Wi-Fi password 12345678, код подъезда 1234, домофон 47К1234, gate code 4512); the name stays. After a plain space the value must hold a digit, so "пароль простой" stays | `[secret]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
 
 Ordinary counts, prices, times and sizes stay as written. The capture lists what was removed. Numbers and addresses are found even when written with dots (8.912.345.67.89), with no-break or thin spaces, with dashes from a phone keyboard, in full-width characters or another script's digits (٨٩١٢…, written back as 0-9), or with an invisible zero-width character inside; the invisible characters are dropped from the text.

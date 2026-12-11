@@ -295,3 +295,26 @@ test("crypto wallet addresses (Ethereum, Bitcoin, Litecoin, TRON, TON) are remov
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("a password, PIN or door code after its name goes and the name stays; the name alone or with a plain word stays", () => {
+  for (const [note, want] of [
+    ["пароль: qwerty123", "пароль: [secret]"],
+    ["Password: hunter2.", "Password: [secret]."],
+    ["Wi-Fi пароль 12345678, спросить Ивана.", "Wi-Fi пароль [secret], спросить Ивана."],
+    ["пароль от wi-fi: Home_2024!", "пароль от wi-fi: [secret]!"],
+    ["код подъезда 1234", "код подъезда [secret]"],
+    ["Код от домофона — 47К1234.", "Код от домофона — [secret]."],
+    ["домофон 47К1234", "домофон [secret]"],
+    ["пин-код 1234", "пин-код [secret]"],
+    ["pin-код: 0000", "pin-код: [secret]"],
+    ["gate code 4512#", "gate code [secret]"],
+    ["пароль: 89123456789", "пароль: [secret]"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["secret"], note);
+  }
+  for (const note of ["пароль простой", "Password reset desk on floor 2", "pin 2 is loose", "домофона нет", "спроси пароль у Ивана"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

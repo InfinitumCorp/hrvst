@@ -219,6 +219,17 @@ export function asciiDigits(text: string): string {
   });
 }
 
+/**
+ * What a password, PIN or entry code is called, in Russian and English, as the start of a word: "пароль",
+ * "пароль от wi-fi", "pin-код", "код подъезда", "код от домофона", "домофон", "door code", "wifi password".
+ */
+const SECRET_NAME =
+  "(?<![\\p{L}\\p{N}])(?:(?:пароль|password|passwd|pwd|пин(?:[\\s-]?(?:код|code))?|pin(?:[\\s-]?(?:code|код))?)(?:\\sот\\s(?:wi-?fi|вай-?фая|сети|роутера|почты|аккаунта|двери|сейфа)|\\sfor\\s(?:the\\s)?(?:wi-?fi|network|router))?" +
+  "|код(?:\\sот)?\\s(?:домофона|подъезда|двери|калитки|ворот|замка|сейфа|сигнализации)|кодовый\\sзамок|домофон" +
+  "|(?:door|gate|entry|entrance|access|alarm|keypad|lockbox)\\s?code)";
+/** The value: one run of up to 64 characters without spaces, commas or semicolons, not ending in a full stop or bracket. */
+const SECRET_VALUE = "[^\\s,;]{0,63}[^\\s,;.!?:)\\]»\"'](?=$|[\\s,;.!?:)\\]»\"'])";
+
 /** With `plates: false`, number plates stay: in a place name, "Gate A12" or "M25 services" is not one. */
 export function privacyFilter(raw: string, { plates = true } = {}): { text: string; redactions: string[] } {
   const redactions: string[] = [];
@@ -237,6 +248,12 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ");
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
+    // A password, PIN or door code after its name ("пароль: qwerty123", "Wi-Fi password 12345678", "код подъезда 1234",
+    // "домофон 47К1234", "gate code 4512#") lets a buyer into someone's network, flat or account. The name stays
+    // and the value goes. After a colon, dash or = any value counts; after a plain space it must hold a digit,
+    // so "пароль простой" or "password reset desk" stays. First, so no other rule takes a piece of the value.
+    [new RegExp(`(?<=${SECRET_NAME}(?:\\s?[:=]\\s?|\\s[\\u2010-\\u2015\\u2212-]\\s))${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
+    [new RegExp(`(?<=${SECRET_NAME}\\s)(?=[^\\s,;]{0,63}\\d)(?=[^\\s,;]{3})${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
     // The top-level name may be in letters or in its punycode form (ivan@xn--80a1acny.xn--p1ai, which is почта.рф).
     [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.(?:xn--[a-z0-9-]*[a-z0-9]|\p{L}{2,})/giu, "[email]", "email"],
