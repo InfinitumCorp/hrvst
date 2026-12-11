@@ -1606,6 +1606,10 @@ export class HrvstBackend {
     packet.status = "retired";
     if (!licensed) {
       packet.observation = "";
+      // The place and tags are the person's words too, wiped as the capture's label is (a mission buyer's
+      // preview of a submission showed them after the contributor deleted it).
+      packet.placeLabel = "deleted";
+      delete packet.tags;
       delete packet.area;
       delete packet.photo;
       delete packet.facts;

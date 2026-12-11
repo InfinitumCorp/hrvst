@@ -23,6 +23,30 @@ test("deleting a packet wipes the words but keeps the proof", () => {
   assert.equal(cap.status, "deleted");
 });
 
+test("a deleted packet loses its place and tags too, so a mission buyer's preview no longer shows them", () => {
+  const store = new HrvstBackend();
+  store.credit("cid:buyer", 100, "top up");
+  const cap = store.capture({ owner: "cid:field", note: "Queue of twelve at the tills.", placeLabel: "Ivan's corner shop", placeClass: "retail", tags: ["queue", "ivan-shop"] });
+  const packet = store.refine(cap.id).packet!;
+  store.decide(packet.id, "keep");
+  const mission = store.postMission({ buyer: "cid:buyer", title: "Queues", brief: "", rewardCredits: 20, placeClass: "retail" });
+  store.claimMission(mission.id, "cid:field");
+  store.submitMission(mission.id, packet.id, "cid:field");
+  assert.equal(store.submissionPreview(mission.id, "cid:buyer").placeLabel, "Ivan's corner shop");
+  store.decide(packet.id, "delete", undefined, "cid:field");
+  assert.equal(packet.placeLabel, "deleted");
+  assert.equal(packet.tags, undefined);
+  assert.equal(store.submissionPreview(mission.id, "cid:buyer").placeLabel, "deleted");
+  assert.equal(store.verifyChain().ok, true, "the proof does not cover the label");
+
+  // A licensed packet keeps what its buyer paid for, label included.
+  const sold = store.refine(store.capture({ owner: "cid:field", note: "Two tills open.", placeLabel: "Market hall", placeClass: "retail" }).id).packet!;
+  store.decide(sold.id, "list", 10);
+  store.license(sold.id, "cid:buyer");
+  store.decide(sold.id, "delete");
+  assert.equal(sold.placeLabel, "Market hall");
+});
+
 test("a buyer who already paid keeps their copy after the owner deletes", () => {
   const store = new HrvstBackend();
   store.credit("cid:buyer", 100, "top up");
