@@ -211,7 +211,7 @@ In the web app, the import sits under the capture form. Choose a CSV or JSON fil
 
 ## Photos
 
-A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
+A capture can carry one photo, added before it is refined: `POST /v1/captures/:id/photo` with `{ image, confirmClear: true }`. `image` is base64 (wrapped into lines or not) or a `data:` URL of a JPEG or PNG, at most 1.5 MB and 4096 pixels a side.
 - **Metadata is stripped twice.**
   - The web app redraws the picture on the device, at most 1600 pixels a side, so the camera's metadata never leaves the phone.
   - The server then rewrites the file again. It keeps only what is needed to show the picture, and removes EXIF (camera, time, GPS), XMP, IPTC, embedded thumbnails, colour profiles, comments, PNG text and time chunks, and any bytes hidden after the image. PNG chunk checksums are written afresh, and a display chunk (gamma, colour, density) of the wrong size, a second copy or one after the image data is removed too, so none of them can carry hidden data. A PNG's image data must be one zlib stream that ends with the last image-data chunk and holds exactly the rows its header describes (a valid colour type and bit depth); bytes after the stream or extra rows are refused as damaged.

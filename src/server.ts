@@ -10,8 +10,12 @@ import { decodePhoto, PHOTO_MAX_BYTES, stripPhoto } from "./photo.ts";
 import { CHECKLISTS, FACT_KEYS } from "./checklists.ts";
 import { purchasesCsv } from "./export-csv.ts";
 
-/** A photo comes as base64, a third larger than the file, plus a little JSON. */
-const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
+/**
+ * A photo comes as base64, a third larger than the file, plus a little JSON. Base64 wrapped every 64
+ * characters (the shortest common width) adds an escaped line break ("\\r\\n" in JSON, 4 bytes) per line.
+ */
+const PHOTO_BASE64_LENGTH = Math.ceil((PHOTO_MAX_BYTES * 4) / 3);
+const PHOTO_BODY_LIMIT = PHOTO_BASE64_LENGTH + Math.ceil(PHOTO_BASE64_LENGTH / 64) * 4 + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
 import { searchRoutesFromEnv, chatFromEnv } from "./search/search.mjs";

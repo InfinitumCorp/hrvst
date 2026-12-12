@@ -107,6 +107,18 @@ test("anything that is not a sound JPEG or PNG is refused", () => {
   assert.deepEqual(decodePhoto(`data:image/png;base64,${Buffer.from("ab").toString("base64")}`), Buffer.from("ab"));
 });
 
+test("base64 wrapped into lines (the base64 tool, openssl, MIME) is read, and blank text is refused", () => {
+  const file = jpeg();
+  const b64 = file.toString("base64");
+  const wrapped = (b64.match(/.{1,76}/g) ?? []).join("\r\n") + "\n";
+  assert.ok(wrapped.includes("\n"), "the test file is long enough to wrap");
+  assert.deepEqual(decodePhoto(wrapped), file);
+  assert.deepEqual(decodePhoto(`data:image/jpeg;base64,${(b64.match(/.{1,64}/g) ?? []).join("\n")}`), file);
+  assert.deepEqual(stripPhoto(decodePhoto(` ${wrapped} `)).type, "image/jpeg");
+  assert.throws(() => decodePhoto("  \n "), /send the photo/);
+  assert.throws(() => decodePhoto("ab cd!"), /not valid base64/);
+});
+
 test("a photo joins a capture before refining, travels with the packet and survives a restart", () => {
   const s = new HrvstBackend();
   const cap = s.capture({ owner: "cid:a", note: "Cracked bollard at the crossing.", placeLabel: "Crossing", placeClass: "street" });
