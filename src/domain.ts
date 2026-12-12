@@ -1477,8 +1477,10 @@ export class HrvstBackend {
   markDelivered(signalId: string, architectScoreId?: string): ArchitectSignal {
     const signal = this.signals.find((item) => item.id === signalId);
     if (!signal) throw new HrvstError("signal not found", 404);
+    // Trimmed and bounded like any other id: it is kept in the data file and shown on the owner's board.
+    const scoreId = architectScoreId === undefined ? "" : bounded(architectScoreId, LIMITS.id, "architectScoreId");
     signal.delivered = true;
-    if (architectScoreId) signal.architectScoreId = architectScoreId;
+    if (scoreId) signal.architectScoreId = scoreId;
     return signal;
   }
 

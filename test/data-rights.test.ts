@@ -225,3 +225,19 @@ test("refining the same capture twice gives back the one packet, never a second 
   s.decide(first.id, "delete", undefined, "cid:a");
   assert.throws(() => s.refine(cap.id, false, "cid:a"), /deleted/);
 });
+
+test("the Architect score id is trimmed and bounded; a refused one leaves the fault waiting", () => {
+  const store = new HrvstBackend();
+  const { packet } = packetFor(store, "cid:field", "Streetlight out on the bridge.");
+  store.decide(packet.id, "keep");
+  const signal = store.signalArchitect(packet.id, "cid:field");
+  assert.throws(() => store.markDelivered(signal.id, "r".repeat(201)), /architectScoreId is too long/);
+  assert.equal(signal.delivered, false);
+  assert.equal(signal.architectScoreId, undefined);
+  assert.equal(store.markDelivered(signal.id, "  run_7\r\n").architectScoreId, "run_7");
+  const drain = packetFor(store, "cid:field", "Drain blocked.").packet;
+  store.decide(drain.id, "keep");
+  const blank = store.markDelivered(store.signalArchitect(drain.id).id, "   ");
+  assert.equal(blank.delivered, true);
+  assert.equal("architectScoreId" in blank, false);
+});
