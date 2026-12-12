@@ -521,3 +521,16 @@ test("cadastral numbers and postal tracking numbers with a right check digit are
   }
   for (const note of ["Код RA123456780RU", "Время 12:30:45", "Счёт 12:30", "Матч 2:1"]) assert.equal(privacyFilter(note).text, note, note);
 });
+
+test("a 16- to 19-digit number after a card's name goes as a card even when the Luhn check fails", () => {
+  for (const [note, want] of [
+    ["Карта 4276 3800 1234 5678, спросить Ивана.", "Карта [card], спросить Ивана."],
+    ["Номер карты: 2200 1234 5678 9012", "Номер карты: [card]"],
+    ["Card 5469-3800-1234-5678", "Card [card]"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["card"], note);
+  }
+  for (const note of ["Карта 2 шт 1234", "Мир 2022 года", "Карта 4276 3800 1234"]) assert.equal(privacyFilter(note).text, note, note);
+});

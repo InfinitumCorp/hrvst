@@ -394,6 +394,10 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // goes by its two check digits without the name; no phone or card has 12 bare digits, so it is nothing else.
     [/(?<=(?<![\p{L}\p{N}])(?:ИНН|INN|ОГРНИП|ОГРН|OGRNIP|OGRN|СНИЛС|SNILS|ОМС|ДМС|OMS|полис\p{L}{0,2}|policy|(?:загран)?паспорт\p{L}{0,2}|загран|passport)(?:\s?(?:[:№#\u2010-\u2015\u2212-]|ОМС|ДМС|серия|series|номер|no\.?|number))*\s?)\d(?:(?:\s?(?:№|номер|no\.?|number)\s?|[\s\u2010-\u2015\u2212-])?\d){8,19}(?!\d)/giu, "[id]", "national-id"],
     [/(?<![\d+])\d{12}(?!\d)/g, "[id]", "national-id", inn12],
+    // After its name ("карта 4276 3800 1234 5678", "номер карты: 2200…", "card 5469 3800 …", "Visa 4111…") a 16- to
+    // 19-digit number goes as a card even when the Luhn check fails: a number with one digit mistyped still gives
+    // the rest away. 13 to 15 digits are left to the Luhn rule below, as they could be anything.
+    [/(?<=(?<![\p{L}\p{N}])(?:карт\p{L}{0,3}|card|visa|mastercard|maestro|мир|mir|unionpay)(?:\s?[:№#\u2010-\u2015\u2212-]\s?|\s))\d(?:[ \u2010-\u2015\u2212-]?\d){15,18}(?!\d)/giu, "[card]", "card"],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     // Spaces or any dash between digits; dots or slashes only in the 4-4-4-4 card layout, so a row of prices is not one.
