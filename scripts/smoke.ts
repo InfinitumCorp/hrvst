@@ -112,7 +112,9 @@ async function main() {
     check(cap.status === 201, `capture (${cap.status})`);
     const refined = await api("POST", `/v1/captures/${cap.data.id}/refine`, {});
     check(refined.status === 200 && /\[phone\]/.test(refined.data.packet.observation), "the phone number is filtered out");
-    check((await api("POST", `/v1/captures/${cap.data.id}/refine`, {})).status === 409, "a capture is refined once");
+    // Refining again (a double tap, a retry after a lost reply) hands back the same packet; it never makes a second one.
+    const again = await api("POST", `/v1/captures/${cap.data.id}/refine`, {});
+    check(again.status === 200 && again.data.packet?.id === refined.data.packet.id, "a capture is refined once: a second refine returns the same packet");
     const packetId = refined.data.packet.id;
     check((await api("POST", `/v1/packets/${packetId}/decide`, { action: "list", priceCredits: 50 })).status === 200, "list");
     check((await api("GET", "/v1/market")).data.some((l: { id: string; owner?: string }) => l.id === packetId && !l.owner), "listed without its owner");
