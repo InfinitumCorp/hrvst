@@ -463,3 +463,28 @@ test("a foreign passport number after its name goes, spaced or not", () => {
     assert.equal(privacyFilter(note).text, want, note);
   }
 });
+
+test("map coordinates are removed as a location; prices, thousands, versions, times, angles and small measurements stay", () => {
+  for (const [note, want] of [
+    ["Точка 55.7558, 37.6173, спросить Ивана.", "Точка [location], спросить Ивана."],
+    ["Точка 55,7558 37,6173, спросить Ивана.", "Точка [location], спросить Ивана."],
+    ["Точка N 55.7558 E 37.6173, спросить Ивана.", "Точка [location], спросить Ивана."],
+    ["Точка 55.7558° с.ш. 37.6173° в.д., спросить Ивана.", "Точка [location], спросить Ивана."],
+    ["Точка 55.755° N 37.617° E, спросить Ивана.", "Точка [location], спросить Ивана."],
+    ["Точка 51.5074, -0.1278, спросить Ивана.", "Точка [location], спросить Ивана."],
+    ["Точка https://maps.google.com/?q=55.7558,37.6173 спросить Ивана.", "Точка https://maps.google.com/?q=[location] спросить Ивана."],
+    ["Точка https://yandex.ru/maps/?ll=37.617635,55.755814&z=17 спросить Ивана.", "Точка https://yandex.ru/maps/?ll=[location]&z=17 спросить Ивана."],
+    ["Точка google.com/maps/@55.7558246,37.6172999,17z спросить Ивана.", "Точка google.com/maps/@[location],17z спросить Ивана."],
+    ["Точка geo:55.755,37.617?z=16 спросить Ивана.", "Точка geo:[location]?z=16 спросить Ивана."],
+    ["Точка 55°45'21\"N 37°37'04\"E, спросить Ивана.", "Точка [location] [location], спросить Ивана."],
+    ["Точка N 55°45.350' E 037°37.067', спросить Ивана.", "Точка [location] [location], спросить Ивана."],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["location"], note);
+  }
+  for (const note of ["Цены 12.500, 13.750 руб", "Цены 12,500 13,750", "Итого 1,250,000", "Version 1.2345 2.3456", "Время 12.30 13.45",
+    "Курс 91.2345 99.8765", "Угол 30°15'", "Жара 25°", "Вес 1.250 кг и 2.500 кг", "Зазор 0.0123 0.0456", "Сетка ll=37.61,55.75"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

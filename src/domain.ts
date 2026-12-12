@@ -336,6 +336,15 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/(?<![\p{L}\p{N}])(?:bc|tb|ltc)1[02-9ac-hj-np-z]{6,87}(?![\p{L}\p{N}])/giu, "[id]", "crypto-wallet", bech32],
     [/(?<![\p{L}\p{N}])[1-9A-HJ-NP-Za-km-z]{26,35}(?![\p{L}\p{N}])/gu, "[id]", "crypto-wallet", base58Check],
     [/(?<![\p{L}\p{N}_+\/-])[A-Za-z0-9_+\/-]{48}(?![\p{L}\p{N}_+\/=-])/gu, "[id]", "crypto-wallet", tonAddress],
+    // Map coordinates point at one spot, while a packet's own area is only ever a 0.01° (about 1 km) square:
+    // "55.7558, 37.6173", "55,7558 37,6173", "N 55.7558 E 37.6173", "55.7558° с.ш. 37.6173° в.д." or the pair in
+    // a map link (maps.google.com/?q=55.7558,37.6173, geo:55.7558,37.6173). See coordinatePair() for what counts.
+    // Degrees, minutes and seconds (55°45'21"N 37°37'04"E) go too when seconds or decimal minutes pin the spot,
+    // so an angle (30°15') stays. Before the digit rules, which would take pieces of them.
+    [new RegExp(`(?<![\\p{L}\\p{N}.,])(?<!(?:^|[^\\p{L}])(?:[Vv]ersion|[Vv]er\\.?|[Bb]uild|[Вв]ерсия|[Сс]борка)\\s?)(?:[NS]\\s?)?${COORD}${HEMI_LAT}(?:\\s?[,;]\\s?|\\s+)(?:[EW]\\s?)?${COORD}${HEMI_LON}(?![\\p{N}]|\\.\\d)`, "gu"), "[location]", "location", coordinatePair],
+    // In a map link (geo:55.755,37.617, ?q=, ?ll=, /@55.755,37.617,17z) the pair is a place even with three decimals.
+    [/(?<=(?<![\p{L}])geo:|[?&](?:q|ll|sll|query|center|pt|daddr|saddr|destination)=|\/@)[-\u2212]?\d{1,3}\.\d{3,},\s?[-\u2212]?\d{1,3}\.\d{3,}(?![\p{N}]|\.\d)/gu, "[location]", "location", (m) => coordinatePair(`${m}°`)],
+    [/(?<![\p{L}\p{N}])(?:[NSEW]\s?)?\d{1,3}\s?°\s?\d{1,2}(?:[.,]\d+)?\s?['′’](?:\s?\d{1,2}(?:[.,]\d+)?\s?(?:["″”]|['′’]{2}))?(?:\s?(?:[NSEWСЮВЗ](?![\p{L}])|[сю]\.?\s?ш\.?|[вз]\.?\s?д\.?))?/gu, "[location]", "location", (m) => /[.,]\d+\s?['′’]|['′’]\s?\d/.test(m)],
     // A network address points at one home connection or one device: a MAC address (00:1A:2B:3C:4D:5E,
     // 00-1a-2b-3c-4d-5e), an IPv6 address (2001:db8::8a2e:370:7334) or an IPv4 one (192.168.1.15). Not after a
     // letter, digit or dot, or after "version" or "build", so a version (v1.2.3.4, Version 1.123.45.67) stays; an IPv4 part must be 0 to 255, so a date (10.12.2026)
@@ -452,6 +461,28 @@ function iban(match: string): boolean {
     for (const d of v) rest = (rest * 10 + Number(d)) % 97;
   }
   return rest === 1;
+}
+
+/** One decimal coordinate: an optional minus, up to three whole digits, a dot or comma, three or more decimals. */
+const COORD = "[-\\u2212]?\\d{1,3}[.,]\\d{3,}";
+/** An optional degree sign and hemisphere after a latitude (N, S, с.ш., ю.ш.) or a longitude (E, W, в.д., з.д.). */
+const HEMI_LAT = "(?:\\s?°)?(?:\\s?(?:[NS](?![\\p{L}])|[сю]\\.?\\s?ш(?:\\.|(?![\\p{L}]))))?";
+const HEMI_LON = "(?:\\s?°)?(?:\\s?(?:[EW](?![\\p{L}])|[вз]\\.?\\s?д(?:\\.|(?![\\p{L}]))))?";
+
+/**
+ * Two decimal numbers that make a point on a map: one within ±90 and the other within ±180 (Yandex writes the
+ * longitude first), each with three or more decimals (about 100 m or finer). Two numbers with exactly three
+ * decimals each could be thousands ("12.500, 13.750 руб"), so those count only with a degree sign or hemisphere.
+ */
+function coordinatePair(match: string): boolean {
+  const numbers = match.match(/[-−]?\d{1,3}[.,]\d+/g) ?? [];
+  if (numbers.length !== 2) return false;
+  const [a, b] = numbers.map((n) => Number(n.replace(",", ".").replace("−", "-")));
+  const fits = (Math.abs(a!) <= 90 && Math.abs(b!) <= 180) || (Math.abs(a!) <= 180 && Math.abs(b!) <= 90);
+  // Both under 1 is open sea off West Africa, and far likelier a pair of measurements (0.0123 0.0456).
+  if (!fits || (Math.abs(a!) < 1 && Math.abs(b!) < 1)) return false;
+  const decimals = numbers.map((n) => n.split(/[.,]/)[1]!.length);
+  return decimals.some((d) => d > 3) || /[°NSEWшд]/.test(match);
 }
 
 /** A 12-digit Russian personal INN: two check digits, each a weighted sum mod 11 mod 10 (one run in 121 passes by chance). */
