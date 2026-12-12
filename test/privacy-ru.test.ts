@@ -103,4 +103,12 @@ test("profile links, lower-case IBANs and the space after a plate-like code", ()
   // The space after a plate-like code stays: it was taken with the code ("Gate [plate]near").
   assert.equal(privacyFilter("Gate B12 near M25 exit").text, "Gate [plate] near [plate] exit");
   assert.equal(privacyFilter("Car AB 123 CD parked").text, "Car [plate] parked");
+  // The whole profile path goes, not just its first part (the id stayed: "[handle]/123456").
+  assert.equal(privacyFilter("ok.ru/profile/123456. Ask there").text, "[handle]. Ask there");
+  // A Russian mobile without +7 or 8, and a local 3-2-2 number; other numbers stay.
+  for (const phone of ["912 345 67 89", "(912) 345-67-89", "912-345-67-89", "345-67-89"]) {
+    assert.deepEqual(privacyFilter(`Звоните ${phone} вечером`), { text: "Звоните [phone] вечером", redactions: ["phone"] }, phone);
+  }
+  assert.equal(privacyFilter("+375 29 123-45-67").text, "[phone]");
+  for (const note of ["Дом 12-15, этаж 3", "2026-12-12 at 10:30", "Цена 912 рублей, 345 штук", "Ряды 123-45"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
 });

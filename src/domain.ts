@@ -219,8 +219,9 @@ export function privacyFilter(raw: string, label = false): { text: string; redac
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
     // A link to a person's profile on the same networks (t.me/ivan_petrov, vk.com/id123, instagram.com/x):
-    // it reaches them as surely as the @handle. Not inside a longer domain (notvk.com/...).
-    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.)?(?:t\.me|telegram\.me|vk\.com|vk\.ru|ok\.ru|instagram\.com|facebook\.com|fb\.com|wa\.me|x\.com|twitter\.com|tiktok\.com|linkedin\.com\/in)\/[\p{L}\p{N}_.@+-]+/giu, "[handle]", "handle"],
+    // it reaches them as surely as the @handle. The whole path is taken (ok.ru/profile/123456), not a full
+    // stop after it. Not inside a longer domain (notvk.com/...).
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.)?(?:t\.me|telegram\.me|vk\.com|vk\.ru|ok\.ru|instagram\.com|facebook\.com|fb\.com|wa\.me|x\.com|twitter\.com|tiktok\.com|linkedin\.com\/in)\/[\p{L}\p{N}_@+-]+(?:[.\/][\p{L}\p{N}_@+-]+)*/giu, "[handle]", "handle"],
     // Bank account numbers in IBAN form, with their mod-97 check, in either case (de89 3704 ...). Before
     // phones and plates, which would take pieces of it.
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/gi, "[account]", "bank-account", iban],
@@ -233,6 +234,10 @@ export function privacyFilter(raw: string, label = false): { text: string; redac
     // Any other number written in international form (+44 20 7946 0958, +375 29 123-45-67): a plus,
     // then 8 to 15 digits in groups.
     [/(?<![\w+])\+\d{1,3}(?:[\s.-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
+    // A Russian mobile written without +7 or 8 (912 345 67 89, (912) 345-67-89), and a local number written
+    // 3-2-2 with hyphens (345-67-89). After the international rule, so +375 29 123-45-67 is taken whole.
+    [/(?<![\d+-])\(?9\d{2}\)?[\s-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}(?![\d-])/g, "[phone]", "phone"],
+    [/(?<![\d-])\d{3}-\d{2}-\d{2}(?![\d-])/g, "[phone]", "phone"],
     [/\b\d{3}-\d{2}-\d{4}\b/g, "[id]", "national-id"],
     // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
     [/(?<![\d-])\d{3}-\d{3}-\d{3}[\s-]\d{2}(?![\d-])/g, "[id]", "national-id"],
