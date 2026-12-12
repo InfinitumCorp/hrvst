@@ -6,10 +6,13 @@
 
 import { HrvstError } from "./domain.ts";
 import { checkSecureBase } from "./cid.ts";
+import { readJsonCapped } from "./ai/read-capped.mjs";
 
 export const DEFAULT_REVENUE_URL = "https://infinitum-revenue.infinitumcorp.workers.dev";
 export const PRODUCT = "hrvst";
 export const BUYER_PLAN = "hrvst_buyer";
+/** Largest revenue Worker reply read (plans, checkout/portal link, errors); past this the reply counts as empty. */
+export const MAX_REVENUE_REPLY_BYTES = 256 * 1024;
 
 export interface Plan {
   id: string;
@@ -146,7 +149,8 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
       throw new RevenueError("billing is unreachable right now", 502);
     }
     // A body that is not a JSON object (null, a list, a bare string) is read as empty, so it cannot crash HRVST.
-    const parsed: unknown = await res.json().catch(() => ({}));
+    // Read with a size cap: an oversized or cut-off reply counts as empty instead of being buffered whole.
+    const parsed: unknown = await readJsonCapped(res, MAX_REVENUE_REPLY_BYTES);
     const data = (parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {}) as {
       error?: { message?: unknown; code?: unknown } | string;
     };
