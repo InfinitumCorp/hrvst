@@ -430,3 +430,36 @@ test("a card security code or a one-time code after its name goes and the name s
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("a flat number after its name goes and the street stays; a flat's size, a room count or a quarter of the year stays", () => {
+  for (const [note, want] of [
+    ["ул. Ленина, д. 5, кв. 12", "ул. Ленина, д. 5, кв. [address]"],
+    ["квартира 45, 3 этаж", "квартира [address], 3 этаж"],
+    ["кв 45, подъезд 2, этаж 5", "кв [address], подъезд 2, этаж 5"],
+    ["кв. 7б, домофон 7", "кв. [address], домофон 7"],
+    ["Flat 3, 12 High St", "Flat [address], 12 High St"],
+    ["apt 4B", "apt [address]"],
+    ["Apartment 12.", "Apartment [address]."],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["home-address"], note);
+  }
+  for (const note of [
+    "2-комн. кв. 54 м2", "кв. 54 кв.м", "45 кв. м", "кв.м 45", "цена за кв. метр", "в квартире 3 комнаты", "кв. 2 спальни",
+    "в 3 кв. 2025 года", "1 кв. 2026 г.", "4 кв 2025", "flat 20 minute walk", "flat 5% fee",
+  ]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});
+
+test("a foreign passport number after its name goes, spaced or not", () => {
+  for (const [note, want] of [
+    ["загранпаспорт 751234567", "загранпаспорт [id]"],
+    ["загран 75 1234567", "загран [id]"],
+    ["загранпаспорт № 75 1234567", "загранпаспорт № [id]"],
+    ["заграничный паспорт 751234567", "заграничный паспорт [id]"],
+  ] as const) {
+    assert.equal(privacyFilter(note).text, want, note);
+  }
+});

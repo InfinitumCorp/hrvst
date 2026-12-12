@@ -283,6 +283,12 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // so "пароль простой" or "password reset desk" stays. First, so no other rule takes a piece of the value.
     [new RegExp(`(?<=${SECRET_NAME}(?:\\s?[:=]\\s?|\\s[\\u2010-\\u2015\\u2212-]\\s))${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
     [new RegExp(`(?<=${SECRET_NAME}\\s)(?=[^\\s,;]{0,63}\\d)(?=[^\\s,;]{3})${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
+    // A flat number after its name ("ул. Ленина, д. 5, кв. 12", "квартира 45", "apt 4B", "Flat 3,") turns a street
+    // address into one home. The street and house stay, since a shop or a stop has them too; the flat number goes.
+    // Not a flat's size (кв. 54 м2, кв.м), a count (в квартире 3 комнаты), a quarter of the year (3 кв. 2025 года)
+    // or "flat 20 minute walk": in English the number must end the phrase.
+    [/(?<=(?<![\p{L}\p{N}])(?<!\d[\s-]?)(?:кв\.?|квартир\p{L}{0,2})\s?(?:№\s?)?)\d{1,4}(?:[а-яёa-z](?![\p{L}\p{N}]))?(?![\p{L}\p{N}]|[.,]\d|\s?(?:м\.?(?![\p{L}])|м2|м²|кв\.?\s?м|метр\p{L}*|sq|год\p{L}*|г\.?(?![\p{L}])|\s(?:комн|спал|окн|чел|жил|сануз|балкон|шт|раз)))/giu, "[address]", "home-address"],
+    [/(?<=(?<![\p{L}\p{N}])(?:apt\.?|apartment|flat)\s?(?:(?:#|№|no\.)\s?)?)\d{1,4}[a-z]?(?=$|[,;)]|\.(?:\s|$))/giu, "[address]", "home-address"],
     // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
     // Each address rule starts only where a run of address characters starts: a match inside a run could start at
     // the run's start just as well, and trying every position made one long word cost quadratic time.
@@ -348,7 +354,7 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // document number, spaced or not, rather than as the phone the digit rules below would call it or, where no rule
     // knows its layout, not at all. Nine digits at least, so "полис на 2 года" stays. A 12-digit personal INN also
     // goes by its two check digits without the name; no phone or card has 12 bare digits, so it is nothing else.
-    [/(?<=(?<![\p{L}\p{N}])(?:ИНН|INN|ОГРНИП|ОГРН|OGRNIP|OGRN|СНИЛС|SNILS|ОМС|ДМС|OMS|полис\p{L}{0,2}|policy|паспорт\p{L}{0,2}|passport)(?:\s?(?:[:№#\u2010-\u2015\u2212-]|ОМС|ДМС|серия|series|номер|no\.?|number))*\s?)\d(?:(?:\s?(?:№|номер|no\.?|number)\s?|[\s\u2010-\u2015\u2212-])?\d){8,19}(?!\d)/giu, "[id]", "national-id"],
+    [/(?<=(?<![\p{L}\p{N}])(?:ИНН|INN|ОГРНИП|ОГРН|OGRNIP|OGRN|СНИЛС|SNILS|ОМС|ДМС|OMS|полис\p{L}{0,2}|policy|(?:загран)?паспорт\p{L}{0,2}|загран|passport)(?:\s?(?:[:№#\u2010-\u2015\u2212-]|ОМС|ДМС|серия|series|номер|no\.?|number))*\s?)\d(?:(?:\s?(?:№|номер|no\.?|number)\s?|[\s\u2010-\u2015\u2212-])?\d){8,19}(?!\d)/giu, "[id]", "national-id"],
     [/(?<![\d+])\d{12}(?!\d)/g, "[id]", "national-id", inn12],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
