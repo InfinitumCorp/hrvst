@@ -32,6 +32,8 @@ const MAX_CONTEXT = 8_000;
 const MAX_PAGE_BYTES = 1_500_000;
 const MAX_PAGE_TEXT = 6_000;
 const MAX_ANSWER = 12_000;
+/** Largest search-engine or answer-model reply read; a bigger one is refused, never buffered whole. */
+export const MAX_ENGINE_REPLY_BYTES = 2_000_000;
 // A robots.txt is kept for a day at most (RFC 9309); one that could not be had is asked for again soon.
 const ROBOTS_TTL_MS = 24 * 3600_000;
 const ROBOTS_RETRY_MS = 5 * 60_000;
@@ -654,6 +656,49 @@ async function refused(res, message) {
   return new SearchError(message, 502);
 }
 
+/**
+ * A JSON body read up to `max` bytes, or null when it is larger, breaks off or is not JSON. A declared
+ * Content-Length over the cap is refused before reading; past the cap the stream is cancelled.
+ */
+export async function readJsonBounded(res, max = MAX_ENGINE_REPLY_BYTES) {
+  const declared = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > max) { await res.body?.cancel?.().catch(() => {}); return null; }
+  let text;
+  if (res.body?.getReader) {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > max) { await reader.cancel().catch(() => {}); return null; }
+        chunks.push(value);
+      }
+    } catch {
+      return null;
+    }
+    const all = new Uint8Array(size);
+    let at = 0;
+    for (const c of chunks) { all.set(c, at); at += c.length; }
+    text = new TextDecoder().decode(all);
+  } else if (typeof res.text === "function") {
+    try { text = await res.text(); } catch { return null; }
+    if (text.length > max) return null;
+  } else {
+    return null;
+  }
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+/** A search engine's JSON reply; an oversized, cut-off or non-JSON reply is a 502 so the next engine is tried. */
+async function engineJson(res, name) {
+  const body = await readJsonBounded(res, MAX_ENGINE_REPLY_BYTES);
+  if (!body || typeof body !== "object") throw new SearchError(`${name} sent an unreadable or oversized reply.`, 502);
+  return body;
+}
+
 /** Self-hosted SearXNG with the JSON format enabled (search.formats: [html, json]). */
 export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
   const base = String(url).replace(/\/+$/, "");
@@ -665,7 +710,7 @@ export function searxngEngine({ url, fetch: fetchImpl, timeoutMs = 8_000 }) {
       if (language) q.set("language", language);
       const body = await timed(doFetch, `${base}/search?${q}`, { headers: { accept: "application/json" } }, timeoutMs, signal, async (res) => {
         if (!res.ok) throw await refused(res, `SearXNG returned ${res.status}`);
-        return res.json();
+        return engineJson(res, "SearXNG");
       });
       return (body.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.content) }));
     },
@@ -704,7 +749,7 @@ export function yandexEngine({ apiKey, folderId, fetch: fetchImpl, timeoutMs = 8
       }, timeoutMs, signal, async (res) => {
         if (res.status === 401 || res.status === 403) throw await refused(res, "Yandex Search refused the API key.");
         if (!res.ok) throw await refused(res, `Yandex Search returned ${res.status}`);
-        return res.json();
+        return engineJson(res, "Yandex Search");
       });
       const raw = body.rawData ? new TextDecoder().decode(Uint8Array.from(atob(body.rawData), (c) => c.charCodeAt(0))) : "";
       return parseYandexXml(raw);
@@ -722,7 +767,7 @@ export function braveEngine({ apiKey, fetch: fetchImpl, timeoutMs = 8_000 }) {
       if (language) q.set("search_lang", language.slice(0, 2));
       const body = await timed(doFetch, `https://api.search.brave.com/res/v1/web/search?${q}`, { headers: { accept: "application/json", "x-subscription-token": apiKey } }, timeoutMs, signal, async (res) => {
         if (!res.ok) throw await refused(res, `Brave Search returned ${res.status}`);
-        return res.json();
+        return engineJson(res, "Brave Search");
       });
       return (body.web?.results || []).map((r) => ({ title: clean(r.title), url: r.url, snippet: clean(r.description) }));
     },
@@ -744,7 +789,7 @@ export function openAiChat({ baseUrl, apiKey, model = "auto", fetch: fetchImpl, 
         body: JSON.stringify({ model, messages, temperature: 0.2, max_tokens: 1200, stream: false }),
       }, timeoutMs, signal, async (res) => {
         if (!res.ok) return { refusal: await refused(res, `The answer model returned ${res.status}.`) };
-        return { body: await res.json().catch(() => null) };
+        return { body: await readJsonBounded(res, MAX_ENGINE_REPLY_BYTES) };
       });
     } catch {
       throw new SearchError("Couldn't reach the answer model.", 502);

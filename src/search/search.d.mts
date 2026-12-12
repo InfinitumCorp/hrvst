@@ -45,6 +45,10 @@ export declare function robotsPatternMatches(path: string, pattern: string): boo
 export declare function robotsPath(url: string): string;
 export declare function escapeRobotsPattern(value: string): string;
 export declare function createCrawler(options?: { fetch?: typeof fetch; timeoutMs?: number; robots?: boolean; userAgent?: string; now?: () => number; clock?: () => number }): (url: string, options?: { signal?: AbortSignal }) => Promise<CrawledPage | null>;
+/** Largest search-engine or answer-model reply read; a bigger one is refused. */
+export declare const MAX_ENGINE_REPLY_BYTES: number;
+/** A JSON body read up to `max` bytes, or null when larger, cut off or not JSON. */
+export declare function readJsonBounded(res: Partial<Response>, max?: number): Promise<unknown>;
 export declare function searxngEngine(options: { url: string; fetch?: typeof fetch; timeoutMs?: number }): SearchEngine;
 export declare function yandexEngine(options: { apiKey: string; folderId: string; fetch?: typeof fetch; timeoutMs?: number }): SearchEngine;
 export declare function braveEngine(options: { apiKey: string; fetch?: typeof fetch; timeoutMs?: number }): SearchEngine;
