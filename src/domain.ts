@@ -317,10 +317,11 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     // A dot between them counts too (Instagram's @ivan.petrov); a full stop at the end of a sentence does not.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z](?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
-    // A bare handle named by its site ("telegram: ivan_petrov", "тг - ivan.petrov", "skype ivan88"). The site name
+    // A bare handle named by its site or as a login ("telegram: ivan_petrov", "тг - ivan.petrov", "skype ivan88",
+    // "логин: ivan_petrov88"). The site name
     // stays and the handle goes: 5 to 32 Latin letters, digits, _ or dots, starting with a letter and holding a digit,
     // _ or dot, so "telegram channel" or "telegram: down" stays. (A handle of plain letters is too like a word to tell.)
-    [/(?<=(?<![\p{L}\p{N}])(?:telegram|tg|телеграмм?|телега|тг|vk|вк|vkontakte|вконтакте|instagram|insta|инстаграмм?|инста|whatsapp|ватсап|вотсап|viber|вайбер|discord|дискорд|skype|скайп)(?:\s?[:\u2010-\u2015\u2212-]\s?|\s))[A-Za-z](?=[A-Za-z0-9_.]*[0-9_.][A-Za-z0-9_])(?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){4,31}(?![\p{L}\p{N}_])/giu, "[handle]", "handle"],
+    [/(?<=(?<![\p{L}\p{N}])(?:telegram|tg|телеграмм?|телега|тг|vk|вк|vkontakte|вконтакте|instagram|insta|инстаграмм?|инста|whatsapp|ватсап|вотсап|viber|вайбер|discord|дискорд|skype|скайп|логин|login|username|user\s?name|юзернейм|никнейм|nickname|ник)(?:\s?[:\u2010-\u2015\u2212-]\s?|\s))[A-Za-z](?=[A-Za-z0-9_.]*[0-9_.][A-Za-z0-9_])(?:[A-Za-z0-9_]|\.(?=[A-Za-z0-9_])){4,31}(?![\p{L}\p{N}_])/giu, "[handle]", "handle"],
     // A Russian full name: a first name and patronymic (Иван Петрович, Анне Сергеевне), with the surname before it
     // when that word ends like one (Иванов, Петровой, Сидоренко) and any capitalised word after it; or a surname with
     // initials (Иванов И.И., И. И. Иванов). A patronymic alone, a word before it ending like a verb (Спросить
