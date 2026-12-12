@@ -77,7 +77,8 @@ test("a place label goes through the filter before it reaches the market, keepin
   assert.deepEqual(capture.redactions.sort(), ["email", "phone"]);
   assert.equal(capture.placeLabel, "Ivan's porch, call +7 912 345 67 89 or ivan@mail.ru", "the owner's own capture keeps what they typed");
   s.decide(packet!.id, "list", 30);
-  assert.doesNotMatch(JSON.stringify(s.market()), /912|ivan@/);
+  // The phone as written, not just "912": a random packet id can hold those three hex digits.
+  assert.doesNotMatch(JSON.stringify(s.market()), /912 345|ivan@/);
   assert.equal(s.verifyChain().ok, true);
   // A follow-up starts from the place the owner typed, not the filtered copy, and is filtered again for the market.
   const later = s.followUp(packet!.id, { note: "Step fixed now.", status: "fixed" });
@@ -111,4 +112,15 @@ test("profile links, lower-case IBANs and the space after a plate-like code", ()
   }
   assert.equal(privacyFilter("+375 29 123-45-67").text, "[phone]");
   for (const note of ["Дом 12-15, этаж 3", "2026-12-12 at 10:30", "Цена 912 рублей, 345 штук", "Ряды 123-45"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
+});
+
+test("the filter takes time in step with the text, not its square", () => {
+  // The email rule was tried from every letter of a long run with no @: 8,000 letters took almost 2 s.
+  for (const unit of ["А1", "a", "1", "1-", "a.", "vk.com/a"]) {
+    const text = unit.repeat(Math.ceil(20_000 / unit.length)).slice(0, 20_000);
+    const started = performance.now();
+    privacyFilter(text);
+    assert.ok(performance.now() - started < 1_000, `${JSON.stringify(unit)} x 20,000 took too long`);
+  }
+  assert.deepEqual(privacyFilter("write to ivan.petrov@yandex.ru or иван@почта.рф").text, "write to [email] or [email]");
 });

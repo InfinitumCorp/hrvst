@@ -213,8 +213,10 @@ export function privacyFilter(raw: string, label = false): { text: string; redac
   let text = raw;
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
-    // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф).
-    [/[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
+    // Latin or Cyrillic addresses (ivan@mail.ru, иван@почта.рф). A match starts only where a run of these
+    // characters starts: tried from every letter of a long word with no @, the rule took time growing with the
+    // square of the note (a 2,000-letter note took about 0.1 s, 8,000 almost 2 s). It finds the same addresses.
+    [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
