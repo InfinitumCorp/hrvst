@@ -94,7 +94,6 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
   };
 }
 
-/** A rate from the environment: a whole number of 0 or more (0 = off); anything else keeps the default, never "off". */
 /**
  * The listening port from PORT: unset or blank is 7340, otherwise a whole number from 0 to 65535, else
  * null (startup stops with a message). Trimmed first: Number(" ") is 0, so a PORT of only a space or a
@@ -107,6 +106,7 @@ export function portFromEnv(raw: string | undefined): number | null {
   return /^\d+$/.test(value) && Number.isInteger(port) && port <= 65535 ? port : null;
 }
 
+/** A rate from the environment: a whole number of 0 or more (0 = off); anything else keeps the default, never "off". */
 export function rateFromEnv(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === "") return fallback;
   const value = Number(raw);
