@@ -231,12 +231,12 @@ function actorOf(who: Caller): string | undefined {
   return who.kind === "person" ? who.profile.cid : undefined;
 }
 
-/** ?days= for usage reports: missing or blank means the default of 14 days, like other blank query values. */
 /** A days field left out, null or blank in a body means the default 14, as a blank ?days= does. */
 function blankDays(v: unknown): boolean {
   return v === undefined || v === null || (typeof v === "string" && v.trim() === "");
 }
 
+/** ?days= for usage reports: missing or blank means the default of 14 days, like other blank query values. */
 function daysParam(params: URLSearchParams): number {
   const raw = params.get("days");
   return raw === null || raw.trim() === "" ? 14 : Number(raw);
