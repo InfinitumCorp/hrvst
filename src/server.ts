@@ -299,7 +299,6 @@ function captureDetails(body: Record<string, unknown>): Details {
   return out;
 }
 
-/** fact=<field>: only packets with that checklist field filled in. */
 /** barcode=<GTIN>: only packets about that product (spaces and hyphens are ignored). */
 function barcodeFilter(value: string | null): Pick<MarketFilter, "barcode"> {
   if (!value) return {};
@@ -308,6 +307,7 @@ function barcodeFilter(value: string | null): Pick<MarketFilter, "barcode"> {
   return { barcode: digits };
 }
 
+/** fact=<field>: only packets with that checklist field filled in. */
 function factFilter(value: string | null): Pick<MarketFilter, "fact"> {
   if (!value) return {};
   if (!FACT_KEYS.has(value)) throw new HrvstError(`fact must be a checklist field: ${[...FACT_KEYS].join(", ")}`);
