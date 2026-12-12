@@ -508,3 +508,16 @@ test("a birth date after its name, or before г.р., is removed and the name sta
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("cadastral numbers and postal tracking numbers with a right check digit are removed; times and wrong check digits stay", () => {
+  for (const [note, want, label] of [
+    ["Кадастровый номер 77:01:0001001:1234, спросить Ивана.", "Кадастровый номер [id], спросить Ивана.", "property-id"],
+    ["Трек RA123456785RU, спросить Ивана.", "Трек [id], спросить Ивана.", "parcel-id"],
+    ["Трек ra 123 456 785 ru, спросить Ивана.", "Трек [id], спросить Ивана.", "parcel-id"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, [label], note);
+  }
+  for (const note of ["Код RA123456780RU", "Время 12:30:45", "Счёт 12:30", "Матч 2:1"]) assert.equal(privacyFilter(note).text, note, note);
+});

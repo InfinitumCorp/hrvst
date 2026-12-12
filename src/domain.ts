@@ -368,6 +368,11 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // In a map link (geo:55.755,37.617, ?q=, ?ll=, /@55.755,37.617,17z) the pair is a place even with three decimals.
     [/(?<=(?<![\p{L}])geo:|[?&](?:q|ll|sll|query|center|pt|daddr|saddr|destination)=|\/@)[-\u2212]?\d{1,3}\.\d{3,},\s?[-\u2212]?\d{1,3}\.\d{3,}(?![\p{N}]|\.\d)/gu, "[location]", "location", (m) => coordinatePair(`${m}°`)],
     [/(?<![\p{L}\p{N}])(?:[NSEW]\s?)?\d{1,3}\s?°\s?\d{1,2}(?:[.,]\d+)?\s?['′’](?:\s?\d{1,2}(?:[.,]\d+)?\s?(?:["″”]|['′’]{2}))?(?:\s?(?:[NSEWСЮВЗ](?![\p{L}])|[сю]\.?\s?ш\.?|[вз]\.?\s?д\.?))?/gu, "[location]", "location", (m) => /[.,]\d+\s?['′’]|['′’]\s?\d/.test(m)],
+    // A Russian cadastral number (77:01:0001001:1234) names one plot, house or flat in the public property register.
+    [/(?<![\p{L}\p{N}:])\d{2}:\d{2}:\d{6,7}:\d{1,7}(?![\p{L}\p{N}]|:\d)/gu, "[id]", "property-id"],
+    // An international postal tracking number (RA123456789RU, LP123456785CN) leads to the parcel's addressee.
+    // Two letters, eight digits, the UPU check digit, a country code; the check digit must be right.
+    [/(?<![\p{L}\p{N}])[A-Z]{2}\s?\d{3}\s?\d{3}\s?\d{3}\s?[A-Z]{2}(?![\p{L}\p{N}])/giu, "[id]", "parcel-id", upuTracking],
     // A network address points at one home connection or one device: a MAC address (00:1A:2B:3C:4D:5E,
     // 00-1a-2b-3c-4d-5e), an IPv6 address (2001:db8::8a2e:370:7334) or an IPv4 one (192.168.1.15). Not after a
     // letter, digit or dot, or after "version" or "build", so a version (v1.2.3.4, Version 1.123.45.67) stays; an IPv4 part must be 0 to 255, so a date (10.12.2026)
@@ -506,6 +511,14 @@ function coordinatePair(match: string): boolean {
   if (!fits || (Math.abs(a!) < 1 && Math.abs(b!) < 1)) return false;
   const decimals = numbers.map((n) => n.split(/[.,]/)[1]!.length);
   return decimals.some((d) => d > 3) || /[°NSEWшд]/.test(match);
+}
+
+/** The UPU S10 check digit of a tracking number: weights 8 6 4 2 3 5 9 7 over the first eight digits, 11 minus the sum mod 11 (10 is 0, 11 is 5). */
+function upuTracking(match: string): boolean {
+  const d = match.replace(/\D/g, "");
+  const sum = [8, 6, 4, 2, 3, 5, 9, 7].reduce((total, w, i) => total + w * Number(d[i]), 0);
+  const check = 11 - (sum % 11);
+  return (check === 10 ? 0 : check === 11 ? 5 : check) === Number(d[8]);
 }
 
 /** A 12-digit Russian personal INN: two check digits, each a weighted sum mod 11 mod 10 (one run in 121 passes by chance). */
