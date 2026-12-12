@@ -226,7 +226,10 @@ export function asciiDigits(text: string): string {
 const SECRET_NAME =
   "(?<![\\p{L}\\p{N}])(?:(?:пароль|password|passwd|pwd|пин(?:[\\s-]?(?:код|code))?|pin(?:[\\s-]?(?:code|код))?)(?:\\sот\\s(?:wi-?fi|вай-?фая|сети|роутера|почты|аккаунта|двери|сейфа)|\\sfor\\s(?:the\\s)?(?:wi-?fi|network|router))?" +
   "|код(?:\\sот)?\\s(?:домофона|подъезда|двери|калитки|ворот|замка|сейфа|сигнализации)|кодовый\\sзамок|домофон" +
-  "|(?:door|gate|entry|entrance|access|alarm|keypad|lockbox)\\s?code)";
+  "|(?:door|gate|entry|entrance|access|alarm|keypad|lockbox)\\s?code" +
+  // A card's security code, and a one-time code from a text message, let a buyer pay with the card or take the account.
+  "|cvv2?|cvc2?|cvn|csc|код\\sбезопасности|security\\scode" +
+  "|(?:смс|sms)[\\s-]?(?:код|code)|код\\sиз\\s(?:смс|sms)|код\\sподтверждения|одноразов(?:ый|ого)\\sкод|otp|one[\\s-]time\\s(?:code|password)|verification\\scode)";
 /** The value: one run of up to 64 characters without spaces, commas or semicolons, not ending in a full stop or bracket. */
 const SECRET_VALUE = "[^\\s,;]{0,63}[^\\s,;.!?:)\\]»\"'](?=$|[\\s,;.!?:)\\]»\"'])";
 
@@ -386,7 +389,8 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
-    [/\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
+    // Not the name of a card's security code (CVV2, CVC2), whose value the secret rule has already taken.
+    [/\b(?!(?:CVV|CVC)2\b)[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g, "[plate]", "plate-like"],
   ];
   for (const [pattern, token, label, check] of rules) {
     if (!plates && label === "plate-like") continue;

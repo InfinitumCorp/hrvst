@@ -407,3 +407,26 @@ test("a product barcode after its name stays; a phone or a wrong check digit aft
   // The private-use characters that hide a barcode from the rules cannot be typed in to hide a phone.
   assert.equal(privacyFilter("\uE008\uE009 89123456789 \uE001").text, "[phone]");
 });
+
+test("a card security code or a one-time code after its name goes and the name stays; the name alone stays", () => {
+  for (const [note, want] of [
+    ["CVV 123, срок 12/27", "CVV [secret], срок 12/27"],
+    ["cvc: 456", "cvc: [secret]"],
+    ["CVC2 789", "CVC2 [secret]"],
+    ["карта 4111 1111 1111 1111 cvv 123", "карта [card] cvv [secret]"],
+    ["код безопасности 321", "код безопасности [secret]"],
+    ["смс-код 482913", "смс-код [secret]"],
+    ["код из смс: 4829", "код из смс: [secret]"],
+    ["код подтверждения 123-456", "код подтверждения [secret]"],
+    ["OTP 998877", "OTP [secret]"],
+    ["verification code: 551204", "verification code: [secret]"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.ok(out.redactions.includes("secret"), note);
+    assert.ok(!out.redactions.includes("plate-like"), note);
+  }
+  for (const note of ["CVV на обороте карты", "код подтверждения не пришёл", "OTP приходит долго", "security code is on the back"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

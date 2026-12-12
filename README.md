@@ -120,7 +120,7 @@ Every note, place name, text answer and text fact goes through the privacy filte
 | Bank account numbers written as an IBAN, in upper or lower case (checked with its mod-97 check digits), and 20-digit Russian account numbers (40817810099910004312) | `[account]` |
 | Network addresses that point at one home connection or device: IPv4 (192.168.1.15), IPv6 (2001:db8::8a2e:370:7334) and MAC (00:1A:2B:3C:4D:5E). A version such as v1.2.3.4 stays | `[id]` |
 | Crypto wallet addresses: Ethereum (0x and 40 hex digits), and Bitcoin, Litecoin and Dogecoin (1…, 3…, bc1…, ltc1…), TRON (T…) and TON (EQ…, UQ…), each checked against its checksum | `[id]` |
-| Passwords, PINs and door codes after their name (пароль: qwerty123, Wi-Fi password 12345678, код подъезда 1234, домофон 47К1234, gate code 4512); the name stays. After a plain space the value must hold a digit, so "пароль простой" stays | `[secret]` |
+| Passwords, PINs and door codes after their name (пароль: qwerty123, Wi-Fi password 12345678, код подъезда 1234, домофон 47К1234, gate code 4512), card security codes (CVV 123, CVC2 789, код безопасности 321) and one-time codes from a text message (смс-код 482913, код подтверждения 123-456, OTP 998877); the name stays. After a plain space the value must hold a digit, so "пароль простой" stays | `[secret]` |
 | Russian full names: a first name with a patronymic (Иван Петрович, Анне Сергеевне), with the surname around it, or a surname with initials (Петров П.П., И. И. Иванов). A patronymic alone, and a name that is part of a street, park, school or monument (улица Адама Мицкевича), stay | `[name]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
 
