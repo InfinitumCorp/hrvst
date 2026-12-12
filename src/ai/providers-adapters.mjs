@@ -15,6 +15,34 @@ const COOL = 60_000;
 const COOL_AUTH = 600_000;
 /** Most auto-discovered models tried per chat, so a host listing hundreds of models can't fan one request out. */
 export const MAX_DISCOVERED = 8;
+/** Largest provider reply read (chat or model list); past this the reply is dropped, not buffered. */
+export const MAX_REPLY_BYTES = 2_000_000;
+
+/** The body parsed as JSON, or null when it is not JSON, larger than `max` bytes, or breaks off. */
+export async function readJsonCapped(res, max = MAX_REPLY_BYTES) {
+  const declared = Number(res.headers?.get?.("content-length"));
+  if (Number.isFinite(declared) && declared > max) { await res.body?.cancel?.().catch(() => {}); return null; }
+  if (!res.body?.getReader) return res.json().catch(() => null);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > max) { await reader.cancel().catch(() => {}); return null; }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  try { return JSON.parse(new TextDecoder().decode(all)); } catch { return null; }
+}
+
 const retryMs = (res) => {
   const s = Number(res.headers?.get?.("retry-after"));
   return Number.isFinite(s) && s > 0 ? Math.min(s * 1000, 3600_000) : COOL;
@@ -74,7 +102,7 @@ export function createRouter(entry, { env, fetch: fetchImpl, now = () => Date.no
       const l = wire.list(base, keyOf());
       try {
         const res = await doFetch(l.url, { headers: { ...l.headers, ...entry.headers }, signal: signalFor(signal) });
-        const ids = res.ok ? wire.ids(await res.json().catch(() => null)).filter((id) => !SKIP.test(id)).slice(0, MAX_DISCOVERED) : [];
+        const ids = res.ok ? wire.ids(await readJsonCapped(res)).filter((id) => !SKIP.test(id)).slice(0, MAX_DISCOVERED) : [];
         discovered = { at: ids.length ? now() : now() - 6 * 3600_000 + 60_000, ids };
       } catch { discovered = { at: now() - 6 * 3600_000 + 60_000, ids: [] }; }
     }
@@ -98,12 +126,12 @@ export function createRouter(entry, { env, fetch: fetchImpl, now = () => Date.no
         continue;
       }
       if (res.ok) {
-        const text = stripThought(wire.read(await res.json().catch(() => null)));
+        const text = stripThought(wire.read(await readJsonCapped(res)));
         if (text.trim()) return text;
         cool.set(model, now() + COOL);
         continue;
       }
-      await res.text().catch(() => "");
+      await res.body?.cancel?.().catch(() => {});
       if (res.status === 401 || res.status === 403) hostCool = now() + COOL_AUTH;
       cool.set(model, now() + (res.status === 429 ? retryMs(res) : COOL * (res.status === 400 || res.status === 404 ? 10 : 1)));
       last = new ProviderError(`${entry.name} returned ${res.status}.`, res.status);
