@@ -377,3 +377,33 @@ test("a document number after its name goes whole, spaced or not: SNILS, OMS pol
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("a product barcode after its name stays; a phone or a wrong check digit after the same name does not", () => {
+  for (const note of [
+    "Штрихкод 4607001771234, цена 89.90",
+    "штрих-код: 4607001771234",
+    "EAN-13: 4 600494 000010",
+    "EAN 4600494000010",
+    "UPC-A 036000291452",
+    "GTIN-14 14600494000017",
+    "ШК № 4607001771234",
+    "barcode 46006050273496",
+  ]) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, note, note);
+    assert.deepEqual(out.redactions, [], note);
+  }
+  // A phone never has a barcode's length (11 digits), a wrong check digit is no barcode, an unnamed one may be an
+  // ОГРН, and the phone after a barcode in the same note still goes.
+  for (const [note, want] of [
+    ["штрихкод 8 912 345 67 89", "штрихкод [phone]"],
+    ["EAN 89123456789", "EAN [phone]"],
+    ["EAN 4600494000013", "EAN [phone]"],
+    ["Звоните 4600494000010", "Звоните [phone]"],
+    ["EAN 4600494000010 тел 89123456789", "EAN 4600494000010 тел [phone]"],
+  ] as const) {
+    assert.equal(privacyFilter(note).text, want, note);
+  }
+  // The private-use characters that hide a barcode from the rules cannot be typed in to hide a phone.
+  assert.equal(privacyFilter("\uE008\uE009 89123456789 \uE001").text, "[phone]");
+});

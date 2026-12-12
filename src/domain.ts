@@ -261,6 +261,17 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     .replace(/[\u200C\u200D]+(?=[\x21-\x7E])|(?<=[\x21-\x7E])[\u200C\u200D]+/g, "")
     // Any space (no-break, thin, figure) becomes a plain one; the result is collapsed to plain spaces anyway.
     .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g, " ");
+  // A product barcode after its name ("штрихкод 4607001771234", "EAN-13: 4 600494 000013", "UPC 036000291452")
+  // names a product, not a person, but the digit rules below would take it for a phone. When the digits pass
+  // the GS1 check digit they are hidden from the rules (as private-use characters,
+  // with any digits in the name, so "EAN-13" is not taken for a plate) and put back at the end.
+  // Only after its name: an unnamed 13 digits could be an ОГРН, which a barcode check digit does not rule out.
+  // Those private-use characters are taken out of what the person typed first, or they would come back as digits no rule saw.
+  text = text.replace(/[\uE000-\uE009]/g, "");
+  text = text.replace(
+    /(?<![\p{L}\p{N}])(?:штрих[\s\u2010-\u2015\u2212-]?код\p{L}{0,2}|шк|ean(?:[\u2010-\u2015\u2212-]?(?:8|13))?|upc(?:[\u2010-\u2015\u2212-]?a)?|gtin(?:[\u2010-\u2015\u2212-]?(?:8|12|13|14))?|barcode)(?:\s?[:№#\u2010-\u2015\u2212-]\s?|\s)(\d(?:[\s\u2010-\u2015\u2212-]?\d){7,13})(?![\p{L}\p{N}])/giu,
+    (m, code: string) => (isGtin(code.replace(/\D/g, "")) ? m.replace(/\d/g, (d) => String.fromCharCode(0xe000 + Number(d))) : m),
+  );
   // [pattern, token, label, check]: check, when given, must accept a match before it is replaced.
   const rules: Array<[RegExp, string, string, ((match: string) => boolean)?]> = [
     // A password, PIN or door code after its name ("пароль: qwerty123", "Wi-Fi password 12345678", "код подъезда 1234",
@@ -387,6 +398,7 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     });
     if (hit && !redactions.includes(label)) redactions.push(label);
   }
+  text = text.replace(/[\uE000-\uE009]/g, (c) => String(c.charCodeAt(0) - 0xe000));
   return { text: text.replace(/\s+/g, " ").trim(), redactions };
 }
 
