@@ -534,3 +534,20 @@ test("a 16- to 19-digit number after a card's name goes as a card even when the 
   }
   for (const note of ["Карта 2 шт 1234", "Мир 2022 года", "Карта 4276 3800 1234"]) assert.equal(privacyFilter(note).text, note, note);
 });
+
+test("a full UK postcode goes whole as an address, also in a place label; its outward half alone stays a plate", () => {
+  for (const [note, want] of [
+    ["Shop at 10 Downing St, SW1A 2AA, ask Ivan.", "Shop at 10 Downing St, [address], ask Ivan."],
+    ["Flat in M1 1AE near the station", "Flat in [address] near the station"],
+    ["EC1A 1BB", "[address]"],
+    ["Ramp at B33 8TH.", "Ramp at [address]."],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["postcode"], note);
+  }
+  assert.equal(privacyFilter("Corner of SW1A 2AA", { plates: false }).text, "Corner of [address]");
+  for (const note of ["Gate A1 2 floors up", "Size M 2XL", "Room B2 3rd floor"]) {
+    assert.ok(!privacyFilter(note).redactions.includes("postcode"), note);
+  }
+});

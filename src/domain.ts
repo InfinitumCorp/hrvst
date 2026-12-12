@@ -434,6 +434,10 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // A Russian driving licence or vehicle registration certificate of the older layout: two digits, two
     // capital letters of the 12 the plates use, six digits (77 АВ 123456, 77АВ123456).
     [/(?<![\p{L}\d-])\d{2}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}\s?(?:№\s?)?\d{6}(?![\p{L}\d-])/gu, "[id]", "national-id"],
+    // A full UK postcode (SW1A 1AA, M1 1AE, EC1A 1BB) names about fifteen homes; the plate rule below took only
+    // its first half and left "[plate] 1AA". Capitals with the one space, and only the letters the Royal Mail
+    // uses in each place, so a model number or a grid square (A1 2) is not one. Runs with plates off too.
+    [/(?<![\p{L}\d])[A-PR-UWYZ][A-HK-Y]?\d[A-Z\d]? \d[ABD-HJLNP-UW-Z]{2}(?![\p{L}\d])/gu, "[address]", "postcode"],
     // Russian plates: letter, 3 digits, 2 letters, 2 or 3 digit region (A123BC 77). Only the 12 letters
     // that look alike in both alphabets are used on plates; either alphabet is accepted.
     [/(?<![\p{L}\d])[АВЕКМНОРСТУХABEKMHOPCTYX]\s?\d{3}\s?[АВЕКМНОРСТУХABEKMHOPCTYX]{2}(?:\s?\d{2,3})?(?![\p{L}\d])/giu, "[plate]", "plate-like"],
