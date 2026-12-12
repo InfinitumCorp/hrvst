@@ -12,6 +12,7 @@ RUN npm ci --omit=dev --no-audit --no-fund || npm install --omit=dev --no-audit 
 
 # Application source.
 COPY tsconfig.json geo.lock.json ./
+COPY third_party ./third_party
 COPY src ./src
 COPY scripts ./scripts
 
