@@ -254,7 +254,7 @@ test("a JSON body that starts with a byte order mark (Notepad, PowerShell 5 Out-
   try {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/captures`;
     const body = JSON.stringify({ owner: "cid:bom", note: "Broken bench by the bus stop.", placeLabel: "Bus stop", placeClass: "street" });
-    const send = (bytes: Buffer) => fetch(url, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: bytes });
+    const send = (bytes: Buffer) => fetch(url, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: new Uint8Array(bytes) });
     const withBom = await send(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body)]));
     assert.equal(withBom.status, 201, await withBom.clone().text());
     assert.equal((await withBom.json()).owner, "cid:bom");
