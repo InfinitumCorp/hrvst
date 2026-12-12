@@ -2,7 +2,11 @@
 // The token is checked at the issuer's /api/id/userinfo, and a good answer is cached briefly.
 // CID_ISSUER can point at a Cumulus ID mirror that loads in Russia.
 
+import { readBytesCapped } from "./ai/read-capped.mjs";
+
 export const DEFAULT_ISSUER = "https://id.cumuluscloud.app";
+/** Largest issuer reply read (userinfo, provider list); a real one is well under 1 KB. */
+export const MAX_ISSUER_REPLY_BYTES = 64 * 1024;
 const CACHE_MS = 60_000;
 
 /**
@@ -108,8 +112,12 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
       return null;
     }
     let body: (Partial<CidProfile> & { email_verified?: unknown }) | null;
+    // Read with a size cap, so a broken or hostile issuer cannot make HRVST buffer an unbounded reply.
+    const bytes = await readBytesCapped(res, MAX_ISSUER_REPLY_BYTES);
+    // Too large or cut off says nothing about the token.
+    if (!bytes) throw new CidUnavailableError();
     try {
-      body = (await res.json()) as (Partial<CidProfile> & { email_verified?: unknown }) | null;
+      body = JSON.parse(new TextDecoder().decode(bytes)) as (Partial<CidProfile> & { email_verified?: unknown }) | null;
     } catch {
       // A page that is not JSON (a broken mirror, a captive portal) says nothing about the token.
       throw new CidUnavailableError();
@@ -196,7 +204,9 @@ export async function signInProviders(issuer = process.env.CID_ISSUER || DEFAULT
   try {
     const res = await fetchImpl(`${origin}/api/auth/providers`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(5_000) });
     if (res.ok) {
-      const list = (await res.json()) as unknown;
+      const bytes = await readBytesCapped(res, MAX_ISSUER_REPLY_BYTES);
+      if (!bytes) throw new Error("issuer reply too large");
+      const list = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
       const ids = Array.isArray(list) ? list.map((p) => (p && typeof p === "object" ? (p as { id?: unknown }).id : undefined)) : [];
       value = SIGN_IN_PROVIDERS.filter((id) => ids.includes(id));
       ttl = PROVIDERS_MS;
