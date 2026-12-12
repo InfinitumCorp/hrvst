@@ -1489,7 +1489,8 @@ export class HrvstBackend {
   /**
    * Issue Harvest Credits to an account after payment (a purchase or a grant settled outside HRVST). With
    * `ref` (the payment's own reference), the same ref for the same account is credited once: a settlement
-   * service that retries after a lost reply does not pay the person twice. The ref is kept in the ledger entry's own `ref` field, so this holds across restarts.
+   * service that retries after a lost reply does not pay the person twice. The ref is kept in the ledger
+   * entry's own `ref` field, so this holds across restarts.
    */
   topUp(account: string, credits: number, reason: string, ref?: string): number {
     const who = account.trim();
