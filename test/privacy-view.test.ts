@@ -46,5 +46,7 @@ test("the place name buyers see on the market is filtered like the note, but gat
   assert.equal(stall.packet.placeLabel, "Ivan's stall [phone], [email]");
   assert.deepEqual([...stall.cap.redactions].sort(), ["email", "phone"]);
   assert.equal(sell("Gate A12, M25 services").packet.placeLabel, "Gate A12, M25 services");
-  assert.ok(!JSON.stringify(store.market()).includes("912"));
+  // Not a bare "912": random ids and timestamps in the listing can hold those digits by chance.
+  const market = JSON.stringify(store.market());
+  assert.ok(!/912\D?345|345-67-89|ivan@mail/.test(market), market);
 });
