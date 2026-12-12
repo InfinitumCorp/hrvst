@@ -488,3 +488,23 @@ test("map coordinates are removed as a location; prices, thousands, versions, ti
     assert.equal(privacyFilter(note).text, note, note);
   }
 });
+
+test("a birth date after its name, or before г.р., is removed and the name stays; a date with no such name stays", () => {
+  for (const [note, want] of [
+    ["Дата рождения: 12.03.1985, Москва", "Дата рождения: [date], Москва"],
+    ["У Ивана др 12.03, позвать", "У Ивана др [date], позвать"],
+    ["д.р. 12 марта 1985 г.", "д.р. [date]"],
+    ["Родился 5 мая 1990 года в Твери", "Родился [date] в Твери"],
+    ["12.03.1985 г.р., Тверь", "[date] г.р., Тверь"],
+    ["born on March 12, 1985 in Tver", "born on [date] in Tver"],
+    ["DOB: 1985-03-12", "DOB: [date]"],
+    ["D.O.B. 12 Mar 1985", "D.O.B. [date]"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, ["birth-date"], note);
+  }
+  for (const note of ["Приём 12.03.2026 в 10:00", "Родился в Москве", "Дата рождения неизвестна", "born in 1985", "После рождения 2 детей", "Open 10.12.2026"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
+});

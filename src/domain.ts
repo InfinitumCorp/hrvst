@@ -233,6 +233,24 @@ const SECRET_NAME =
 /** The value: one run of up to 64 characters without spaces, commas or semicolons, not ending in a full stop or bracket. */
 const SECRET_VALUE = "[^\\s,;]{0,63}[^\\s,;.!?:)\\]»\"'](?=$|[\\s,;.!?:)\\]»\"'])";
 
+/** What a birth date is called: "дата рождения", "д.р.", "др", "день рождения", "родился", "born (on)", "date of birth", "DOB", "birthday". */
+const BIRTH_NAME =
+  "(?<![\\p{L}\\p{N}])(?:дата\\sрождения|д\\.\\s?р\\.|др|день\\sрождения|родил(?:ся|ась)|рожд(?:ения|ен[аы]?|\\.)|born(?:\\son)?|date\\sof\\sbirth|birth\\s?date|d\\.?o\\.?b\\.?|birthday)";
+const RU_MONTH = "(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)";
+const EN_MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+/** A day and month, with or without the year: 12.03.1985, 12/03/85, 12.03, 1985-03-12, 12 марта 1985 г., March 12, 1985, 12 Mar 1985. */
+const BIRTH_DATE =
+  "(?:\\d{1,2}[./-]\\d{1,2}(?:[./-](?:\\d{4}|\\d{2}))?|\\d{4}[./-]\\d{1,2}[./-]\\d{1,2}" +
+  `|\\d{1,2}\\s${RU_MONTH}(?:\\s\\d{4}(?:\\s?(?:года|г\\.?))?)?|\\d{1,2}\\s${EN_MONTH}\\.?(?:,?\\s\\d{4})?|${EN_MONTH}\\.?\\s\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s\\d{4})?)(?![\\p{L}\\p{N}]|[./-]\\d)`;
+
+/** A day and month that exist (31.02 does not), whichever order the digits come in (day first, or a year first). */
+function realDate(match: string): boolean {
+  if (/\p{L}/u.test(match)) return true; // "12 марта 1985", "March 12": the month is a word
+  const n = match.match(/\d+/g)!.map(Number);
+  const [day, month] = n[0]! > 31 ? [n[2]!, n[1]!] : [n[0]!, n[1]!];
+  return day >= 1 && day <= 31 && month >= 1 && month <= 12;
+}
+
 /** A capitalised Cyrillic word, maybe double-barrelled (Римский-Корсаков). */
 const RU_WORD = "[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?";
 /** A word that ends like a Russian surname, in any case: Иванов(а/у/ым/ой), Пушкин, Достоевский, Сидоренко, Ковальчук, Черных. */
@@ -283,6 +301,11 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // so "пароль простой" or "password reset desk" stays. First, so no other rule takes a piece of the value.
     [new RegExp(`(?<=${SECRET_NAME}(?:\\s?[:=]\\s?|\\s[\\u2010-\\u2015\\u2212-]\\s))${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
     [new RegExp(`(?<=${SECRET_NAME}\\s)(?=[^\\s,;]{0,63}\\d)(?=[^\\s,;]{3})${SECRET_VALUE}`, "giu"), "[secret]", "secret"],
+    // A birth date after its name ("дата рождения 12.03.1985", "д.р. 12 марта 1985 г.", "born on March 12, 1985",
+    // "DOB: 1985-03-12") or before "г.р." ("12.03.1985 г.р."). With a town or a first name it singles one person out.
+    // The name stays and the date goes; a date without one ("приём 12.03.2026") stays.
+    [new RegExp(`(?<=${BIRTH_NAME}(?:\\s?[:\\u2010-\\u2015\\u2212-]\\s?|\\s))${BIRTH_DATE}`, "giu"), "[date]", "birth-date", realDate],
+    [new RegExp(`(?<![\\p{L}\\p{N}])${BIRTH_DATE}(?=\\s?г\\.\\s?р\\.|\\s?года\\sрождения)`, "giu"), "[date]", "birth-date", realDate],
     // A flat number after its name ("ул. Ленина, д. 5, кв. 12", "квартира 45", "apt 4B", "Flat 3,") turns a street
     // address into one home. The street and house stay, since a shop or a stop has them too; the flat number goes.
     // Not a flat's size (кв. 54 м2, кв.м), a count (в квартире 3 комнаты), a quarter of the year (3 кв. 2025 года)
