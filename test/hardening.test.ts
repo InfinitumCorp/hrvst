@@ -247,3 +247,21 @@ test("PORT: unset or blank is 7340, a line end is ignored, anything else that is
   assert.equal(portFromEnv("65535"), 65535);
   for (const bad of ["65536", "-1", "80.5", "0x50", "1e3", "eighty"]) assert.equal(portFromEnv(bad), null, bad);
 });
+
+test("a JSON body that starts with a byte order mark (Notepad, PowerShell 5 Out-File) is read", async () => {
+  const server = createHrvstServer("svc", async () => null);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/captures`;
+    const body = JSON.stringify({ owner: "cid:bom", note: "Broken bench by the bus stop.", placeLabel: "Bus stop", placeClass: "street" });
+    const send = (bytes: Buffer) => fetch(url, { method: "POST", headers: { authorization: "Bearer svc", "content-type": "application/json" }, body: bytes });
+    const withBom = await send(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(body)]));
+    assert.equal(withBom.status, 201, await withBom.clone().text());
+    assert.equal((await withBom.json()).owner, "cid:bom");
+    const broken = await send(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from("{nope")]));
+    assert.equal(broken.status, 400);
+    assert.match((await broken.json()).error, /not valid JSON/);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});

@@ -128,7 +128,9 @@ async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<s
   if (!chunks.length) return {};
   let parsed: unknown;
   try {
-    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    // A byte order mark is dropped first: a JSON file saved by Notepad or PowerShell 5 (Out-File -Encoding
+    // utf8) and sent as it is (curl --data @file.json) starts with one, which JSON.parse refuses.
+    parsed = JSON.parse(Buffer.concat(chunks).toString("utf8").replace(/^\uFEFF/, ""));
   } catch {
     throw new HrvstError("body is not valid JSON");
   }
