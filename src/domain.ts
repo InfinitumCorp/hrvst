@@ -200,7 +200,9 @@ function iso(ms = Date.now()): string {
 }
 
 /** The generic Latin plate rule: in a place label it would take ordinary codes (Gate B12, M25), so labels skip it. */
-const LATIN_PLATE = /\b[A-Z]{1,3}[\s-]?\d{1,4}[\s-]?[A-Z]{0,3}\b/g;
+// The letters after the digits are optional as a group, so the space after "B12" is not taken with it
+// ("Gate B12 near" became "Gate [plate]near").
+const LATIN_PLATE = /\b[A-Z]{1,3}[\s-]?\d{1,4}(?:[\s-]?[A-Z]{1,3})?\b/g;
 
 /**
  * Remove what names or reaches a person. With label, for a place label: every rule but the generic Latin
@@ -216,8 +218,12 @@ export function privacyFilter(raw: string, label = false): { text: string; redac
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     [/(?<![\p{L}\p{N}_.@])@[A-Za-z][A-Za-z0-9_]{3,31}(?![A-Za-z0-9_])/gu, "[handle]", "handle"],
-    // Bank account numbers in IBAN form, with their mod-97 check. Before phones and plates, which would take pieces of it.
-    [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
+    // A link to a person's profile on the same networks (t.me/ivan_petrov, vk.com/id123, instagram.com/x):
+    // it reaches them as surely as the @handle. Not inside a longer domain (notvk.com/...).
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.)?(?:t\.me|telegram\.me|vk\.com|vk\.ru|ok\.ru|instagram\.com|facebook\.com|fb\.com|wa\.me|x\.com|twitter\.com|tiktok\.com|linkedin\.com\/in)\/[\p{L}\p{N}_.@+-]+/giu, "[handle]", "handle"],
+    // Bank account numbers in IBAN form, with their mod-97 check, in either case (de89 3704 ...). Before
+    // phones and plates, which would take pieces of it.
+    [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/gi, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
     [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
@@ -265,7 +271,7 @@ function digitCount(match: string, min: number, max: number): boolean {
 
 /** The IBAN check: country and check digits moved to the end, letters as 10-35, the number mod 97 is 1. */
 function iban(match: string): boolean {
-  const compact = match.replace(/\s/g, "");
+  const compact = match.replace(/\s/g, "").toUpperCase();
   if (compact.length < 15 || compact.length > 34) return false;
   const moved = compact.slice(4) + compact.slice(0, 4);
   let rest = 0;

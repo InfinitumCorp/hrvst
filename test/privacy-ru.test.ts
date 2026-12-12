@@ -90,3 +90,17 @@ test("a place label goes through the filter before it reaches the market, keepin
   }
   assert.equal(privacyFilter("Gate B12").text, "Gate [plate]", "notes still take Latin plate-like codes");
 });
+
+test("profile links, lower-case IBANs and the space after a plate-like code", () => {
+  // A link to a profile reaches the person as surely as an @handle.
+  for (const link of ["t.me/ivan_petrov", "https://vk.com/id12345678", "www.instagram.com/ivan.petrov", "m.vk.com/ivanpetrov", "wa.me/79123456789", "https://www.linkedin.com/in/ivan-petrov"]) {
+    assert.deepEqual(privacyFilter(`Write to ${link} tonight`), { text: "Write to [handle] tonight", redactions: ["handle"] }, link);
+  }
+  for (const note of ["See vk.com for the group", "notvk.com/page has the map", "Shop at box.com/deals"]) assert.deepEqual(privacyFilter(note).redactions, [], note);
+  // An IBAN typed in lower case is still an IBAN; a code that fails its check stays.
+  assert.deepEqual(privacyFilter("Pay to de89 3704 0044 0532 0130 00 please"), { text: "Pay to [account] please", redactions: ["bank-account"] });
+  assert.equal(privacyFilter("code ab12 cdef 1234 5678 90 on the box").text.includes("[account]"), false);
+  // The space after a plate-like code stays: it was taken with the code ("Gate [plate]near").
+  assert.equal(privacyFilter("Gate B12 near M25 exit").text, "Gate [plate] near [plate] exit");
+  assert.equal(privacyFilter("Car AB 123 CD parked").text, "Car [plate] parked");
+});
