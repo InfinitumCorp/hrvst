@@ -7,6 +7,8 @@
 //   const chat = googleChatFromEnv(env);            // null without a key
 //   const text = await chat(messages, { signal });  // throws GoogleAiError when every Google model failed
 
+import { readJsonCapped, readTextCapped } from "./read-capped.mjs";
+
 export const GOOGLE_BASE = "https://generativelanguage.googleapis.com/v1beta";
 export const STATIC_FALLBACK = ["gemini-flash-latest", "gemini-flash-lite-latest"];
 const LIST_TTL_MS = 6 * 3600_000;
@@ -89,7 +91,7 @@ export function createGoogleChat({ apiKey, fetch: fetchImpl, now = () => Date.no
     try {
       const res = await call(`${base}/models?pageSize=200`, { headers: { "x-goog-api-key": apiKey } }, signal);
       if (res.ok) {
-        const body = await res.json().catch(() => null);
+        const body = await readJsonCapped(res);
         const ids = (body?.models ?? []).filter((m) => (m.supportedGenerationMethods ?? []).includes("generateContent")).map((m) => String(m.name).replace(/^models\//, ""));
         if (ids.length) ranking = rankModels(ids);
       }
@@ -128,14 +130,14 @@ export function createGoogleChat({ apiKey, fetch: fetchImpl, now = () => Date.no
         continue;
       }
       if (res.ok) {
-        const c = (await res.json().catch(() => null))?.choices?.[0]?.message?.content;
+        const c = (await readJsonCapped(res))?.choices?.[0]?.message?.content;
         const raw = typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text || "").join("") : "";
         const text = stripThought(raw);
         if (text.trim()) return text;
         cool.set(model, now() + COOL_DEFAULT_MS);
         continue;
       }
-      const detail = await res.text().catch(() => "");
+      const detail = await readTextCapped(res);
       if (res.status === 400 && /location is not supported/i.test(detail)) {
         hostCoolUntil = now() + GEO_COOL_MS; // geo-block: every model fails the same way
         throw new GoogleAiError("Google AI doesn't serve this region.", 403);

@@ -1,6 +1,7 @@
 // Adapters for custom providers. Each maps the repo's neutral messages ([{role, content}]) to a wire format
 // and returns text. The router gives them the same fail-over / cool-down rules as the Google provider.
 import { stripThought } from "./google.mjs";
+import { readJsonCapped } from "./read-capped.mjs";
 
 export class ProviderError extends Error {
   constructor(message, status) {
@@ -15,33 +16,7 @@ const COOL = 60_000;
 const COOL_AUTH = 600_000;
 /** Most auto-discovered models tried per chat, so a host listing hundreds of models can't fan one request out. */
 export const MAX_DISCOVERED = 8;
-/** Largest provider reply read (chat or model list); past this the reply is dropped, not buffered. */
-export const MAX_REPLY_BYTES = 2_000_000;
-
-/** The body parsed as JSON, or null when it is not JSON, larger than `max` bytes, or breaks off. */
-export async function readJsonCapped(res, max = MAX_REPLY_BYTES) {
-  const declared = Number(res.headers?.get?.("content-length"));
-  if (Number.isFinite(declared) && declared > max) { await res.body?.cancel?.().catch(() => {}); return null; }
-  if (!res.body?.getReader) return res.json().catch(() => null);
-  const reader = res.body.getReader();
-  const chunks = [];
-  let size = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.length;
-      if (size > max) { await reader.cancel().catch(() => {}); return null; }
-      chunks.push(value);
-    }
-  } catch {
-    return null;
-  }
-  const all = new Uint8Array(size);
-  let at = 0;
-  for (const c of chunks) { all.set(c, at); at += c.length; }
-  try { return JSON.parse(new TextDecoder().decode(all)); } catch { return null; }
-}
+export { MAX_REPLY_BYTES, readJsonCapped } from "./read-capped.mjs";
 
 const retryMs = (res) => {
   const s = Number(res.headers?.get?.("retry-after"));
