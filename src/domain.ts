@@ -320,10 +320,6 @@ function lapsed(mission: Mission) {
 
 const TAG = /^[\p{Ll}\p{N}][\p{Ll}\p{N}-]{0,23}$/u;
 
-/**
- * Check the optional structure on a capture. Tags are short lower-case labels; one with five or more
- * digits in a row is refused, since that is how a phone or ID number would slip past the note filter.
- */
 /** The area grid: 0.01 degrees, about 1.1 km north to south. */
 export const AREA_GRID = 0.01;
 
@@ -424,6 +420,10 @@ export function answersFor(questions: Question[], input: unknown): Record<string
   return out;
 }
 
+/**
+ * Check the optional structure on a capture. Tags are short lower-case labels; one with five or more
+ * digits in a row is refused, since that is how a phone or ID number would slip past the note filter.
+ */
 export function details(input: Details): Details {
   const out: Details = {};
   if (input.category !== undefined) {
@@ -522,8 +522,10 @@ export class HrvstBackend {
   activity: Activity[] = [];
   /** Built-in usage collection for Infinitum user files; see usage.ts. */
   usage = new UsageLedger();
-  /** Group report sales, so one buyer cannot compare two reports on the same app within a window. */
-  /** Group reports sold: who bought which app's report when, and the report itself (records before it was kept have none). */
+  /**
+   * Group report sales, so one buyer cannot compare two reports on the same app within a window: who bought
+   * which app's report when, and the report itself (records before it was kept have none).
+   */
   cohortSales: Array<{ buyer: string; app: string; at: string; report?: CohortReport }> = [];
   /** Checklist summaries sold in the last 30 days, with the packets each covered (see buySummary). */
   summarySales: SummarySale[] = [];
@@ -1484,11 +1486,10 @@ export class HrvstBackend {
     return signal;
   }
 
-  /** Issue Harvest Credits to an account (a purchase or a grant settled outside HRVST). */
   /**
-   * Issue credits after payment. With `ref` (the payment's own reference), the same ref for the same account
-   * is credited once: a settlement service that retries after a lost reply does not pay the person twice.
-   * The ref is kept in the ledger entry's own `ref` field, so this holds across restarts.
+   * Issue Harvest Credits to an account after payment (a purchase or a grant settled outside HRVST). With
+   * `ref` (the payment's own reference), the same ref for the same account is credited once: a settlement
+   * service that retries after a lost reply does not pay the person twice. The ref is kept in the ledger entry's own `ref` field, so this holds across restarts.
    */
   topUp(account: string, credits: number, reason: string, ref?: string): number {
     const who = account.trim();
