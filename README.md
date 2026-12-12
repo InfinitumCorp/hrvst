@@ -441,9 +441,9 @@ Search answers go through a provider chain: Google first (priority 10), then any
 | `kind` | `openai` (any OpenAI-compatible server: OpenRouter, Groq, Together, DeepSeek, Mistral, xAI, vLLM, Ollama, LM Studio, OmniRoute), `anthropic` (Messages API), or `gemini`. |
 | `baseUrl` | Required for `openai`. https, or http only for localhost. |
 | `apiKeyEnv` | The NAME of the env var holding the key. Entries that embed a key (`apiKey`, `token`, an Authorization header, or a key as `apiKeyEnv`) are rejected. |
-| `smart`, `fast` | A list of model ids tried in order, or `"auto"` to discover them from `GET /models`. |
+| `smart`, `fast` | A list of model ids tried in order, or `"auto"` to discover them from `GET /models` (the first 8 chat models found are tried). |
 | `priority` | Lower runs first. Default 50, so custom providers sit between Google (10) and the existing fallbacks (100+). `AI_PROVIDER_ORDER` still overrides. |
-| `headers`, `enabled` | Extra non-secret headers; `false` turns the entry off. |
+| `headers`, `enabled` | Extra non-secret headers (an object, at most 16, values up to 512 characters, no line breaks; names that look like credentials such as `Cookie` or `X-Auth-Token` are rejected); `enabled: false` turns the entry off. |
 
 A provider that fails (429, 5xx, timeout, bad key) is cooled and the next one is tried, ending on the existing fallbacks. A bad entry is skipped with one warning; it never stops the server. Keys are never logged.
 

@@ -13,6 +13,8 @@ export class ProviderError extends Error {
 const SKIP = /embed|tts|image|imagen|audio|whisper|moderation|rerank|transcribe|dall-e|guard/i;
 const COOL = 60_000;
 const COOL_AUTH = 600_000;
+/** Most auto-discovered models tried per chat, so a host listing hundreds of models can't fan one request out. */
+export const MAX_DISCOVERED = 8;
 const retryMs = (res) => {
   const s = Number(res.headers?.get?.("retry-after"));
   return Number.isFinite(s) && s > 0 ? Math.min(s * 1000, 3600_000) : COOL;
@@ -72,7 +74,7 @@ export function createRouter(entry, { env, fetch: fetchImpl, now = () => Date.no
       const l = wire.list(base, keyOf());
       try {
         const res = await doFetch(l.url, { headers: { ...l.headers, ...entry.headers }, signal: signalFor(signal) });
-        const ids = res.ok ? wire.ids(await res.json().catch(() => null)).filter((id) => !SKIP.test(id)) : [];
+        const ids = res.ok ? wire.ids(await res.json().catch(() => null)).filter((id) => !SKIP.test(id)).slice(0, MAX_DISCOVERED) : [];
         discovered = { at: ids.length ? now() : now() - 6 * 3600_000 + 60_000, ids };
       } catch { discovered = { at: now() - 6 * 3600_000 + 60_000, ids: [] }; }
     }

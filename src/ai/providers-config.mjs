@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 
 export const KINDS = ["openai", "anthropic", "gemini"];
 const KEY_FIELDS = /^(api[-_]?key|key|token|secret|password|authorization|bearer)$/i;
-const SECRET_HEADERS = /^(authorization|x-api-key|api-key|x-goog-api-key|proxy-authorization)$/i;
+const SECRET_HEADERS = /^(authorization|x-api-key|api-key|x-goog-api-key|proxy-authorization|cookie)$/i;
+// Any header whose name looks like it carries a credential (x-auth-token, x-secret, api_key, ...).
+const SECRET_HEADER_HINT = /(key|token|secret|passw|auth|cookie|session|credential)/i;
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$/;
+const MAX_HEADERS = 16;
+const MAX_HEADER_VALUE = 512;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|host\.containers\.internal|host\.docker\.internal)$/i;
 
@@ -35,9 +40,18 @@ export function validateEntry(e) {
     if (u.protocol !== "https:" && !(u.protocol === "http:" && LOCAL.test(u.hostname))) throw new Error("baseUrl must be https (http only for localhost)");
   }
   const headers = {};
-  for (const [k, v] of Object.entries(e.headers ?? {})) {
-    if (SECRET_HEADERS.test(k)) throw new Error(`header "${k}" is not allowed: use apiKeyEnv`);
-    headers[k] = String(v);
+  if (e.headers !== undefined && (e.headers === null || typeof e.headers !== "object" || Array.isArray(e.headers))) {
+    throw new Error("headers must be an object of name: value");
+  }
+  const pairs = Object.entries(e.headers ?? {});
+  if (pairs.length > MAX_HEADERS) throw new Error(`at most ${MAX_HEADERS} headers are allowed`);
+  for (const [k, v] of pairs) {
+    if (!HEADER_NAME.test(k)) throw new Error("header names must be plain HTTP tokens (letters, digits, -)");
+    if (SECRET_HEADERS.test(k) || SECRET_HEADER_HINT.test(k)) throw new Error(`header "${k}" is not allowed: use apiKeyEnv`);
+    if (typeof v !== "string" && typeof v !== "number") throw new Error(`header "${k}" must be a string`);
+    const s = String(v);
+    if (s.length > MAX_HEADER_VALUE || /[\r\n\0]/.test(s)) throw new Error(`header "${k}" value is too long or has a line break`);
+    headers[k] = s;
   }
   const priority = e.priority === undefined ? 50 : Number(e.priority);
   if (!Number.isFinite(priority)) throw new Error("priority must be a number");
