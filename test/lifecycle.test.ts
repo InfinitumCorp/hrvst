@@ -179,3 +179,31 @@ test("the Architect bridge frees the connection of a failed reply instead of lea
     globalThis.fetch = realFetch;
   }
 });
+
+test("an Architect reply with no body, text, a number or a too-long run id still marks the fault delivered (never sent twice)", async () => {
+  const realFetch = globalThis.fetch;
+  const replies: Array<() => Response> = [
+    () => new Response(null, { status: 204 }),
+    () => new Response("accepted", { status: 202 }),
+    () => Response.json({ runId: 42 }),
+    () => Response.json({ runId: "r".repeat(201) }),
+    () => Response.json({ runId: "  run_5 \n" }),
+  ];
+  const bodies: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/v1/board")) {
+      return Response.json({ signals: replies.map((_, i) => ({ id: `sig_${i}`, goal: "fix", packetId: `pkt_${i}`, delivered: false })) });
+    }
+    if (url.endsWith("/v1/signals/hrvst")) return replies.shift()!();
+    bodies.push(String(init?.body));
+    return Response.json({ delivered: true });
+  }) as typeof fetch;
+  try {
+    const done = await deliverPending({ hrvstUrl: "http://hrvst.test", architectUrl: "http://architect.test", hrvstToken: "svc" });
+    assert.deepEqual(done, ["sig_0", "sig_1", "sig_2", "sig_3", "sig_4"]);
+    assert.deepEqual(bodies, ["{}", "{}", '{"architectScoreId":"42"}', "{}", '{"architectScoreId":"run_5"}']);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

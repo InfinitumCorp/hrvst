@@ -31,7 +31,27 @@ export async function deliverFault(opts: {
     await response.body?.cancel().catch(() => {});
     throw new Error(`architect ${response.status}`);
   }
-  return response.json() as Promise<{ runId?: string }>;
+  // The fault is with Architect now. A reply with no body (202/204), or one that is not JSON, must not
+  // stop the round: the fault would stay waiting and be handed to Architect again on every later round.
+  const reply = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = reply.trim() ? JSON.parse(reply) : {};
+  } catch {
+    return {};
+  }
+  return { runId: runIdFrom(parsed) };
+}
+
+/**
+ * The run id HRVST can keep: text or a whole number, trimmed, at most 200 characters (HRVST refuses
+ * anything else with 400, which would leave the fault waiting and send it to Architect again).
+ */
+function runIdFrom(parsed: unknown): string | undefined {
+  if (!parsed || typeof parsed !== "object") return undefined;
+  const raw = (parsed as { runId?: unknown }).runId;
+  const id = typeof raw === "string" ? raw.trim() : Number.isSafeInteger(raw) ? String(raw) : "";
+  return id && id.length <= 200 ? id : undefined;
 }
 
 /**
