@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { dataFileFromEnv, getBackend } from "../src/domain.ts";
 import { settingsPath } from "../src/settings.ts";
-import { createHrvstServer, createRateLimiter, rateFromEnv } from "../src/server.ts";
+import { createHrvstServer, createRateLimiter, portFromEnv, rateFromEnv } from "../src/server.ts";
 import { request } from "node:http";
 import { createCidVerifier } from "../src/cid.ts";
 
@@ -235,4 +235,15 @@ test("HRVST_DATA_FILE and HRVST_SETTINGS_PATH are trimmed, so a line end from a 
   assert.deepEqual(dataFileFromEnv({}), { seed: true });
   assert.equal(settingsPath({ HRVST_SETTINGS_PATH: " /srv/hrvst/settings.json\r\n" }), "/srv/hrvst/settings.json");
   assert.match(settingsPath({ HRVST_SETTINGS_PATH: "   " }), /\.hrvst[\\/]settings\.json$/);
+});
+
+test("PORT: unset or blank is 7340, a line end is ignored, anything else that is not 0 to 65535 stops startup", () => {
+  assert.equal(portFromEnv(undefined), 7340);
+  assert.equal(portFromEnv(""), 7340);
+  assert.equal(portFromEnv(" "), 7340, "a space is not port 0 (a random port)");
+  assert.equal(portFromEnv("\r\n"), 7340);
+  assert.equal(portFromEnv("8080\r\n"), 8080);
+  assert.equal(portFromEnv("0"), 0);
+  assert.equal(portFromEnv("65535"), 65535);
+  for (const bad of ["65536", "-1", "80.5", "0x50", "1e3", "eighty"]) assert.equal(portFromEnv(bad), null, bad);
 });

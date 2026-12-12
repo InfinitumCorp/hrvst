@@ -95,6 +95,18 @@ export function createRateLimiter(reads = 300, writes = 60, now = () => Date.now
 }
 
 /** A rate from the environment: a whole number of 0 or more (0 = off); anything else keeps the default, never "off". */
+/**
+ * The listening port from PORT: unset or blank is 7340, otherwise a whole number from 0 to 65535, else
+ * null (startup stops with a message). Trimmed first: Number(" ") is 0, so a PORT of only a space or a
+ * line end from a .env file listened on a random port instead of the default.
+ */
+export function portFromEnv(raw: string | undefined): number | null {
+  const value = raw?.trim();
+  if (!value) return 7340;
+  const port = Number(value);
+  return /^\d+$/.test(value) && Number.isInteger(port) && port <= 65535 ? port : null;
+}
+
 export function rateFromEnv(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === "") return fallback;
   const value = Number(raw);
@@ -825,8 +837,8 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     process.exit(1);
   }
   console.log(formatGeoSwitch(settings, process.env, saved));
-  const port = Number(process.env.PORT || 7340);
-  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  const port = portFromEnv(process.env.PORT);
+  if (port === null) {
     console.error(`HRVST: PORT must be a whole number from 0 to 65535, not "${process.env.PORT}"`);
     process.exit(1);
   }

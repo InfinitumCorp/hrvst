@@ -395,7 +395,7 @@ Everything below is optional; a feature whose variables are unset stays off.
 
 | Variable | Meaning |
 |---|---|
-| `PORT` | Listening port (default `7340`). A value that is not a whole number from 0 to 65535 stops startup with a message. |
+| `PORT` | Listening port (default `7340`; blank or only spaces is the default too). A value that is not a whole number from 0 to 65535 stops startup with a message. |
 | `HRVST_RETURN_URL` | Default page billing returns to when a checkout or portal call sends no `returnUrl`. Once set, a `returnUrl` that is sent must be on the same origin; a value that is not an http(s) URL makes checkout and portal calls answer 503 rather than allow any origin. |
 | `HRVST_SETTINGS_PATH` | Where the saved preferences live (default `.hrvst/settings.json`). |
 | `INFINITUM_GEO_DIR` | Folder holding `geoip.dat` and `geosite.dat` (default `data/`). |
