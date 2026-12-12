@@ -427,7 +427,16 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     // Any other number written in international form (+44 20 7946 0958, +375 29 123-45-67): a plus,
     // then 8 to 15 digits in groups.
     [/(?<![\w+])\+\d{1,3}(?:[\s.\u2010-\u2015\u2212-]?\(?\d{1,5}\)?){2,6}(?!\d)/g, "[phone]", "phone", (m) => digitCount(m, 8, 15)],
+    // A number in national form with its leading 0 (UK 020 7946 0958, 07700 900123, 0161 496 0000; German
+    // 030 12345678): 0, then 10 or 11 digits in all, in up to four groups. A decimal (0.5), a time or a
+    // number glued to another stays.
+    [/(?<![\d+.,:\/\u2010-\u2015\u2212-])0[1-9]\d{1,4}(?:[ \u2010-\u2015\u2212-]?\d{2,4}){1,3}(?![\d]|[.,:\/]\d)/g, "[phone]", "phone", (m) => digitCount(m, 10, 11)],
     [/\b\d{3}[\u2010-\u2015\u2212-]\d{2}[\u2010-\u2015\u2212-]\d{4}\b/g, "[id]", "national-id"],
+    // A US social security number after its name, spaced or dotted (SSN 123 45 6789); the name stays.
+    [/(?<=(?<![\p{L}\p{N}])(?:ssn|social security(?:\s(?:number|no\.?))?)\s?[:#\u2116]?\s?)\d{3}[ .]?\d{2}[ .]?\d{4}(?!\d)/giu, "[id]", "national-id"],
+    // A UK National Insurance number (QQ 12 34 56 C, AB123456D): two capital letters (any, so the QQ of the
+    // official example counts too), six digits, a letter A to D. Before the plate rule, which took only its first half.
+    [/(?<![\p{L}\d])[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![\p{L}\d])/gu, "[id]", "national-id"],
     // Russian SNILS (112-233-445 95) and passport series and number (4510 123456, 45 10 123456).
     [/(?<![\d\u2010-\u2015\u2212-])\d{3}[\u2010-\u2015\u2212-]\d{3}[\u2010-\u2015\u2212-]\d{3}[\s\u2010-\u2015\u2212-]\d{2}(?![\d\u2010-\u2015\u2212-])/g, "[id]", "national-id"],
     [/(?<![\d-])\d{2}\s?\d{2}\s(?:№\s?)?\d{6}(?![\d-])/g, "[id]", "national-id"],

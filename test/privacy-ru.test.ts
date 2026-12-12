@@ -547,6 +547,26 @@ test("a full UK postcode goes whole as an address, also in a place label; its ou
     assert.deepEqual(out.redactions, ["postcode"], note);
   }
   assert.equal(privacyFilter("Corner of SW1A 2AA", { plates: false }).text, "Corner of [address]");
+});
+
+test("UK and other national-form phone numbers, NI numbers and spaced SSNs go whole", () => {
+  for (const [note, want, label] of [
+    ["Call 020 7946 0958 please", "Call [phone] please", "phone"],
+    ["Mob 07700 900123.", "Mob [phone].", "phone"],
+    ["Tel 0161 496 0000", "Tel [phone]", "phone"],
+    ["Ruf 030 12345678 an", "Ruf [phone] an", "phone"],
+    ["NI number QQ 12 34 56 C", "NI number [id]", "national-id"],
+    ["NINO AB123456D ok", "NINO [id] ok", "national-id"],
+    ["US SSN 123 45 6789", "US SSN [id]", "national-id"],
+    ["Social security number: 123.45.6789", "Social security number: [id]", "national-id"],
+  ] as const) {
+    const out = privacyFilter(note);
+    assert.equal(out.text, want, note);
+    assert.deepEqual(out.redactions, [label], note);
+  }
+  for (const note of ["Цена 0.5 кг", "Score 0 12 34", "Open 08:30 to 17:00", "Rows 0123 4567 8901 2345 6789", "Счёт 0:1", "Version 0.10.2"]) {
+    assert.equal(privacyFilter(note).text, note, note);
+  }
   for (const note of ["Gate A1 2 floors up", "Size M 2XL", "Room B2 3rd floor"]) {
     assert.ok(!privacyFilter(note).redactions.includes("postcode"), note);
   }
