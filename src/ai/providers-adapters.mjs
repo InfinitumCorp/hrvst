@@ -1,6 +1,7 @@
 // Adapters for custom providers. Each maps the repo's neutral messages ([{role, content}]) to a wire format
 // and returns text. The router gives them the same fail-over / cool-down rules as the Google provider.
 import { stripThought } from "./google.mjs";
+import { readJsonCapped } from "./read-capped.mjs";
 
 export class ProviderError extends Error {
   constructor(message, status) {
@@ -15,6 +16,8 @@ const COOL = 60_000;
 const COOL_AUTH = 600_000;
 /** Most auto-discovered models tried per chat, so a host listing hundreds of models can't fan one request out. */
 export const MAX_DISCOVERED = 8;
+export { MAX_REPLY_BYTES, readJsonCapped } from "./read-capped.mjs";
+
 const retryMs = (res) => {
   const s = Number(res.headers?.get?.("retry-after"));
   return Number.isFinite(s) && s > 0 ? Math.min(s * 1000, 3600_000) : COOL;
@@ -74,7 +77,7 @@ export function createRouter(entry, { env, fetch: fetchImpl, now = () => Date.no
       const l = wire.list(base, keyOf());
       try {
         const res = await doFetch(l.url, { headers: { ...l.headers, ...entry.headers }, signal: signalFor(signal) });
-        const ids = res.ok ? wire.ids(await res.json().catch(() => null)).filter((id) => !SKIP.test(id)).slice(0, MAX_DISCOVERED) : [];
+        const ids = res.ok ? wire.ids(await readJsonCapped(res)).filter((id) => !SKIP.test(id)).slice(0, MAX_DISCOVERED) : [];
         discovered = { at: ids.length ? now() : now() - 6 * 3600_000 + 60_000, ids };
       } catch { discovered = { at: now() - 6 * 3600_000 + 60_000, ids: [] }; }
     }
@@ -98,12 +101,12 @@ export function createRouter(entry, { env, fetch: fetchImpl, now = () => Date.no
         continue;
       }
       if (res.ok) {
-        const text = stripThought(wire.read(await res.json().catch(() => null)));
+        const text = stripThought(wire.read(await readJsonCapped(res)));
         if (text.trim()) return text;
         cool.set(model, now() + COOL);
         continue;
       }
-      await res.text().catch(() => "");
+      await res.body?.cancel?.().catch(() => {});
       if (res.status === 401 || res.status === 403) hostCool = now() + COOL_AUTH;
       cool.set(model, now() + (res.status === 429 ? retryMs(res) : COOL * (res.status === 400 || res.status === 404 ? 10 : 1)));
       last = new ProviderError(`${entry.name} returned ${res.status}.`, res.status);
