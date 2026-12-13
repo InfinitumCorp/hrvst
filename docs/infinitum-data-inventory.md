@@ -23,6 +23,7 @@ This inventory is what each product can collect or already collects. It is not a
 | Approximate area (0.01° grid), photo, checklist facts, barcode, noise level, follow-up text, observed time | No | Travel onto a non-restricted packet and its listing; area is refused on restricted places | Device measurement or file, then the capture |
 | Missions, answers, credits, licences, activity lines | No | The marketplace itself | Ledger |
 | Billing plan | No | Stripe Checkout via the revenue Worker; hidden when `HRVST_BILLING=off` | HRVST never holds a card |
+| MIL field observations (`HRVST_EDITION=mil` only) | No. Not usage events. The usage collector is unchanged | Never listed, licensed, or paid. No Architect tasking and no weapons release | Separate MIL log. Callsign and Cumulus ID stay there. Released reports feed ARGUS and ODIN without the observer id. Held reports do not leave. The point is the reported observation, not a wearer track |
 
 ## Cumulus://ID (`infinitum-nexus` `packages/cid`, `cumulus-id-ru`)
 

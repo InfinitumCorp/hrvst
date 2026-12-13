@@ -37,13 +37,41 @@ jobs:
             -e HRVST_DATA_FILE=/data/hrvst.json hrvst:ci
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:7340/healthz && break; sleep 1; done
           curl -fsS http://127.0.0.1:7340/healthz | grep -q '"storage":"file"'
+          curl -fsS http://127.0.0.1:7340/healthz | grep -qv '"edition"'
           curl -fsS http://127.0.0.1:7340/ | grep -qi '<html'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7340/v1/board)" = 401
           curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7340/v1/market
           docker exec hrvst test -s /data/hrvst.json
           test "$(docker inspect -f '{{.Config.User}}' hrvst)" = node
+      - name: MIL edition feeds ARGUS and hides billing
+        run: |
+          docker run -d --name hrvst-mil -p 7341:7340 \
+            -e HRVST_API_TOKEN=ci-only-token \
+            -e HRVST_EDITION=mil \
+            -e HRVST_BILLING=on \
+            -e HRVST_DATA_FILE=/data/hrvst.json \
+            -e HRVST_MIL_DATA_FILE=/data/mil.json \
+            hrvst:ci
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:7341/healthz && break; sleep 1; done
+          curl -fsS http://127.0.0.1:7341/healthz | grep -q '"edition":"mil"'
+          curl -fsS http://127.0.0.1:7341/healthz | grep -q '"billing":false'
+          curl -fsS http://127.0.0.1:7341/mil | grep -q 'Field observation'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7341/v1/account/plan)" = 404
+          curl -fsS -H 'authorization: Bearer ci-only-token' -H 'content-type: application/json' \
+            -d '{"owner":"cid:soldier","class":"vehicle","lat":55.75,"lon":37.62,"note":"truck","clientRef":"ci-mil-feed-01"}' \
+            http://127.0.0.1:7341/v1/mil/observations > /tmp/mil-obs.json
+          ID=$(python3 -c 'import json; print(json.load(open("/tmp/mil-obs.json"))["observation"]["id"])')
+          curl -fsS -X POST -H 'authorization: Bearer ci-only-token' -H 'content-type: application/json' \
+            -d '{}' "http://127.0.0.1:7341/v1/mil/observations/${ID}/release" > /dev/null
+          curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7341/v1/mil/feed/argus | grep -q "$ID"
+          curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7341/v1/mil/feed/argus | grep -q '"sold":false'
+          curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7341/v1/mil/feed/odin | grep -qv 'cid:soldier'
+          curl -fsS -H 'authorization: Bearer ci-only-token' http://127.0.0.1:7341/v1/mil/feed/argus.csv | grep -q 'HRVST-SOLDIER'
+          docker exec hrvst-mil test -s /data/mil.json
       - if: always()
-        run: docker logs hrvst || true
+        run: |
+          docker logs hrvst || true
+          docker logs hrvst-mil || true
   android:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 20

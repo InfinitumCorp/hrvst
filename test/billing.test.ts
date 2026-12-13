@@ -72,6 +72,9 @@ test("billing turns off for MIL and defense deployments", () => {
   assert.equal(billingEnabled({ HRVST_BILLING: "off" }), false);
   assert.equal(billingEnabled({ HRVST_BILLING: " OFF \r\n" }), false);
   assert.equal(billingEnabled({ HRVST_BILLING: "on" }), true);
+  assert.equal(billingEnabled({ HRVST_EDITION: "mil", HRVST_BILLING: "on" }), false);
+  assert.equal(billingEnabled({ HRVST_EDITION: " MIL " }), false);
+  assert.equal(billingEnabled({ HRVST_EDITION: "commercial" }), true);
 });
 
 test("a person sees the plan card, with their Cumulus ID token sent to the revenue Worker", async () => {

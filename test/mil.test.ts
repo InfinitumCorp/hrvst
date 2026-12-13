@@ -1,0 +1,285 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { billingEnabled } from "../src/billing.ts";
+import { milEdition } from "../src/mil/edition.ts";
+import { cotType } from "../src/mil/feed.ts";
+import { dispatchMil } from "../src/mil/http.ts";
+import { MilStore } from "../src/mil/store.ts";
+import { createHrvstServer } from "../src/server.ts";
+
+const NOW = Date.parse("2026-12-13T09:00:00.000Z");
+const clock = () => NOW;
+
+function report(store: MilStore, extra: Partial<Parameters<MilStore["record"]>[0]> = {}) {
+  return store.record({
+    owner: "cid:ada",
+    callsign: "ZEBRA91",
+    rawClass: "vehicle",
+    note: "truck by the bridge, ivan@mail.ru",
+    lat: 55.75583,
+    lon: -77.04024,
+    clientRef: "clientref01",
+    ...extra,
+  });
+}
+
+test("the MIL edition is off unless HRVST_EDITION is mil", () => {
+  assert.equal(milEdition({}), false);
+  assert.equal(milEdition({ HRVST_EDITION: "commercial" }), false);
+  assert.equal(milEdition({ HRVST_EDITION: " MIL " }), true);
+  assert.equal(billingEnabled({ HRVST_EDITION: "mil", HRVST_BILLING: "on" }), false);
+});
+
+test("a field report is snapped, filtered, and kept off the feed until release", () => {
+  const store = new MilStore(undefined, clock);
+  const first = report(store);
+  assert.equal(first.created, true);
+  assert.equal(first.observation.lat, 55.7558);
+  assert.equal(first.observation.lon, -77.0402);
+  assert.equal(first.observation.note, "truck by the bridge, [email]");
+  assert.deepEqual(first.observation.redactions, ["email"]);
+  assert.equal(first.observation.status, "held");
+  assert.equal(first.observation.callsign, "ZEBRA91");
+  const again = report(store);
+  assert.equal(again.created, false);
+  assert.equal(again.observation.id, first.observation.id);
+  assert.equal(store.released().length, 0);
+
+  store.release(first.observation.id);
+  const rows = store.released().map((obs) => obs.id);
+  assert.deepEqual(rows, [first.observation.id]);
+  const feed = dispatchMil(store, {
+    method: "GET",
+    tail: ["feed", "argus"],
+    query: new URLSearchParams(),
+    body: {},
+    caller: { kind: "service" },
+  });
+  assert.equal(feed.kind, "json");
+  if (feed.kind !== "json") return;
+  const body = feed.body as { sold: boolean; observations: Array<Record<string, unknown>> };
+  assert.equal(body.sold, false);
+  assert.equal(body.observations.length, 1);
+  const row = body.observations[0]!;
+  assert.equal(row.sensor, "HRVST-SOLDIER");
+  assert.equal(row.raw_class, "vehicle");
+  assert.equal(row.detection_id, first.observation.id);
+  assert.equal(row.is_potential_threat, false);
+  const packed = JSON.stringify(body);
+  assert.equal(packed.includes("ZEBRA91"), false);
+  assert.equal(packed.includes("cid:ada"), false);
+  assert.equal(packed.includes("ivan@mail.ru"), false);
+
+  const odin = dispatchMil(store, {
+    method: "GET",
+    tail: ["feed", "odin"],
+    query: new URLSearchParams(),
+    body: {},
+    caller: { kind: "service" },
+  });
+  if (odin.kind !== "json") assert.fail("odin feed");
+  const odinBody = odin.body as { omitted: string[]; observations: unknown[] };
+  assert.ok(odinBody.omitted.includes("wearerPosition"));
+  assert.ok(odinBody.omitted.includes("engagement"));
+  assert.equal(JSON.stringify(odinBody).includes("ZEBRA91"), false);
+
+  const csv = dispatchMil(store, {
+    method: "GET",
+    tail: ["feed", "argus.csv"],
+    query: new URLSearchParams(),
+    body: {},
+    caller: { kind: "service" },
+  });
+  if (csv.kind !== "file") assert.fail("csv");
+  assert.match(csv.body.split("\r\n")[0]!, /^detection_id,sensor,/);
+  assert.match(csv.body, /HRVST-SOLDIER/);
+  assert.equal(csv.body.includes("ZEBRA91"), false);
+
+  const cot = dispatchMil(store, {
+    method: "GET",
+    tail: ["feed", "cot"],
+    query: new URLSearchParams(),
+    body: {},
+    caller: { kind: "service" },
+  });
+  if (cot.kind !== "file") assert.fail("cot");
+  assert.match(cot.body, /type="a-u-G-E-V"/);
+  assert.match(cot.body, /how="h-g-i-g-o"/);
+  assert.equal(cot.body.includes("ZEBRA91"), false);
+  assert.equal(cotType("uas"), "a-u-A");
+  assert.equal(cotType("friendly"), "a-f-G");
+  assert.equal(cotType("person"), "a-u-G");
+
+  store.hold(first.observation.id);
+  assert.equal(store.released().length, 0);
+});
+
+test("a soldier cannot read another soldier's report or the feed", () => {
+  const store = new MilStore(undefined, clock);
+  const { observation } = report(store);
+  assert.throws(() => store.release(observation.id, "cid:bob"), /own observation/);
+  assert.throws(
+    () => dispatchMil(store, { method: "GET", tail: ["feed", "argus"], query: new URLSearchParams(), body: {}, caller: { kind: "person", cid: "cid:ada" } }),
+    /for services/,
+  );
+  const own = dispatchMil(store, { method: "GET", tail: ["observations"], query: new URLSearchParams(), body: {}, caller: { kind: "person", cid: "cid:bob" } });
+  if (own.kind !== "json") assert.fail("list");
+  assert.deepEqual((own.body as { observations: unknown[] }).observations, []);
+});
+
+test("notes that look like formulas are escaped on the ARGUS spreadsheet, and markup is escaped in CoT", () => {
+  const store = new MilStore(undefined, clock);
+  const { observation } = store.record({
+    owner: "cid:ada",
+    rawClass: "unknown",
+    note: "=cmd()",
+    lat: 1,
+    lon: 2,
+    clientRef: "formularef",
+  });
+  store.release(observation.id);
+  const csv = dispatchMil(store, { method: "GET", tail: ["feed", "argus.csv"], query: new URLSearchParams(), body: {}, caller: { kind: "service" } });
+  if (csv.kind !== "file") assert.fail("csv");
+  assert.match(csv.body, /'=cmd\(\)/);
+  const marked = store.record({ owner: "cid:ada", rawClass: "person", note: "<script>", lat: 1, lon: 2, clientRef: "markupref1" });
+  store.release(marked.observation.id);
+  const cot = dispatchMil(store, { method: "GET", tail: ["feed", "cot"], query: new URLSearchParams(), body: {}, caller: { kind: "service" } });
+  if (cot.kind !== "file") assert.fail("cot");
+  assert.match(cot.body, /&lt;script&gt;/);
+  assert.equal(cot.body.includes("<script>"), false);
+});
+
+test("the field log reloads from its own file and refuses a damaged one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    const { observation } = report(store, { clientRef: "persist001" });
+    store.release(observation.id, "cid:ada");
+    store.save();
+    const loaded = new MilStore(file, clock);
+    assert.equal(loaded.released()[0]?.id, observation.id);
+    assert.equal(loaded.released()[0]?.callsign, "ZEBRA91");
+    writeFileSync(file, "{");
+    assert.throws(() => new MilStore(file, clock), /damaged/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the field log stops at 10000 reports", () => {
+  const store = new MilStore(undefined, clock);
+  for (let i = 0; i < 10_000; i++) {
+    store.record({ owner: "cid:ada", lat: 1, lon: 2, rawClass: "unknown" });
+  }
+  assert.throws(() => store.record({ owner: "cid:ada", lat: 1, lon: 2 }), /full/);
+});
+
+const verify = async (t: string) => {
+  if (t === "cid-token-ada") return { cid: "cid:ada" };
+  if (t === "cid-token-bob") return { cid: "cid:bob" };
+  return null;
+};
+
+function milEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, HRVST_EDITION: "mil" };
+  delete env.HRVST_MIL_DATA_FILE;
+  return env;
+}
+
+async function withServer(env: NodeJS.ProcessEnv | undefined, run: (base: string) => Promise<void>) {
+  const server = createHrvstServer("svc", verify, undefined, env ? { env } : undefined);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    await run(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("the commercial server does not expose the MIL edition", async () => {
+  const env = { ...process.env };
+  delete env.HRVST_EDITION;
+  await withServer(env, async (base) => {
+    assert.equal((await fetch(`${base}/mil`)).status, 404);
+    assert.equal((await fetch(`${base}/v1/mil`, { headers: { authorization: "Bearer svc" } })).status, 404);
+    const health = await (await fetch(`${base}/healthz`)).json();
+    assert.equal(health.edition, undefined);
+    assert.equal(health.product, "hrvst");
+  });
+});
+
+test("a released field report feeds ARGUS and stays out of the commercial market", async () => {
+  await withServer(milEnv(), async (base) => {
+    const health = await (await fetch(`${base}/healthz`)).json();
+    assert.equal(health.edition, "mil");
+    assert.equal(health.billing, false);
+    assert.equal(health.milStorage, "memory");
+    const page = await fetch(`${base}/mil`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy") ?? "", /script-src 'self'/);
+    assert.match(await page.text(), /Field observation/);
+    const script = await (await fetch(`${base}/mil/field.js`)).text();
+    assert.equal(script.includes("innerHTML"), false);
+
+    const ada = { authorization: "Bearer cid-token-ada", "content-type": "application/json" };
+    const note = "ZEBRA-MIL-NOTE truck ivan@mail.ru";
+    const created = await (await fetch(`${base}/v1/mil/observations`, {
+      method: "POST",
+      headers: ada,
+      body: JSON.stringify({ class: "vehicle", lat: 55.75, lon: 37.62, note, callsign: "ZEBRA91", clientRef: "httpclient1" }),
+    })).json();
+    assert.equal(created.created, true);
+    assert.equal(created.observation.status, "held");
+    assert.equal(created.observation.note.includes("ivan@mail.ru"), false);
+    const id = created.observation.id as string;
+
+    const board = await (await fetch(`${base}/v1/board`, { headers: { authorization: "Bearer svc" } })).text();
+    const market = await (await fetch(`${base}/v1/market`, { headers: { authorization: "Bearer svc" } })).text();
+    assert.equal(board.includes(id), false);
+    assert.equal(board.includes("ZEBRA-MIL-NOTE"), false);
+    assert.equal(market.includes("ZEBRA-MIL-NOTE"), false);
+
+    const heldFeed = await (await fetch(`${base}/v1/mil/feed/argus`, { headers: { authorization: "Bearer svc" } })).json();
+    assert.deepEqual(heldFeed.observations, []);
+    assert.equal((await fetch(`${base}/v1/mil/feed/argus`, { headers: ada })).status, 403);
+    assert.equal((await fetch(`${base}/v1/mil/observations/${id}/release`, { method: "POST", headers: { authorization: "Bearer cid-token-bob", "content-type": "application/json" }, body: "{}" })).status, 403);
+
+    assert.equal((await fetch(`${base}/v1/mil/observations/${id}/release`, { method: "POST", headers: ada, body: "{}" })).status, 200);
+    const argus = await (await fetch(`${base}/v1/mil/feed/argus`, { headers: { authorization: "Bearer svc" } })).json();
+    assert.equal(argus.sold, false);
+    assert.equal(argus.observations[0].detection_id, id);
+    assert.equal(argus.observations[0].sensor, "HRVST-SOLDIER");
+    assert.equal(JSON.stringify(argus).includes("ZEBRA91"), false);
+    const odin = await (await fetch(`${base}/v1/mil/feed/odin`, { headers: { authorization: "Bearer svc" } })).text();
+    assert.equal(odin.includes("cid:ada"), false);
+    assert.equal(odin.includes("ZEBRA91"), false);
+    const csv = await (await fetch(`${base}/v1/mil/feed/argus.csv`, { headers: { authorization: "Bearer svc" } })).text();
+    assert.match(csv, /^detection_id,sensor,/);
+    assert.match(csv, /HRVST-SOLDIER/);
+
+    assert.equal((await fetch(`${base}/v1/account/plan`, { headers: ada })).status, 404);
+    const card = await (await fetch(`${base}/v1/mil`, { headers: ada })).json();
+    assert.equal(card.tasking, false);
+    assert.equal(card.sold, false);
+  });
+});
+
+test("a saved MIL file round-trips the observation id", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-file-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    store.record({ owner: "cid:ada", lat: 10, lon: 20, rawClass: "friendly", clientRef: "roundtrip1" });
+    store.save();
+    const raw = readFileSync(file, "utf8");
+    assert.equal(raw.includes("cid:ada"), true);
+    assert.equal(JSON.parse(raw).version, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

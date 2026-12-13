@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>HRVST MIL</title>
+  <link rel="stylesheet" href="/mil/field.css">
+</head>
+<body>
+  <main>
+    <header>
+      <p class="mark">HRVST MIL</p>
+      <h1>Field observation</h1>
+      <p class="ru" lang="ru">Полевое наблюдение</p>
+      <p class="lede">A report stays on this server until you release it. Released reports go to ARGUS and ODIN. They are not sold.</p>
+      <p class="ru" lang="ru">Запись остаётся здесь, пока вы её не передадите. Переданное уходит в ARGUS и ODIN. Это не продаётся.</p>
+    </header>
+    <section>
+      <label for="token">Access token <span lang="ru">Ключ доступа</span></label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false">
+    </section>
+    <form id="report">
+      <label for="cls">What you saw <span lang="ru">Что вы видели</span></label>
+      <select id="cls">
+        <option value="unknown">Unknown / неизвестно</option>
+        <option value="person">Person / человек</option>
+        <option value="vehicle">Vehicle / техника</option>
+        <option value="uas">Aircraft / летательный аппарат</option>
+        <option value="friendly">Friendly / свой</option>
+        <option value="anomalous">Anomalous / необычное</option>
+        <option value="jammer">Interference / помеха</option>
+      </select>
+      <div class="row">
+        <div>
+          <label for="lat">Latitude</label>
+          <input id="lat" inputmode="decimal" required>
+        </div>
+        <div>
+          <label for="lon">Longitude</label>
+          <input id="lon" inputmode="decimal" required>
+        </div>
+      </div>
+      <label for="note">Note <span lang="ru">Заметка</span></label>
+      <textarea id="note" maxlength="500" rows="3"></textarea>
+      <label for="callsign">Callsign, kept here only <span lang="ru">Позывной, только здесь</span></label>
+      <input id="callsign" maxlength="24" autocomplete="off">
+      <label class="check"><input id="release" type="checkbox"> Release to ARGUS now <span lang="ru">Передать в ARGUS сейчас</span></label>
+      <button type="submit">Save observation <span lang="ru">Сохранить</span></button>
+      <p id="status" role="status"></p>
+    </form>
+    <section>
+      <h2>Your reports <span lang="ru">Ваши записи</span></h2>
+      <ul id="list"></ul>
+    </section>
+  </main>
+  <script src="/mil/field.js"></script>
+</body>
+</html>

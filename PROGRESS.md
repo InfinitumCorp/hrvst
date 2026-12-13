@@ -1071,3 +1071,9 @@ No product code changed in this round: the baseline was re-verified from this wo
 - **Secrets.** `git ls-files` shows no tracked `.env`, keystore, `.jks`, `.p8`, APK or AAB.
 - **Gap scan.** The brief's harvest list (event catalog and schema lint, sessions, cohorts, funnels, crash and vitals, experiments, UTM and referrer, quotas, anomaly detection, export, erase) is present in `src/` and covered by tests. No new gap was found that can be closed without a decision William has not made.
 - **Still needs William** (see `_WILLIAM-6H-QUEUE.md`, unchanged here): HRVST always-on collection consent gate (STORE-LAUNCH-RULES §5); production AdMob IDs (Google TEST IDs in use); Apple and Google Play credentials and the Android signing keystore; the public HRVST host; the Cumulus ID issuer redeploy and `provider=google|apple` hint in infinitum-nexus `packages/cid`.
+
+## MIL edition ship (13 Dec 2026, Europe/Moscow)
+
+- **Gap.** The commercial product refuses to sell a military place and refuses to task military systems. There was no soldier field log, no ARGUS or ODIN feed, and no MIL packaging. Usage collection was left as it is.
+- **Edition.** `HRVST_EDITION=mil` opens a separate log (`HRVST_MIL_DATA_FILE`). Reports stay held until release, then feed ARGUS (JSON, JSONL, CSV in the ARGUS dataset shape) and ODIN, plus Cursor-on-Target events. Callsign and Cumulus ID stay in the log. The feed sensor is `HRVST-SOLDIER`. Nothing on this path is listed or licensed. Billing is off. `GET /mil` is the field page. Unset, `/v1/mil` is not found and `/healthz` is unchanged.
+- **Docs.** `docs/mil.md`, README, `.env.example`, `deploy/docker-compose.mil.yml`. CI runs the image once as the commercial product and once as the MIL edition.

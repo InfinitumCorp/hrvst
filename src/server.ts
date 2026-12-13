@@ -25,6 +25,9 @@ import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { backupDataFile } from "./backup.ts";
+import { dispatchMil } from "./mil/http.ts";
+import { milAsset, MIL_PAGE_CSP } from "./mil/page.ts";
+import { openMilStore } from "./mil/store.ts";
 
 const PLACES = new Set<PlaceClass>([
   "street",
@@ -561,11 +564,17 @@ export function createHrvstServer(
   options?: HrvstServerOptions,
 ): ReturnType<typeof createServer> {
   const store = getBackend();
-  const geo = options?.geo !== undefined ? options.geo : openGeoHook(options?.env ?? process.env);
+  const env = options?.env ?? process.env;
+  // MIL field observations are a separate store. Unset edition: no store, and /v1/mil is not found.
+  const mil = openMilStore(env);
+  // The MIL edition has no plan card, even if a revenue client was passed in.
+  const plans = mil ? null : revenue;
+  const milCommit = mil ? createCommitter(() => mil.save(), () => Boolean(mil.file)) : null;
+  const geo = options?.geo !== undefined ? options.geo : openGeoHook(env);
   const geoLog = options?.geoLog ?? ((line: string) => console.log(line));
   const reportCache = new Map<string, { at: number; report: unknown }>();
   // Forever admins, from env only (INFINITUM_ADMIN_EMAILS, HRVST_ADMINS); none when unset.
-  const admins = adminAddresses(options?.env ?? process.env);
+  const admins = adminAddresses(env);
   // @conjure: POST /v1/conjure { text, context?, source? } and GET /v1/conjure/<ticket>, as ?owner=<CID>.
   const conjure = conjureRoutesFromEnv(process.env, { prefix: "/v1/conjure", source: "hrvst" });
   // @scalvs / @scalus: POST /v1/openclaw { text, context? } asks the SCALVS agent (OpenClaw), as ?owner=<CID>.
@@ -699,9 +708,33 @@ export function createHrvstServer(
           return void res.end();
         }
       }
-      if (url.pathname === "/healthz") return json(res, 200, { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" });
+      if (url.pathname === "/healthz") {
+        const health: Record<string, unknown> = { ok: true, product: "hrvst", storage: store.file ? "file" : "memory" };
+        if (mil) {
+          health.edition = "mil";
+          health.billing = false;
+          health.milStorage = mil.file ? "file" : "memory";
+        }
+        return json(res, 200, health);
+      }
       // Public and token-free: which social providers the sign-in screen may name (issuer-filtered, see cid.ts).
       if (url.pathname === "/v1/sign-in/providers" && req.method === "GET") return json(res, 200, { providers: await signInProviders() });
+      if (mil && (req.method === "GET" || req.method === "HEAD")) {
+        const asset = milAsset(url.pathname);
+        if (asset) {
+          const headers: Record<string, string | string[]> = {
+            "content-type": asset.type,
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+            "referrer-policy": "no-referrer",
+            "x-frame-options": "DENY",
+          };
+          if (asset.type.startsWith("text/html")) headers["content-security-policy"] = MIL_PAGE_CSP;
+          res.writeHead(200, headers);
+          res.end(req.method === "HEAD" ? undefined : asset.body);
+          return;
+        }
+      }
       if (web(req.method ?? "GET", url.pathname, res)) return;
       if (parts[0] !== "v1") throw new HrvstError("not found", 404);
       // The service token never counts; only Cumulus ID tokens are checked against the failure budget.
@@ -764,11 +797,11 @@ export function createHrvstServer(
       // Plans and billing for the signed-in person, through the Infinitum revenue Worker (Stripe).
       // HRVST forwards the person's Cumulus ID token; it never holds a Stripe key.
       if (resource === "account" && id === "plan") {
-        if (!revenue) throw new HrvstError("not found", 404);
+        if (!plans) throw new HrvstError("not found", 404);
         if (who.kind !== "person") throw new HrvstError("sign in with Cumulus ID to see plans and billing", 403);
         const cidToken = req.headers.authorization!.replace(/^Bearer\s+/i, "");
         if (!action && req.method === "GET") {
-          const [catalog, current] = await Promise.all([revenue.catalog(), revenue.entitlement(cidToken)]);
+          const [catalog, current] = await Promise.all([plans.catalog(), plans.entitlement(cidToken)]);
           return json(res, 200, planCard(catalog, current, returnNotice(url.searchParams.get("billing"))));
         }
         if (req.method === "POST" && action) {
@@ -776,10 +809,10 @@ export function createHrvstServer(
           const returnUrl = checkReturnUrl(billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL));
           if (action === "checkout") {
             const planId = text(body, "planId");
-            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(revenue, cidToken, returnUrl, orgNameOf(body.orgName)));
-            return json(res, 200, { status: "checkout", url: (await revenue.checkout(cidToken, planId, returnUrl)).url });
+            if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(plans, cidToken, returnUrl, orgNameOf(body.orgName)));
+            return json(res, 200, { status: "checkout", url: (await plans.checkout(cidToken, planId, returnUrl)).url });
           }
-          if (action === "portal") return json(res, 200, await revenue.portal(cidToken, returnUrl));
+          if (action === "portal") return json(res, 200, await plans.portal(cidToken, returnUrl));
         }
         throw new HrvstError("not found", 404);
       }
@@ -1253,6 +1286,33 @@ export function createHrvstServer(
         const duplicate = ref !== undefined && store.topUpSeen(text(body, "account"), ref);
         const balance = store.topUp(text(body, "account"), numberFrom(body.credits), text(body, "reason"), ref);
         return await saved(200, { account: text(body, "account").trim(), balance, ...(duplicate ? { duplicate: true } : {}) });
+      }
+
+      if (resource === "mil") {
+        if (!mil || !milCommit) throw new HrvstError("not found", 404);
+        const body = req.method === "GET" || req.method === "HEAD" ? {} : await readBody(req);
+        const result = dispatchMil(mil, {
+          method: req.method ?? "GET",
+          tail: parts.slice(2),
+          query: url.searchParams,
+          body,
+          caller: who.kind === "service" ? { kind: "service" } : { kind: "person", cid: who.profile.cid, admin: who.admin },
+        });
+        if (result.kind === "file") {
+          res.writeHead(200, {
+            ...API_HEADERS,
+            "content-type": result.contentType,
+            ...(result.filename ? { "content-disposition": `attachment; filename="${result.filename}"` } : {}),
+          });
+          return void res.end(result.body);
+        }
+        if (result.write) {
+          const payload = JSON.stringify(result.body);
+          await milCommit();
+          res.writeHead(result.status, API_HEADERS);
+          return void res.end(payload);
+        }
+        return json(res, result.status, result.body);
       }
 
       throw new HrvstError("not found", 404);
