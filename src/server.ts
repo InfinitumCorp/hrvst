@@ -492,7 +492,8 @@ function captureDetails(body: Record<string, unknown>): Details {
   if (body.category !== undefined && body.category !== null && body.category !== "") out.category = text(body, "category") as Category;
   if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
-    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",");
+    // In a comma list, a trailing or doubled comma leaves a blank piece; that is not a tag and does not count.
+    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",").filter((t) => t.trim() !== "");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
