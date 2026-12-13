@@ -31,6 +31,33 @@
     ["other", "Other"],
   ];
   const categoryName = (c) => t((CATEGORIES.find(([v]) => v === c) || [c, c])[1]);
+  /**
+   * The text of a chosen import file. Spreadsheets do not always save UTF-8: "Unicode text" is UTF-16, and
+   * Excel's plain "CSV" uses the Windows code page (1251 for Russian, 1252 for western languages). Reading
+   * those as UTF-8 would store garbled notes. Cyrillic is told by the page language, or by words made wholly
+   * of high bytes, which accented western text does not have.
+   */
+  const decodeImport = (bytes, lang) => {
+    const b = new Uint8Array(bytes);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(b);
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(b);
+    } catch {
+      let high = 0;
+      let inWords = 0;
+      let run = 0;
+      for (let i = 0; i <= b.length; i++) {
+        if (b[i] >= 0xc0) run++;
+        else {
+          high += run;
+          if (run >= 3) inWords += run;
+          run = 0;
+        }
+      }
+      return new TextDecoder(lang === "ru" || inWords * 2 > high ? "windows-1251" : "windows-1252").decode(b);
+    }
+  };
   /** A place label; the server writes "deleted" over an erased one, which is shown in the page's language. */
   const labelOf = (x) => ((x.status === "deleted" || x.status === "retired") && x.placeLabel === "deleted" ? t("deleted") : x.placeLabel);
   /** Category, urgency and tags as chips; nothing for an unstructured packet. */
@@ -1343,7 +1370,7 @@
       const errors = $("import-errors");
       act(t("Import"), async () => {
         const file = f.get("file");
-        const text = file && file.size ? await file.text() : String(f.get("csv") || "");
+        const text = file && file.size ? decodeImport(await file.arrayBuffer(), I18N.lang) : String(f.get("csv") || "");
         if (!text.trim()) throw new Error(t("Choose a file or paste CSV first."));
         if (text.length > 190_000) throw new Error(t("The file is too large; import at most 100 rows at a time."));
         let rows = null;

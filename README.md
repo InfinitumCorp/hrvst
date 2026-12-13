@@ -221,7 +221,7 @@ How it behaves:
 - **No location.** An import cannot carry an area.
 - **Optional refine.** With `refine: true`, each new capture goes through the privacy filter into a packet straight away. Restricted places still stay on the device, because an import cannot opt in for them.
 
-In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV.
+In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV. A chosen file may be UTF-8, UTF-16 with a byte-order mark (Excel's "Unicode text"), or a Windows code page as Excel's plain "CSV" saves it: 1251 for Russian, 1252 for western languages. Save any other encoding as UTF-8. The API itself takes UTF-8 only.
 
 ## Photos
 
