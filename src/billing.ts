@@ -203,8 +203,14 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
   };
 }
 
-/** True unless this deployment turned billing off (MIL and defense editions). Spaces around the value ("off " from a .env or shell) still turn it off. */
+/**
+ * True unless this deployment turned billing off.
+ * `HRVST_BILLING=off` hides it on a defense deployment of the commercial product.
+ * `HRVST_EDITION=mil` hides it as well: the MIL edition has no plan card.
+ * Spaces around either value still count.
+ */
 export function billingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  if ((env.HRVST_EDITION ?? "").trim().toLowerCase() === "mil") return false;
   return (env.HRVST_BILLING ?? "").trim().toLowerCase() !== "off";
 }
 

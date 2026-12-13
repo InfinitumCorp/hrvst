@@ -1,0 +1,292 @@
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import { dirname } from "node:path";
+import { HrvstError, privacyFilter } from "../domain.ts";
+import { milEdition } from "./edition.ts";
+
+/** Classes ARGUS already fuses. A report is an observation, not an order. */
+export const MIL_CLASSES = ["unknown", "person", "vehicle", "uas", "jammer", "anomalous", "friendly"] as const;
+export type MilClass = (typeof MIL_CLASSES)[number];
+
+export interface FieldObservation {
+  id: string;
+  owner: string;
+  callsign?: string;
+  clientRef?: string;
+  rawClass: MilClass;
+  /** Privacy-filtered text. Empty when the soldier sent none. */
+  note: string;
+  redactions: string[];
+  /** Reported point, snapped to 0.0001° (about 11 m). Not a wearer track. */
+  lat: number;
+  lon: number;
+  altM: number;
+  velocityMps: number;
+  headingDeg: number;
+  confidence: number;
+  spectrumAnomaly: boolean;
+  /** What the soldier reported. HRVST does not turn this into an action. */
+  potentialThreat: boolean;
+  observedAt: string;
+  createdAt: string;
+  status: "held" | "released";
+  releasedAt?: string;
+}
+
+export interface FieldReportInput {
+  owner: string;
+  callsign?: string;
+  clientRef?: string;
+  rawClass?: string;
+  note?: string;
+  lat: number;
+  lon: number;
+  altM?: number;
+  velocityMps?: number;
+  headingDeg?: number;
+  confidence?: number;
+  spectrumAnomaly?: boolean;
+  potentialThreat?: boolean;
+  observedAt?: string;
+}
+
+const MAX_OBSERVATIONS = 10_000;
+const NOTE_MAX = 500;
+const CLIENT_REF = /^[A-Za-z0-9_-]{8,64}$/;
+const CALLSIGN = /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/;
+
+function snap(n: number): number {
+  const sign = n < 0 ? -1 : 1;
+  return (sign * Math.round(Math.abs(n) * 10_000)) / 10_000;
+}
+
+function round1(n: number): number {
+  const sign = n < 0 ? -1 : 1;
+  return (sign * Math.round(Math.abs(n) * 10)) / 10;
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n));
+}
+
+function headingOf(n: number): number {
+  const heading = Math.round(n) % 360;
+  return heading < 0 ? heading + 360 : heading;
+}
+
+function atomicWrite(path: string, body: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.${process.pid}.tmp`;
+  const fd = openSync(tmp, "w");
+  try {
+    writeSync(fd, body);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(tmp, path);
+}
+
+function asClass(value: string | undefined): MilClass {
+  const name = (value ?? "unknown").trim().toLowerCase();
+  if (!(MIL_CLASSES as readonly string[]).includes(name)) {
+    throw new HrvstError(`class must be one of ${MIL_CLASSES.join(", ")}`);
+  }
+  return name as MilClass;
+}
+
+function finite(value: number, name: string, min: number, max: number): number {
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new HrvstError(`${name} must be between ${min} and ${max}`);
+  }
+  return value;
+}
+
+/**
+ * Soldier field observations for the MIL edition.
+ * They live in their own file, never on the commercial board, and are never sold.
+ * A report stays off the ARGUS and ODIN feeds until the soldier or a service releases it.
+ */
+export class MilStore {
+  readonly file?: string;
+  private readonly observations: FieldObservation[] = [];
+  private readonly byRef = new Map<string, FieldObservation>();
+  private readonly now: () => number;
+
+  constructor(file?: string, now: () => number = () => Date.now()) {
+    this.file = file;
+    this.now = now;
+    if (!file || !existsSync(file)) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      throw new Error("HRVST MIL data file is damaged");
+    }
+    const rows = parsed && typeof parsed === "object" ? (parsed as { observations?: unknown }).observations : undefined;
+    if (!Array.isArray(rows)) throw new Error("HRVST MIL data file is damaged");
+    for (const row of rows) {
+      const obs = revive(row);
+      this.observations.push(obs);
+      if (obs.clientRef) this.byRef.set(`${obs.owner}\0${obs.clientRef}`, obs);
+    }
+  }
+
+  save(): void {
+    if (!this.file) return;
+    atomicWrite(this.file, JSON.stringify({ version: 1, observations: this.observations }));
+  }
+
+  /** Record a report. The same clientRef for the same owner returns the first one. */
+  record(input: FieldReportInput): { observation: FieldObservation; created: boolean } {
+    const owner = ownerId(input.owner);
+    const clientRef = input.clientRef === undefined || input.clientRef === "" ? undefined : input.clientRef.trim();
+    if (clientRef !== undefined && !CLIENT_REF.test(clientRef)) {
+      throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+    }
+    if (clientRef) {
+      const prior = this.byRef.get(`${owner}\0${clientRef}`);
+      if (prior) return { observation: prior, created: false };
+    }
+    if (this.observations.length >= MAX_OBSERVATIONS) {
+      throw new HrvstError("the field log is full", 409);
+    }
+    const callsign = input.callsign === undefined || input.callsign === "" ? undefined : input.callsign.trim();
+    if (callsign !== undefined && !CALLSIGN.test(callsign)) {
+      throw new HrvstError("callsign must be 1 to 24 letters, digits or hyphens");
+    }
+    const rawNote = input.note ?? "";
+    if (rawNote.length > NOTE_MAX) throw new HrvstError(`note must be at most ${NOTE_MAX} characters`);
+    const filtered = rawNote ? privacyFilter(rawNote) : { text: "", redactions: [] };
+    const observedAt = this.seenAt(input.observedAt);
+    const obs: FieldObservation = {
+      id: `mil_${randomBytes(10).toString("hex")}`,
+      owner,
+      ...(callsign ? { callsign } : {}),
+      ...(clientRef ? { clientRef } : {}),
+      rawClass: asClass(input.rawClass),
+      note: filtered.text,
+      redactions: filtered.redactions,
+      lat: snap(finite(input.lat, "lat", -90, 90)),
+      lon: snap(finite(input.lon, "lon", -180, 180)),
+      altM: clamp(round1(finite(input.altM ?? 0, "altM", -500, 20_000)), -500, 20_000),
+      velocityMps: clamp(round1(finite(input.velocityMps ?? 0, "velocityMps", 0, 200)), 0, 200),
+      headingDeg: headingOf(finite(input.headingDeg ?? 0, "headingDeg", 0, 360)),
+      confidence: Math.round(finite(input.confidence ?? 0.7, "confidence", 0, 1) * 100) / 100,
+      spectrumAnomaly: input.spectrumAnomaly === true,
+      potentialThreat: input.potentialThreat === true,
+      observedAt,
+      createdAt: new Date(this.now()).toISOString(),
+      status: "held",
+    };
+    this.observations.push(obs);
+    if (clientRef) this.byRef.set(`${owner}\0${clientRef}`, obs);
+    return { observation: obs, created: true };
+  }
+
+  list(owner?: string, status?: "held" | "released"): FieldObservation[] {
+    return this.observations.filter((obs) => {
+      if (owner && obs.owner !== owner) return false;
+      if (status && obs.status !== status) return false;
+      return true;
+    });
+  }
+
+  release(id: string, actor?: string): FieldObservation {
+    const obs = this.require(id, actor);
+    if (obs.status !== "released") {
+      obs.status = "released";
+      obs.releasedAt = new Date(this.now()).toISOString();
+    }
+    return obs;
+  }
+
+  hold(id: string, actor?: string): FieldObservation {
+    const obs = this.require(id, actor);
+    obs.status = "held";
+    delete obs.releasedAt;
+    return obs;
+  }
+
+  remove(id: string, actor?: string): { id: string; removed: true } {
+    const obs = this.require(id, actor);
+    const at = this.observations.indexOf(obs);
+    if (at >= 0) this.observations.splice(at, 1);
+    if (obs.clientRef) this.byRef.delete(`${obs.owner}\0${obs.clientRef}`);
+    return { id: obs.id, removed: true };
+  }
+
+  /** Released reports only, newest first. Held reports stay off both feeds. */
+  released(since?: string, limit = 500): FieldObservation[] {
+    const after = since ? Date.parse(since) : NaN;
+    const rows = this.observations.filter((obs) => {
+      if (obs.status !== "released") return false;
+      if (Number.isFinite(after) && Date.parse(obs.observedAt) < after) return false;
+      return true;
+    });
+    rows.sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : 0));
+    return rows.slice(0, limit);
+  }
+
+  private require(id: string, actor?: string): FieldObservation {
+    const obs = this.observations.find((item) => item.id === id);
+    if (!obs) throw new HrvstError("observation not found", 404);
+    if (actor && obs.owner !== actor) throw new HrvstError("you can only act on your own observation", 403);
+    return obs;
+  }
+
+  private seenAt(raw: string | undefined): string {
+    if (raw === undefined || raw === "") return new Date(this.now()).toISOString();
+    const t = Date.parse(raw);
+    if (!Number.isFinite(t)) throw new HrvstError("observedAt must be a time");
+    const now = this.now();
+    if (t > now + 2 * 60_000) throw new HrvstError("observedAt cannot be in the future");
+    if (t < now - 7 * 86_400_000) throw new HrvstError("observedAt cannot be more than 7 days ago");
+    return new Date(t).toISOString();
+  }
+}
+
+function ownerId(owner: string): string {
+  const who = owner.trim();
+  if (!who || who.length > 120) throw new HrvstError("owner is required");
+  if (who === "escrow" || who === "platform") throw new HrvstError("that account is HRVST's own and cannot act", 403);
+  return who;
+}
+
+function revive(row: unknown): FieldObservation {
+  if (!row || typeof row !== "object") throw new Error("HRVST MIL data file is damaged");
+  const item = row as Partial<FieldObservation>;
+  if (typeof item.id !== "string" || typeof item.owner !== "string" || typeof item.lat !== "number" || typeof item.lon !== "number") {
+    throw new Error("HRVST MIL data file is damaged");
+  }
+  if (item.status !== "held" && item.status !== "released") throw new Error("HRVST MIL data file is damaged");
+  if (!(MIL_CLASSES as readonly string[]).includes(item.rawClass ?? "")) throw new Error("HRVST MIL data file is damaged");
+  return {
+    id: item.id,
+    owner: item.owner,
+    ...(item.callsign ? { callsign: item.callsign } : {}),
+    ...(item.clientRef ? { clientRef: item.clientRef } : {}),
+    rawClass: item.rawClass as MilClass,
+    note: typeof item.note === "string" ? item.note : "",
+    redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
+    lat: item.lat,
+    lon: item.lon,
+    altM: typeof item.altM === "number" ? item.altM : 0,
+    velocityMps: typeof item.velocityMps === "number" ? item.velocityMps : 0,
+    headingDeg: typeof item.headingDeg === "number" ? item.headingDeg : 0,
+    confidence: typeof item.confidence === "number" ? item.confidence : 0.7,
+    spectrumAnomaly: item.spectrumAnomaly === true,
+    potentialThreat: item.potentialThreat === true,
+    observedAt: typeof item.observedAt === "string" ? item.observedAt : new Date(0).toISOString(),
+    createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date(0).toISOString(),
+    status: item.status,
+    ...(item.releasedAt ? { releasedAt: item.releasedAt } : {}),
+  };
+}
+
+/** The MIL store, or null on the commercial product. */
+export function openMilStore(env: NodeJS.ProcessEnv = process.env, now?: () => number): MilStore | null {
+  if (!milEdition(env)) return null;
+  const file = env.HRVST_MIL_DATA_FILE?.trim() || undefined;
+  return new MilStore(file, now);
+}

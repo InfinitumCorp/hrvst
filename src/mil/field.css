@@ -1,0 +1,50 @@
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: #f4f1ea;
+  color: #1a1a1a;
+  font: 18px/1.4 "Segoe UI", "Helvetica Neue", sans-serif;
+}
+main { max-width: 36rem; margin: 0 auto; padding: 1.25rem 1rem 3rem; }
+.mark { letter-spacing: 0.14em; font-size: 0.75rem; margin: 0; }
+h1 { font-size: 1.8rem; margin: 0.2rem 0 0; }
+h2 { font-size: 1.15rem; }
+.lede { margin: 0.6rem 0 0; }
+.ru { color: #444; margin: 0.15rem 0 0; }
+label { display: block; font-weight: 650; margin: 0.9rem 0 0.3rem; }
+input, select, textarea {
+  width: 100%;
+  font: inherit;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid #222;
+  border-radius: 6px;
+  background: #fff;
+}
+.row { display: flex; gap: 0.75rem; }
+.row > div { flex: 1; }
+.check { font-weight: 500; display: flex; gap: 0.5rem; align-items: center; }
+.check input { width: 1.25rem; height: 1.25rem; }
+button, .act {
+  font: inherit;
+  min-height: 3rem;
+  padding: 0.6rem 1rem;
+  border-radius: 6px;
+  border: 1px solid #111;
+  background: #111;
+  color: #fff;
+  cursor: pointer;
+}
+button { width: 100%; margin-top: 1rem; }
+.act { background: #fff; color: #111; min-height: 2.5rem; width: auto; margin: 0; }
+#status { min-height: 1.4em; }
+ul { list-style: none; padding: 0; margin: 0; }
+li {
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  padding: 0.75rem;
+  margin-top: 0.6rem;
+}
+.meta { color: #333; font-size: 0.9rem; }
+.actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }

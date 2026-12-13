@@ -1,0 +1,18 @@
+# HRVST MIL edition. The image is the commercial HRVST image; the edition is selected here.
+# Mission observations stay in mil.json. They are not sold.
+# Set HRVST_API_TOKEN in the environment before `docker compose up`. Do not commit it.
+services:
+  hrvst-mil:
+    build: ..
+    ports:
+      - "7340:7340"
+    environment:
+      HRVST_EDITION: mil
+      HRVST_BILLING: "off"
+      HRVST_API_TOKEN: ${HRVST_API_TOKEN:?set HRVST_API_TOKEN}
+      HRVST_DATA_FILE: /data/hrvst.json
+      HRVST_MIL_DATA_FILE: /data/mil.json
+    volumes:
+      - hrvst-mil:/data
+volumes:
+  hrvst-mil:
