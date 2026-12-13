@@ -1,5 +1,7 @@
 // Types for conjure.mjs (Conjure™ client for Infinitum products).
 export declare const CONJURE_CLIENT_VERSION: string;
+/** Largest request body the route handler reads; past it the route answers 413. */
+export declare const MAX_REQUEST_BYTES: number;
 
 export declare class ConjureApiError extends Error {
   status: number;

@@ -46,5 +46,13 @@ test("the place name buyers see on the market is filtered like the note, but gat
   assert.equal(stall.packet.placeLabel, "Ivan's stall [phone], [email]");
   assert.deepEqual([...stall.cap.redactions].sort(), ["email", "phone"]);
   assert.equal(sell("Gate A12, M25 services").packet.placeLabel, "Gate A12, M25 services");
-  assert.ok(!JSON.stringify(store.market()).includes("912"));
+  // Ids and timestamps are random or clock digits and can hold "912" by chance: pin their shape,
+  // then look for the phone number in every other field of each listing.
+  const listings = store.market();
+  assert.equal(listings.length, 2);
+  for (const { id, thread, createdAt, expiresAt, ...rest } of listings) {
+    for (const ref of [id, thread]) assert.match(String(ref), /^pkt_[0-9a-f]{20}$/);
+    for (const at of [createdAt, expiresAt]) assert.match(String(at), /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    assert.ok(!JSON.stringify(rest).includes("912"), JSON.stringify(rest));
+  }
 });
