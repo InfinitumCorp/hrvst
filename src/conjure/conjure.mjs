@@ -66,6 +66,38 @@ export function formatForecast(prediction) {
 /** Largest reply read from Conjure. */
 const MAX_REPLY_BYTES = 1_000_000;
 
+/** Largest request body the route handler reads (the Node adapter already stops at 64 KB; Workers/Deno/Bun hand over the raw stream). */
+export const MAX_REQUEST_BYTES = 256 * 1024;
+const REQUEST_TOO_LARGE = Symbol("request too large");
+
+/**
+ * The request body parsed as JSON; null when it is not JSON or breaks off; REQUEST_TOO_LARGE past `max` bytes.
+ * A declared Content-Length over the cap is refused unread, and the stream is cancelled once it passes the cap.
+ */
+async function readRequestJson(request, max = MAX_REQUEST_BYTES) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) return REQUEST_TOO_LARGE;
+  if (!request.body?.getReader) return request.json().catch(() => null);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > max) { await reader.cancel().catch(() => {}); return REQUEST_TOO_LARGE; }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  try { return JSON.parse(new TextDecoder().decode(all)); } catch { return null; }
+}
+
 async function readCapped(res, max) {
   if (!res.body?.getReader) return (await res.text()).slice(0, max);
   const reader = res.body.getReader();
@@ -240,7 +272,8 @@ export function createConjureRoutes({ conjure, secret, prefix = "/api/conjure", 
     try {
       if (request.method === "POST" && url.pathname === prefix) {
         if (!/^application\/json\b/i.test(request.headers.get("content-type") || "")) return reply(415, { error: "send JSON" });
-        const body = await request.json().catch(() => null);
+        const body = await readRequestJson(request);
+        if (body === REQUEST_TOO_LARGE) return reply(413, { error: "request is too large" });
         if (!body || typeof body.text !== "string" || body.text.length > 32000) return reply(400, { error: "text is required" });
         const context = [typeof body.context === "string" ? body.context : "", extraContext || ""].filter(Boolean).join("\n\n").slice(0, 30000);
         const source = typeof body.source === "string" ? body.source.slice(0, 60) : defaultSource;

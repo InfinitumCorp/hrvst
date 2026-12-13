@@ -3,6 +3,8 @@
 export declare const OPENCLAW_CLIENT_VERSION: string;
 export declare const OPENCLAW_NOT_CONNECTED: string;
 export declare const OPENCLAW_NEEDS_TASK: string;
+/** Largest request body the route handler reads; past it the route answers 413. */
+export declare const MAX_REQUEST_BYTES: number;
 
 export declare class OpenClawError extends Error {
   readonly status: number;

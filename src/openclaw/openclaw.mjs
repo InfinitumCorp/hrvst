@@ -86,6 +86,38 @@ function textOf(content) {
 const MAX_REPLY_BYTES = 2_000_000;
 const TIMED_OUT = Symbol("timed out");
 
+/** Largest request body the route handler reads (the Node adapter already stops at 64 KB; Workers/Deno/Bun hand over the raw stream). */
+export const MAX_REQUEST_BYTES = 256 * 1024;
+const REQUEST_TOO_LARGE = Symbol("request too large");
+
+/**
+ * The request body parsed as JSON; null when it is not JSON or breaks off; REQUEST_TOO_LARGE past `max` bytes.
+ * A declared Content-Length over the cap is refused unread, and the stream is cancelled once it passes the cap.
+ */
+async function readRequestJson(request, max = MAX_REQUEST_BYTES) {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > max) return REQUEST_TOO_LARGE;
+  if (!request.body?.getReader) return request.json().catch(() => null);
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > max) { await reader.cancel().catch(() => {}); return REQUEST_TOO_LARGE; }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) { all.set(c, at); at += c.length; }
+  try { return JSON.parse(new TextDecoder().decode(all)); } catch { return null; }
+}
+
 /** The reply parsed as JSON, or null when it is not JSON, is larger than `max` bytes or breaks off. */
 async function readJsonCapped(res, max) {
   if (!res.body?.getReader) return res.json().catch(() => null);
@@ -210,7 +242,8 @@ export function createOpenClawRoutes({ openclaw = null, prefix = "/api/openclaw"
     if (request.method === "GET") return reply(200, { connected: Boolean(claw), agent: claw?.agent ?? null });
     if (request.method !== "POST") return reply(405, { error: "use GET or POST" });
     if (!/^application\/json\b/i.test(request.headers.get("content-type") || "")) return reply(415, { error: "send JSON" });
-    const body = await request.json().catch(() => null);
+    const body = await readRequestJson(request);
+    if (body === REQUEST_TOO_LARGE) return reply(413, { error: "request is too large" });
     if (!body || typeof body.text !== "string" || body.text.length > 32000) return reply(400, { error: "text is required" });
     const m = parseOpenClawMention(body.text);
     if (!m) return reply(200, { mention: false });
