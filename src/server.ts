@@ -25,7 +25,7 @@ import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN
 import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
-import { backupDataFile } from "./backup.ts";
+import { BACKUP_MAX_DAYS, backupDataFile } from "./backup.ts";
 import { dispatchMil } from "./mil/http.ts";
 import { milAsset, MIL_PAGE_CSP } from "./mil/page.ts";
 import { openMilStore } from "./mil/store.ts";
@@ -1383,7 +1383,7 @@ export type StartupCheck = { ok: true; warn?: string } | { ok: false; error: str
  * default 6), keeping the newest HRVST_BACKUP_KEEP (default 28). Off without a folder. Erased data stays
  * in backups until they age out, so hours × keep may cover at most BACKUP_MAX_DAYS.
  */
-export const BACKUP_MAX_DAYS = 30;
+export { BACKUP_MAX_DAYS };
 export function backupSchedule(env: NodeJS.ProcessEnv = process.env): { dir: string; hours: number; keep: number } | null {
   const dir = env.HRVST_BACKUP_DIR?.trim();
   if (!dir) return null;
