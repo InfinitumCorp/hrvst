@@ -1008,8 +1008,7 @@ export function createHrvstServer(
           const days = Number(url.searchParams.get("days") ?? 30);
           if (!Number.isInteger(days) || days < 1 || days > 180) throw new HrvstError("days must be 1 to 180");
           if (id === "dashboard.csv") {
-            res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-dashboard-${days}d.csv"` });
-            return res.end(dashboardCsv(store.usage.dashboard(days)));
+            return csvFile(res, `hrvst-dashboard-${days}d.csv`, dashboardCsv(store.usage.dashboard(days)));
           }
           return json(res, 200, { days, minPeople: DAILY_MIN_PEOPLE, apps: store.usage.dashboard(days) });
         }
@@ -1029,8 +1028,7 @@ export function createHrvstServer(
           store.usage.rollup();
           const daily = store.usage.dailyReport(app, days);
           if (id === "daily.csv") {
-            res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-daily.csv"` });
-            return res.end(dailyCsv(daily.series));
+            return csvFile(res, `hrvst-${app}-daily.csv`, dailyCsv(daily.series));
           }
           return json(res, 200, { app, days, minPeople: DAILY_MIN_PEOPLE, ...daily });
         }
@@ -1067,8 +1065,7 @@ export function createHrvstServer(
           if (reportCache.size > 200) reportCache.delete(reportCache.keys().next().value!);
         }
         if (csv) {
-          res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-${app}-${name}.csv"` });
-          return res.end(reportCsv(report));
+          return csvFile(res, `hrvst-${app}-${name}.csv`, reportCsv(report));
         }
         return json(res, 200, { app, days, report: name, generatedAt: new Date(now).toISOString(), data: report });
       }
@@ -1149,8 +1146,7 @@ export function createHrvstServer(
         if (sub === "export.csv" && req.method === "GET" && !action) {
           const app = checkApp(url.searchParams.get("app"));
           const out = store.usage.exportApp(actor, app);
-          res.writeHead(200, { ...API_HEADERS, "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="hrvst-usage-${app}.csv"` });
-          return res.end(usageEventsCsv(out.events));
+          return csvFile(res, `hrvst-usage-${app}.csv`, usageEventsCsv(out.events));
         }
         if (sub === "package" && req.method === "POST") {
           const body = await readBody(req);

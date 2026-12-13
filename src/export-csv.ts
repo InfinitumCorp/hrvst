@@ -6,13 +6,18 @@ import type { CreditEntry, Delivery } from "./types.ts";
  * observation someone typed cannot execute in the buyer's spreadsheet. A real finite number (a western
  * longitude, a negative temperature) is left as it is: it cannot hold a formula, and an apostrophe would turn
  * it into text the spreadsheet can no longer sort or sum.
+ *
+ * Where the list separator is ";" (Russian and most European locales) a spreadsheet also splits a .csv at
+ * ";", tab and line breaks that are inside our cell, so a formula character right after one of those gets
+ * the apostrophe too.
  */
 export function csvCell(value: unknown): string {
   if (value === undefined || value === null) return "";
   // Numbers (a negative longitude, a count) are written as numbers; only text can carry a formula.
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   let text = typeof value === "string" ? value : String(value);
-  if (!(typeof value === "number" && Number.isFinite(value)) && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (!(typeof value === "number" && Number.isFinite(value)) && /^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
+  text = text.replace(/[;\t\r\n](?=[=+\-@])/g, "$&'");
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
