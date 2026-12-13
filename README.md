@@ -60,6 +60,7 @@ The plans are [HRVST] Free, Pro Contributor (`hrvst_pro`, self-serve) and Buyer 
 The app is in Russian and English. It follows the browser's languages (Russian if any of them is Russian) and has a switch in the header that remembers the choice on that device. Translations live in `src/app/i18n.js`, keyed by the English text; `test/i18n.test.ts` fails if any string the app shows has no Russian version. Messages from the server stay in English.
 
 - `HRVST_CID_CLIENT` (default `hrvst`): HRVST's client id at the issuer. **HRVST must be registered as a client** (with its production origin) in the issuer's client list before sign-in works.
+- `HRVST_RATE_AUTH_FAILS` (default 30, `0` off): failed sign-ins allowed per client per minute. IPv4 is counted per address, IPv6 per /64. Behind a reverse proxy set `HRVST_TRUST_PROXY=1`, or every client shares the proxy's budget.
 - `CID_ISSUER` (default `https://id.cumuluscloud.app`): used by both the page and the server's token check. Point it at a mirror that loads in Russia for a Russian deployment.
 
 The page loads only its own files (`src/app/`) under `script-src 'self'; style-src 'self'; connect-src 'self'`, builds every element with `textContent`, and keeps the token in the tab's `sessionStorage`. No analytics: HRVST is excluded from Amplitude.

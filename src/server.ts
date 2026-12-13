@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import { isIPv6 } from "node:net";
 import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, textFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
 import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
@@ -142,25 +143,53 @@ export function envInt(env: NodeJS.ProcessEnv, name: string, fallback: number, m
 }
 
 /**
- * Failed sign-ins per client address per minute. Each unknown token is a question to the Cumulus ID
- * issuer, so a client that keeps sending bad tokens is told to wait instead of HRVST asking on its behalf.
- * HRVST_RATE_AUTH_FAILS overrides the default of 30; 0 turns it off.
+ * The key one client's failed sign-ins are counted under. A single IPv6 subscriber usually holds a whole
+ * /64 and can use a new address for every request, so IPv6 is counted per /64. IPv4 (also when written
+ * as an IPv6-mapped address) and anything that is not an address is kept whole.
+ */
+export function authBucket(address: string): string {
+  const bare = address.split("%")[0]!;
+  if (!isIPv6(bare)) return address;
+  // The URL parser gives one canonical spelling (lower case, "::" for the zeros, no dotted tail).
+  const [head = "", tail] = new URL(`http://[${bare}]`).hostname.slice(1, -1).split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = tail === undefined ? left : [...left, ...Array<string>(8 - left.length - right.length).fill("0"), ...right];
+  if (groups.slice(0, 5).every((g) => g === "0") && groups[5] === "ffff") {
+    return groups.slice(6).map((g) => parseInt(g, 16)).flatMap((n) => [n >> 8, n & 255]).join(".");
+  }
+  return `${groups.slice(0, 4).join(":")}::/64`;
+}
+
+/**
+ * Failed sign-ins per client (see authBucket) per minute. Each unknown token is a question to the Cumulus
+ * ID issuer, so a client that keeps sending bad tokens is told to wait instead of HRVST asking on its
+ * behalf. HRVST_RATE_AUTH_FAILS overrides the default of 30; 0 turns it off.
  */
 export function createAuthFailureGuard(limit = 30, now = () => Date.now()) {
   const windows = new Map<string, { start: number; fails: number }>();
-  const current = (key: string) => {
-    const t = now();
-    let w = windows.get(key);
-    if (!w || t - w.start >= 60_000) {
-      w = { start: t, fails: 0 };
-      windows.set(key, w);
-      if (windows.size > 50_000) for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
-    }
-    return w;
-  };
+  // As in the rate limiter: past 50,000 clients, expired windows are swept at most every 10 s.
+  let lastSweep = -Infinity;
   return {
-    blocked: (key: string) => limit > 0 && current(key).fails >= limit,
-    fail: (key: string) => void current(key).fails++,
+    // Only a failure opens a window: asking about a client that has not failed keeps nothing in memory.
+    blocked(address: string): boolean {
+      const w = windows.get(authBucket(address));
+      return limit > 0 && w !== undefined && now() - w.start < 60_000 && w.fails >= limit;
+    },
+    fail(address: string): void {
+      const key = authBucket(address);
+      const t = now();
+      let w = windows.get(key);
+      if (!w || t - w.start >= 60_000) {
+        w = { start: t, fails: 0 };
+        windows.set(key, w);
+        if (windows.size > 50_000 && t - lastSweep >= 10_000) {
+          lastSweep = t;
+          for (const [k, v] of windows) if (t - v.start >= 60_000) windows.delete(k);
+        }
+      }
+      w.fails++;
+    },
   };
 }
 
