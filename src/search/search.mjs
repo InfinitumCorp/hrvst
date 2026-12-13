@@ -216,8 +216,13 @@ export function createPublicOnlyFetch({ lookup: lookupImpl, allow = (ip) => !pri
       });
     };
     const headers = { ...(init.headers ?? {}), "accept-encoding": "identity" };
+    /*
+     * agent: false gives each request its own plain agent, never the global one. With NODE_USE_ENV_PROXY
+     * (or --use-env-proxy) the global agent sends requests to HTTP(S)_PROXY, which resolves the name itself:
+     * the pinned `lookup` above would never run and a private address would be fetched through the proxy.
+     */
     return await new Promise((done, fail) => {
-      const req = (u.protocol === "https:" ? https : http).request(u, { method: init.method ?? "GET", headers, signal: init.signal, lookup }, (res) => {
+      const req = (u.protocol === "https:" ? https : http).request(u, { method: init.method ?? "GET", headers, signal: init.signal, lookup, agent: false }, (res) => {
         try {
           const out = new Headers();
           for (const [k, v] of Object.entries(res.headers)) {
