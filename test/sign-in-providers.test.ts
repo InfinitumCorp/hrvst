@@ -111,6 +111,30 @@ test("answers are cached, and an issuer that is not https is never asked", async
   assert.equal(none.length, 0);
 });
 
+test("calls made while the issuer is still answering share one question", async () => {
+  const issuer = `https://providers-h-${Date.now()}.example.test`;
+  let calls = 0;
+  let answer!: (res: Response) => void;
+  const slow = () => {
+    calls++;
+    return new Promise<Response>((resolve) => (answer = resolve));
+  };
+  const all = Array.from({ length: 20 }, () => signInProviders(issuer, slow));
+  assert.equal(calls, 1);
+  answer(new Response(JSON.stringify([{ id: "apple" }])));
+  for (const got of await Promise.all(all)) assert.deepEqual(got, ["apple"]);
+  assert.deepEqual(await signInProviders(issuer, slow), ["apple"]);
+  assert.equal(calls, 1);
+});
+
+test("an error reply from the issuer is discarded unread", async () => {
+  const issuer = `https://providers-i-${Date.now()}.example.test`;
+  let cancelled = false;
+  const body = new ReadableStream({ cancel: () => void (cancelled = true) });
+  assert.deepEqual(await signInProviders(issuer, async () => new Response(body, { status: 502 })), []);
+  assert.equal(cancelled, true);
+});
+
 test("the sign-in note in the page and script names providers only through the filtered answer", () => {
   const html = readFileSync(join(ROOT, "src/app/index.html"), "utf8");
   assert.doesNotMatch(html, /Google or Apple account/, "the page must not name providers before the answer arrives");

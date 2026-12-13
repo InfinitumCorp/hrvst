@@ -188,11 +188,13 @@ export type SignInProvider = (typeof SIGN_IN_PROVIDERS)[number];
 const PROVIDERS_MS = 5 * 60_000;
 const PROVIDERS_FAIL_MS = 30_000;
 const providersCache = new Map<string, { value: SignInProvider[]; until: number }>();
+const providersPending = new Map<string, Promise<SignInProvider[]>>();
 
 /**
  * The providers the issuer offers right now, restricted to SIGN_IN_PROVIDERS. Asked from
  * `<issuer origin>/api/auth/providers`; any failure answers "none" (the screen then names no provider).
- * Cached for a few minutes, so the sign-in page costs the issuer almost nothing.
+ * Cached for a few minutes, and calls made while the issuer is being asked share that one question, so the
+ * sign-in page (public, no token) costs the issuer almost nothing however many people load it at once.
  */
 export async function signInProviders(issuer = process.env.CID_ISSUER || DEFAULT_ISSUER, fetchImpl: Fetch = fetch): Promise<SignInProvider[]> {
   let origin: string;
@@ -203,6 +205,15 @@ export async function signInProviders(issuer = process.env.CID_ISSUER || DEFAULT
   }
   const hit = providersCache.get(origin);
   if (hit && hit.until > Date.now()) return hit.value;
+  let asked = providersPending.get(origin);
+  if (!asked) {
+    asked = askProviders(origin, fetchImpl).finally(() => providersPending.delete(origin));
+    providersPending.set(origin, asked);
+  }
+  return asked;
+}
+
+async function askProviders(origin: string, fetchImpl: Fetch): Promise<SignInProvider[]> {
   let value: SignInProvider[] = [];
   let ttl = PROVIDERS_FAIL_MS;
   try {
@@ -214,6 +225,8 @@ export async function signInProviders(issuer = process.env.CID_ISSUER || DEFAULT
       const ids = Array.isArray(list) ? list.map((p) => (p && typeof p === "object" ? (p as { id?: unknown }).id : undefined)) : [];
       value = SIGN_IN_PROVIDERS.filter((id) => ids.includes(id));
       ttl = PROVIDERS_MS;
+    } else {
+      await res.body?.cancel().catch(() => {});
     }
   } catch {
     value = [];
