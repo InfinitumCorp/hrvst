@@ -143,6 +143,9 @@ export function createRevenueClient(base = process.env.REVENUE_URL || DEFAULT_RE
           ...(body ? { "content-type": "application/json" } : {}),
         },
         ...(body ? { body: JSON.stringify(body) } : {}),
+        // Never follow a redirect: the call carries the person's token, and a Worker (or something in front of it)
+        // answering 3xx must not be able to point this server at another address. A 3xx is answered below as a 502.
+        redirect: "manual",
         signal: AbortSignal.timeout(15_000),
       });
     } catch {

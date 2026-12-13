@@ -96,6 +96,9 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
     try {
       res = await fetchImpl(`${base}/api/id/userinfo`, {
         headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+        // Never follow a redirect: the call carries the person's token, and an issuer address that answers 3xx
+        // (a mirror set up wrong, a captive portal, a hijacked host) must not steer this server elsewhere.
+        redirect: "manual",
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
@@ -108,7 +111,8 @@ export function createCidVerifier(issuer = process.env.CID_ISSUER || DEFAULT_ISS
       // an issuer outage (5xx, busy) is not, so people get back in as soon as it recovers.
       if (res.status === 401 || res.status === 403) remember(token, null, REJECT_MS);
       // A 404/405 means the address has no userinfo endpoint (a mirror set up wrong, a proxy page), not that the token is bad.
-      if (res.status >= 500 || res.status === 404 || res.status === 405 || res.status === 408 || res.status === 429) throw new CidUnavailableError();
+      // A redirect is likewise the address's problem, not the token's.
+      if ((res.status >= 300 && res.status < 400) || res.status >= 500 || res.status === 404 || res.status === 405 || res.status === 408 || res.status === 429) throw new CidUnavailableError();
       return null;
     }
     let body: (Partial<CidProfile> & { email_verified?: unknown }) | null;
