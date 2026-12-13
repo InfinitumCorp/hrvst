@@ -424,6 +424,10 @@ Proof of perspective is a SHA-256 chain over owner, capture time, raw digest, an
 
 This is the civilian product. It does not sell observations from restricted places, and it does not task military systems.
 
+## MIL edition
+
+Set `HRVST_EDITION=mil` for the military edition: soldier field observations that feed ARGUS and ODIN. It is a separate log (`HRVST_MIL_DATA_FILE`), not the commercial board. A report stays held until it is released. Released reports leave as an ARGUS observation batch (JSON, JSONL, and CSV) and as an ODIN batch and Cursor-on-Target events. The callsign and the Cumulus ID stay in the log; the feed's sensor name is `HRVST-SOLDIER`. Nothing on this path is listed, licensed, or paid. The edition does not task military systems and does not model weapons release. Billing is off. Usage collection is unchanged. The field page is `GET /mil`. See [docs/mil.md](docs/mil.md). Unset, the routes are not found and this product stays the civilian one.
+
 ## Google free AI models
 
 Search answers (`/v1/search`) use Google's Gemini API free tier first when `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) is set on the server. The key is a Google AI Studio key on the theinfinitumcorp@gmail.com project; it never goes to a client. The model is chosen automatically ("auto/best") from Google's model list, cached about 6 hours. On 429, 403, 404, 5xx or timeout the next ranked Google model is tried, then the existing `AI_BASE_URL` / OmniRoute chain. `GEMINI_SMART_MODEL`, `GEMINI_FAST_MODEL` and `GEMINI_MODELS_JSON` override the choice. Code: `src/ai/google.mjs`.

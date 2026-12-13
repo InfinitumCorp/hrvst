@@ -1,5 +1,9 @@
 # HRVST release notes
 
+## MIL edition (13 Dec 2026)
+
+Soldier field observations, off unless `HRVST_EDITION=mil`. Reports stay in their own file until released, then feed ARGUS (JSON, JSONL, CSV) and ODIN, plus Cursor-on-Target events. Callsigns do not leave on the feed. Reports are never sold, and the edition does not task military systems. The commercial marketplace and usage collection are unchanged when the edition is unset. Billing is off on the MIL edition. Tests: `test/mil.test.ts`. See `docs/mil.md`.
+
 ## 0.2.0 (release candidate, 3 Dec 2026)
 
 Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merges and deploys.
