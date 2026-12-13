@@ -555,6 +555,14 @@ function threadFilter(value: string | null): Pick<MarketFilter, "thread"> {
   return { thread: value };
 }
 
+/**
+ * A placeClass or category as typed into a spreadsheet: "Public Building" means public_building.
+ * Anything that is not text is left alone, to be refused as before.
+ */
+function importToken(value: unknown): unknown {
+  return typeof value === "string" ? value.trim().toLowerCase().replace(/[\s-]+/g, "_") : value;
+}
+
 function place(value: unknown): PlaceClass {
   if (typeof value !== "string" || !PLACES.has(value as PlaceClass)) throw new HrvstError("invalid placeClass");
   return value as PlaceClass;
@@ -959,9 +967,9 @@ export function createHrvstServer(
             return {
               note: text(r, "note"),
               placeLabel: text(r, "placeLabel"),
-              placeClass: place(r.placeClass ?? "street"),
+              placeClass: place(importToken(r.placeClass) || "street"),
               mediaKind: "note" as const,
-              ...captureDetails({ ...r, tags }),
+              ...captureDetails({ ...r, category: importToken(r.category), tags }),
             };
           } catch (error) {
             if (error instanceof HrvstError) return { error: error.message };

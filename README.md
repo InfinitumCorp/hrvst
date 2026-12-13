@@ -212,7 +212,7 @@ A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped 
 ## Bulk import
 
 `POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
-- `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
+- `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently. `placeClass` and `category` values ignore case too, and a space or hyphen stands for `_` ("Public Building" is `public_building`).
 - `rows`: an array of objects with the same fields.
 
 The request body may be up to 600,000 bytes, so that a file within the web app's 190,000 characters fits in any alphabet; beyond that the reply is `413`.

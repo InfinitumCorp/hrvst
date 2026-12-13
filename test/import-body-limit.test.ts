@@ -57,3 +57,30 @@ test("over HTTP: a trailing or doubled comma in a tag list is not counted as a t
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+// Excel capitalises the first letter of a cell, and people write "Private residence" with a space.
+test("over HTTP: an import reads placeClass and category whatever their case", async () => {
+  const server = createHrvstServer("svc");
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (body: unknown) =>
+    fetch(`${base}/v1/captures/import`, {
+      method: "POST",
+      headers: { authorization: "Bearer svc", "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  try {
+    const csv = "note,placeClass,category\nbroken step,Street,Hazard\nnew price,Public Building,PRICE\nquiet yard,private-residence,\nodd one,Moon,Hazard";
+    const res = await post({ owner: "anna", csv, refine: true });
+    assert.equal(res.status, 201);
+    const out = (await res.json()) as { imported: number; excluded: number; errors: { row: number; error: string }[] };
+    // The private residence is still treated as one: it stays out of the packets.
+    assert.deepEqual([out.imported, out.excluded, out.errors], [3, 1, [{ row: 4, error: "invalid placeClass" }]]);
+
+    const rows = await post({ owner: "boris", rows: [{ note: "blank values", placeClass: " ", category: " " }] });
+    const got = (await rows.json()) as { imported: number; errors: unknown[] };
+    assert.deepEqual([got.imported, got.errors], [1, []]);
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
