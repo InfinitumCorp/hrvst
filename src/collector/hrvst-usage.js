@@ -63,6 +63,41 @@
   }
 
   /** The wait after `failures` failures in a row (1 = the first failure). `random` returns 0 to 1. */
+  /** Largest HRVST reply read (consent record, experiment variant): these are a few hundred bytes. */
+  const MAX_REPLY_BYTES = 64 * 1024;
+  function cancelBody(res) {
+    try { res.body?.cancel().catch(() => {}); } catch { /* already read or locked */ }
+  }
+  /**
+   * Reads a JSON reply of at most `max` bytes. A Content-Length over the cap is refused unread, and the
+   * stream is cancelled as soon as it passes the cap, so a broken or hostile server cannot make the page
+   * buffer an unbounded body. Engines without readable streams (or without TextDecoder) use res.json().
+   */
+  async function readReply(res, max = MAX_REPLY_BYTES) {
+    const declared = Number(res.headers?.get?.("content-length"));
+    if (Number.isFinite(declared) && declared > max) {
+      cancelBody(res);
+      throw new Error("HRVST reply too large");
+    }
+    const reader = typeof TextDecoder === "function" ? res.body?.getReader?.() : undefined;
+    if (!reader) return res.json();
+    const decoder = new TextDecoder();
+    let text = "";
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        try { reader.cancel().catch(() => {}); } catch { /* already closed */ }
+        throw new Error("HRVST reply too large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return JSON.parse(text);
+  }
+
   function retryDelay(failures, random = Math.random) {
     const doublings = Math.min(Math.max(0, failures - 1), 20);
     const base = Math.min(RETRY_MS * 2 ** doublings, RETRY_MAX_MS);
@@ -205,12 +240,17 @@
       });
       if (!res.ok) {
         // Free the connection now rather than at garbage collection; the reply text is not used.
-        try { res.body?.cancel().catch(() => {}); } catch { /* already read or locked */ }
+        cancelBody(res);
         const err = new Error(`HRVST ${res.status}`);
         err.status = res.status;
         throw err;
       }
-      return res.json();
+      // An accepted batch is done: its reply is not used, so an odd reply cannot make the batch be sent twice.
+      if (path === "/events") {
+        cancelBody(res);
+        return null;
+      }
+      return readReply(res);
     }
 
     /** Failed sends in a row, and the time before which a send is not tried again. */
@@ -486,5 +526,5 @@
     return { track, enable, clear, isEnabled: () => !!token(), screen, search, searchClick, feature, exposure, convert, assign, error, timing, campaign };
   }
 
-  window.HRVSTUsage = { init, retryDelay };
+  window.HRVSTUsage = { init, retryDelay, readReply, MAX_REPLY_BYTES };
 })();
