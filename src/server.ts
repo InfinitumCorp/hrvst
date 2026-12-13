@@ -270,6 +270,9 @@ export function requestUrl(target: string | undefined): URL | null {
   }
 }
 
+/** The web app takes an import of up to 190,000 characters; in UTF-8 one can be three bytes. */
+const IMPORT_BODY_LIMIT = 600_000;
+
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -938,7 +941,7 @@ export function createHrvstServer(
       // Many captures at once: { csv } (a header line, then one capture per line) or { rows: [...] }.
       // No areas here; an import is notes typed or exported elsewhere, not a position.
       if (resource === "captures" && id === "import" && !action && req.method === "POST") {
-        const body = await readBody(req);
+        const body = await readBody(req, IMPORT_BODY_LIMIT);
         const owner = ownerFor(who, body.owner);
         if (!owner) throw new HrvstError("owner is required");
         let rows: unknown[];

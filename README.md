@@ -215,6 +215,8 @@ A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped 
 - `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
 - `rows`: an array of objects with the same fields.
 
+The request body may be up to 600,000 bytes, so that a file within the web app's 190,000 characters fits in any alphabet; beyond that the reply is `413`.
+
 How it behaves:
 - **Each row stands alone.** Good rows go in. Bad rows come back as `errors`, each with its row number (counting from 1, the first data row) and the reason.
 - **No double counting.** A row whose note and place match a capture the person already has is skipped and listed under `duplicates`, so importing the same file twice adds nothing.
