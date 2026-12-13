@@ -14,8 +14,8 @@ import { purchasesCsv, statementCsv, toCsv, usageEventsCsv } from "./export-csv.
 const PHOTO_BODY_LIMIT = Math.ceil((PHOTO_MAX_BYTES * 4) / 3) + 10_000;
 import { conjureRoutesFromEnv, toWebRequest, sendWebResponse } from "./conjure/conjure.mjs";
 import { openClawRoutesFromEnv } from "./openclaw/openclaw.mjs";
-import { searchRoutesFromEnv, chatFromEnv } from "./search/search.mjs";
-import { aiChain } from "./ai/providers.mjs";
+import { searchRoutesFromEnv } from "./search/search.mjs";
+import { conjureClient, noRedirectFetch, searchAnswerChat } from "./keyed-fetch.ts";
 import { CidUnavailableError, adminAddresses, isAdmin, type Admins, checkSecureBase, createCidVerifier, signInProviders, type CidProfile, type CidVerifier } from "./cid.ts";
 import { checkUsageEndpoint, createWebApp } from "./web-app.ts";
 import { checkApp, checkBatch, COHORT_MIN_PEOPLE, USAGE_APP_DAILY_EVENTS, USAGE_BATCH, USAGE_EVENTS_PER_PERSON, USAGE_PERSON_EVENTS_PER_MINUTE, USAGE_RETENTION_DAYS } from "./usage.ts";
@@ -567,14 +567,16 @@ export function createHrvstServer(
   // Forever admins, from env only (INFINITUM_ADMIN_EMAILS, HRVST_ADMINS); none when unset.
   const admins = adminAddresses(options?.env ?? process.env);
   // @conjure: POST /v1/conjure { text, context?, source? } and GET /v1/conjure/<ticket>, as ?owner=<CID>.
-  const conjure = conjureRoutesFromEnv(process.env, { prefix: "/v1/conjure", source: "hrvst" });
+  // `conjure` replaces the client the helper would build (its synced types don't list it): ours refuses redirects.
+  const conjureOptions = { prefix: "/v1/conjure", source: "hrvst", conjure: conjureClient(process.env) };
+  const conjure = conjureRoutesFromEnv(process.env, conjureOptions);
   // @scalvs / @scalus: POST /v1/openclaw { text, context? } asks the SCALVS agent (OpenClaw), as ?owner=<CID>.
   // Off until OPENCLAW_GATEWAY_URL and OPENCLAW_GATEWAY_TOKEN are set.
-  const openclaw = openClawRoutesFromEnv(process.env, { prefix: "/v1/openclaw", product: "hrvst" });
+  const openclaw = openClawRoutesFromEnv(process.env, { prefix: "/v1/openclaw", product: "hrvst", fetch: noRedirectFetch });
   // @search: POST /v1/search { query } or { text: "@search ..." } — Infinitum Search, a web answer with
   // numbered sources, as ?owner=<CID>. Only the typed question goes out. Off until a search engine is set.
   // Answers go to Google's free Gemini tier first when GEMINI_API_KEY is set, then the existing AI_BASE_URL / OmniRoute.
-  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search", chat: aiChain(process.env, [chatFromEnv(process.env)]) });
+  const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search", chat: searchAnswerChat(process.env) });
   const stats: ServerStats = { startedAt: Date.now(), requests: 0, byStatus: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 }, rateLimited: 0, saves: 0, lastSaveMs: 0, maxSaveMs: 0 };
   const accessLog = options?.accessLog ?? null;
   // Each reply waits until its change is on disk; changes made meanwhile share one save.
