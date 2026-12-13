@@ -133,3 +133,19 @@ test("backups sort same-second counters as numbers, and cannot keep erased data 
   assert.deepEqual(listBackups(join(dir, "b")), ["hrvst-20261202T100000Z-9", "hrvst-20261202T100000Z-10", "hrvst-20261202T100000Z-11"]);
   assert.throws(() => backupSchedule({ HRVST_BACKUP_DIR: "/b", HRVST_BACKUP_HOURS: "24", HRVST_BACKUP_KEEP: "31" }), /at most 720/);
 }));
+
+test("no backup older than 30 days survives the next one, even within the keep count", () => withDir((dir) => {
+  const file = join(dir, "hrvst.json");
+  sample(file);
+  const backups = join(dir, "b");
+  const take = (at: string) => backupDataFile(file, backups, 28, new Date(at));
+  take("2026-10-01T00:00:00Z");
+  take("2026-10-31T00:00:00Z");
+  // Exactly 30 days later the first is still within the limit.
+  assert.deepEqual(listBackups(backups), ["hrvst-20261001T000000Z", "hrvst-20261031T000000Z"]);
+  take("2026-10-31T00:00:01Z");
+  assert.deepEqual(listBackups(backups), ["hrvst-20261031T000000Z", "hrvst-20261031T000001Z"]);
+  // After a long stop only the new one is left.
+  take("2027-03-01T12:00:00Z");
+  assert.deepEqual(listBackups(backups), ["hrvst-20270301T120000Z"]);
+}));

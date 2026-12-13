@@ -5,7 +5,8 @@
  * plus `<name>.photos/`. Restoring is copying that folder's contents back (or pointing
  * `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked
  * where the disk allows it and copied otherwise. A backup is built under a `.partial` name and renamed
- * when complete, so an interrupted one never looks finished; the oldest beyond `keep` are removed.
+ * when complete, so an interrupted one never looks finished; the oldest beyond `keep` are removed, and so
+ * is any older than BACKUP_MAX_DAYS, however few there are.
  *
  * Saves are synchronous, so a backup taken from the event loop always sees a data file and photo
  * folder that belong together.
@@ -15,6 +16,8 @@ import { basename, join } from "node:path";
 import { HrvstBackend, photoDir, type StoredState } from "./domain.ts";
 
 export const BACKUP_PREFIX = "hrvst-";
+/** Erased data stays in backups until they are removed, so no backup is kept longer than this. */
+export const BACKUP_MAX_DAYS = 30;
 const STAMP = /^hrvst-\d{8}T\d{6}Z(-\d+)?$/;
 
 function stamp(now: Date): string {
@@ -36,8 +39,15 @@ export function listBackups(dir: string): string[] {
   });
 }
 
+/** When a backup was taken, in ms, read from its folder name. */
+function takenAt(name: string): number {
+  const [, y, mo, d, h, mi, s] = /^hrvst-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z/.exec(name)!;
+  return Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s));
+}
+
 /**
- * Copy `file` and its photos into a new folder under `dir`, then keep only the newest `keep` backups.
+ * Copy `file` and its photos into a new folder under `dir`, then keep only the newest `keep` backups,
+ * none of them older than BACKUP_MAX_DAYS.
  * Returns the new backup's folder, or null when there is no data file yet.
  */
 export function backupDataFile(file: string, dir: string, keep: number, now = new Date()): string | null {
@@ -74,7 +84,13 @@ export function backupDataFile(file: string, dir: string, keep: number, now = ne
   const done = join(dir, name);
   renameSync(part, done);
   const all = listBackups(dir);
-  for (const old of all.slice(0, Math.max(0, all.length - keep))) rmSync(join(dir, old), { recursive: true, force: true });
+  // Count alone is not enough: after a long stop, or with a changed schedule, the newest `keep` can
+  // include copies far older than the limit. The backup just made is never one of those removed.
+  const extra = all.length - keep;
+  const cutoff = now.getTime() - BACKUP_MAX_DAYS * 86_400_000;
+  for (const [i, old] of all.entries()) {
+    if (old !== name && (i < extra || takenAt(old) < cutoff)) rmSync(join(dir, old), { recursive: true, force: true });
+  }
   return done;
 }
 
