@@ -1,0 +1,46 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { AddressInfo } from "node:net";
+import { createCidVerifier } from "../src/cid.ts";
+import { csvCell } from "../src/export-csv.ts";
+import { createHrvstServer } from "../src/server.ts";
+
+// Spreadsheet programs in many locales (Russian among them) split a .csv on ";" rather than ",".
+
+test("text that a semicolon or tab split would turn into a formula is defused", () => {
+  assert.equal(csvCell("queue;=HYPERLINK(1)"), "queue;'=HYPERLINK(1)");
+  assert.equal(csvCell("a\t@SUM(A1);+1;-2"), "a\t'@SUM(A1);'+1;'-2");
+  // A line break inside a quoted cell ends the row there too, because the quote is not at a field start.
+  assert.equal(csvCell("note\r\n=1+1"), "\"note\r\n'=1+1\"");
+  assert.equal(csvCell("\n=1+1"), "\"'\n'=1+1\"");
+});
+
+test("ordinary punctuation is left as typed", () => {
+  assert.equal(csvCell("milk; bread - 2"), "milk; bread - 2");
+  assert.equal(csvCell("a=b, c+d"), '"a=b, c+d"');
+});
+
+test("over HTTP: every usage spreadsheet starts with a byte-order mark, so Cyrillic reads as UTF-8", async () => {
+  const verify = createCidVerifier("https://id.example", async () =>
+    new Response(JSON.stringify({ cid: "cid:csv", username: "csv" }), { status: 200 }));
+  const server = createHrvstServer("svc", verify);
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    for (const [path, token] of [
+      ["/v1/harvest/dashboard.csv", "svc"],
+      ["/v1/harvest/daily.csv?app=veil", "svc"],
+      ["/v1/harvest/overview.csv?app=veil", "svc"],
+      ["/v1/usage/export.csv?app=veil", "person"],
+    ] as const) {
+      const res = await fetch(`${base}${path}`, { headers: { authorization: `Bearer ${token}` } });
+      assert.equal(res.status, 200, path);
+      assert.match(res.headers.get("content-type") ?? "", /^text\/csv/, path);
+      assert.match(res.headers.get("content-disposition") ?? "", /^attachment; filename="hrvst-[\w-]+\.csv"$/, path);
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf], path);
+    }
+  } finally {
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
