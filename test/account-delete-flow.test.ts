@@ -20,7 +20,7 @@ function harness(erase: () => Promise<unknown>, typed = "delete") {
   const stored = new Map<string, string>();
   const log: string[] = [];
   const make = new Function(
-    "$", "prompt", "api", "usage", "writeQueue", "writeTemplates", "t", "window", "sessionStorage",
+    "$", "prompt", "api", "usage", "writeQueue", "writeTemplates", "forgetSeen", "t", "window", "sessionStorage",
     `${HELPERS}\n${HANDLER}`,
   );
   make(
@@ -28,6 +28,7 @@ function harness(erase: () => Promise<unknown>, typed = "delete") {
     async (path: string) => { log.push(path); return erase(); },
     { clear: () => log.push("usage cleared") },
     () => log.push("queue cleared"), () => log.push("templates cleared"),
+    () => log.push("seen mark removed"),
     (s: string) => s,
     { CumulusID: { signOut: () => log.push("signed out") } },
     { setItem: (k: string, v: string) => void stored.set(k, v) },
@@ -42,7 +43,7 @@ function harness(erase: () => Promise<unknown>, typed = "delete") {
 test("a successful deletion erases, signs out and confirms, with no error shown", async () => {
   const app = harness(async () => ({}));
   await app.press();
-  assert.deepEqual(app.log, ["/v1/me/erase", "usage cleared", "queue cleared", "templates cleared", "signed out"]);
+  assert.deepEqual(app.log, ["/v1/me/erase", "usage cleared", "queue cleared", "templates cleared", "seen mark removed", "signed out"]);
   assert.equal(app.$("deleted-note").hidden, false);
   assert.match(app.$("deleted-note").textContent, /^Your HRVST data is erased and you are signed out\./);
   assert.doesNotMatch(app.$("status").className, /error/);
@@ -70,4 +71,19 @@ test("the note sits in the signed-out panel and the next load shows it once", ()
   const panel = html.slice(html.indexOf('<section id="signed-out"'), html.indexOf('<div id="signed-in"'));
   assert.match(panel, /id="deleted-note" class="status" role="status" hidden/);
   assert.match(APP, /sessionStorage\.getItem\(DELETED_KEY\)\) \{\n\s+sessionStorage\.removeItem\(DELETED_KEY\);\n\s+showDeletedNote\(\);/);
+});
+
+test("the activity 'seen' mark, stored under the Cumulus ID, is removed from the device", () => {
+  const source = between("  const seenKey = ", "  function renderActivity");
+  const stored = new Map([["hrvst:seen:cid:ada", "2026-01-01"], ["hrvst:seen:cid:bo", "2026-01-02"]]);
+  const storage = { getItem: (k: string) => stored.get(k) ?? null, removeItem: (k: string) => void stored.delete(k) };
+  new Function("me", "localStorage", `${source}\nforgetSeen();`)("cid:ada", storage);
+  assert.deepEqual([...stored.keys()], ["hrvst:seen:cid:bo"], "only this person's mark goes");
+  const blocked = { removeItem: () => { throw new Error("blocked"); } };
+  assert.doesNotThrow(() => new Function("me", "localStorage", `${source}\nforgetSeen();`)("cid:ada", blocked));
+});
+
+test("Erase my data removes it too", () => {
+  const handler = between('    $("erase").addEventListener', "    // STORE-LAUNCH-RULES");
+  assert.match(handler, /writeTemplates\(\[\]\);\n\s+forgetSeen\(\);/);
 });

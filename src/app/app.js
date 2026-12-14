@@ -954,6 +954,8 @@
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
+  /** After an erase or account deletion nothing on the device is kept under the person's Cumulus ID. */
+  const forgetSeen = () => { try { localStorage.removeItem(seenKey()); } catch { /* storage blocked: nothing was kept */ } };
 
   function renderActivity() {
     const items = board.activity || [];
@@ -1575,6 +1577,7 @@
         if (usage) usage.clear();
         writeQueue([]);
         writeTemplates([]);
+        forgetSeen();
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });
       });
     });
@@ -1599,6 +1602,7 @@
       if (usage) usage.clear();
       writeQueue([]);
       writeTemplates([]);
+      forgetSeen();
       // Signing out goes to the Cumulus ID service and back, so the next load of this tab says what happened.
       try { sessionStorage.setItem(DELETED_KEY, "1"); } catch { /* storage blocked: said on this page only */ }
       try {
