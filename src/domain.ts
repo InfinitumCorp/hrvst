@@ -219,7 +219,7 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
     // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
-    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|chat\.whatsapp\.com|max\.ru\/(?:u|join)|vk\.com|vk\.me|vk\.ru|ok\.ru|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     // Infinitum's own @mentions (@conjure, @search, @scalvs...) name a product, not a person, and stay.
@@ -228,13 +228,17 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
-    [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    [/(?<!\d)\d(?:[ ‐-―−-]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    // The same typed with dots, only as four groups of four, so coordinates and IP addresses are not taken.
+    [/(?<!\d|\d\.)\d{4}\.\d{4}\.\d{4}\.\d{4}(?!\.?\d)/g, "[card]", "card", luhn],
     // Russian SNILS (pension number), written 123-456-789 01.
     [/(?<!\d)\d{3}-\d{3}-\d{3}[ -]\d{2}(?!\d)/g, "[id]", "national-id"],
     // Russian INN (taxpayer number): 10 or 12 digits whose check digits hold. Before phones.
     [/(?<!\d)(?:\d{12}|\d{10})(?!\d)/g, "[id]", "national-id", innValid],
     // Russian passport: series and number, 45 12 345678 or 4512 345678.
     [/(?<![\d+])(?:\d{2} \d{2}|\d{4}) \d{6}(?!\d)/g, "[id]", "national-id"],
+    // Russian numbers typed with dots (8.912.345.67.89), grouped exactly, so a decimal is not taken for one.
+    [/(?<!\d|\d\.)(?:\+7|8)\.\d{3}\.\d{3}\.(?:\d{2}\.\d{2}|\d{4})(?!\.?\d)/g, "[phone]", "phone"],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
     [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],

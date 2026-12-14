@@ -116,3 +116,23 @@ test("profile links on regional and mobile addresses are removed", () => {
     assert.equal(privacyFilter(`Пишите ${link} вечером.`).text, "Пишите [handle] вечером.", link);
   }
 });
+
+test("phone and card numbers typed with dots, and card numbers with long dashes, are removed", () => {
+  for (const phone of ["8.912.345.67.89", "+7.912.345.67.89", "8.912.345.6789"]) {
+    assert.equal(privacyFilter(`Phone ${phone}.`).text, "Phone [phone].", phone);
+  }
+  for (const card of ["4111.1111.1111.1111", "4111–1111–1111–1111"]) {
+    assert.equal(privacyFilter(`Card ${card}.`).text, "Card [card].", card);
+  }
+  // Coordinates, addresses, versions and dates keep their numbers.
+  for (const plain of ["Point 59.9343, 30.3351", "Router 192.168.100.200", "Build 8.100.200.300", "Seen 08.12.2026 8.30", "Lot 1234.5678.9012.3456"]) {
+    assert.equal(privacyFilter(plain).text, plain, plain);
+  }
+});
+
+test("group invites, ok.ru pages and MAX profile links are removed", () => {
+  for (const link of ["chat.whatsapp.com/AbCd1234EfGh", "https://ok.ru/ivan.petrov", "ok.ru/profile/123456789", "https://max.ru/u/abc123", "max.ru/join/AbC_12"]) {
+    assert.equal(privacyFilter(`Write ${link}`).text, "Write [handle]", link);
+  }
+  for (const plain of ["ok.ru is slow today", "max.ru opened"]) assert.equal(privacyFilter(plain).text, plain, plain);
+});
