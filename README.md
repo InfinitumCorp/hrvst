@@ -77,7 +77,7 @@ A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: a
 
 - **Delete a packet** (`decide` with `delete`): the capture's note and place and the packet's observation, place and tags are wiped (also where an activity line repeats the place), a fault signal still waiting for Architect is dropped and the text of one already sent is blanked; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
 - **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON.
-- **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets and your app usage data, cancels the missions you posted that are open, claimed or awaiting your decision (reward refunded, the contributor told), stops your repeating missions, and gives back missions you claimed. Licences already sold, your credit balance and the ledger stay.
+- **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets and your app usage data, cancels the missions you posted that are open, claimed or awaiting your decision (reward refunded, the contributor told), stops your repeating missions, and gives back missions you claimed. The title, brief, questions and area of every mission you posted (finished ones too) are wiped, also from repeat templates and other people's activity lines. Licences already sold, your credit balance and the ledger stay.
 
 A person can only export or erase their own data. Both are in the web app under Credits.
 

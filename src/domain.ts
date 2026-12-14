@@ -2048,6 +2048,7 @@ export class HrvstBackend {
         missionsReleased++;
       }
     }
+    this.eraseMissionWords(cid);
     // A follow-up they asked for is no longer awaited: listing one later must not write to their erased feed.
     for (const grant of this.grants) if (grant.licensee === cid) delete grant.followUpAskedAt;
     this.activity = this.activity.filter((a) => a.account !== cid);
@@ -2055,6 +2056,34 @@ export class HrvstBackend {
     this.cohortSales = this.cohortSales.filter((s) => s.buyer !== cid);
     this.usage.erase(cid);
     return { captures, packets, missionsCancelled, missionsReleased };
+  }
+
+  /**
+   * The title, brief, questions and area of the missions a person posted are their own words and roughly
+   * where they were, so erasing drops them from finished and cancelled missions, repeat templates and the
+   * activity lines that repeat a title. Who was paid what stays.
+   */
+  private eraseMissionWords(cid: string) {
+    const posted = new Set<string>();
+    for (const mission of this.missions.values()) {
+      if (mission.buyer !== cid) continue;
+      posted.add(mission.id);
+      mission.title = "deleted";
+      mission.brief = "";
+      delete mission.questions;
+      delete mission.answers;
+      delete mission.area;
+      delete mission.withinKm;
+    }
+    for (const { buyer, template } of this.recurrences.values()) {
+      if (buyer !== cid) continue;
+      template.title = "deleted";
+      template.brief = "";
+      delete template.questions;
+      delete template.area;
+      delete template.withinKm;
+    }
+    for (const a of this.activity) if (a.missionId && posted.has(a.missionId)) a.title = "deleted";
   }
 
   /**
