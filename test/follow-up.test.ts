@@ -105,10 +105,32 @@ test("POST /v1/packets/:id/follow-up and ?thread= on the market", async () => {
     assert.deepEqual([later.followsUp.status, later.tags, later.placeLabel], ["fixed", ["lighting"], "School gate"]);
     assert.equal((await post(`/v1/packets/${packet.id}/follow-up`, { note: "x", status: "meh" })).status, 400);
 
+    // The same follow-up sent again (its reply was lost) is answered with the first one, not copied.
+    const again = { note: "Out again.", status: "worse", clientRef: "followref-0001" };
+    const sent = await post(`/v1/packets/${packet.id}/follow-up`, again);
+    assert.equal(sent.status, 201);
+    const resent = await post(`/v1/packets/${packet.id}/follow-up`, again);
+    assert.equal(resent.status, 200);
+    assert.equal((await resent.json()).id, (await sent.json()).id);
+    assert.equal((await post(`/v1/packets/${packet.id}/follow-up`, { ...again, clientRef: "short" })).status, 400);
+    // A ref already used for something else is refused rather than answered with that capture.
+    await post("/v1/captures", { owner: "cid:fu", note: "Bench broken.", placeLabel: "Park", placeClass: "street", clientRef: "captureref-0001" });
+    assert.equal((await post(`/v1/packets/${packet.id}/follow-up`, { ...again, clientRef: "captureref-0001" })).status, 409);
+
     const market = await (await fetch(`${base}/v1/market?thread=${packet.id}`, { headers: auth })).json();
     assert.deepEqual(market.map((l: { id: string }) => l.id), [packet.id]);
     assert.equal((await fetch(`${base}/v1/market?thread=../../etc`, { headers: auth })).status, 400);
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test("a follow-up's clientRef still matches after a restart", () => {
+  const s = new HrvstBackend();
+  const p1 = first(s);
+  const input = { note: "Wider now.", status: "worse" as const, clientRef: "followref-0002" };
+  const sent = s.followUp(p1.id, input, "cid:a");
+  const restored = HrvstBackend.fromJSON(JSON.parse(JSON.stringify(s.toJSON())));
+  assert.equal(restored.followUp(p1.id, input, "cid:a").id, sent.id);
+  assert.equal(restored.captures.size, s.captures.size);
 });

@@ -248,6 +248,7 @@ A person can go back to something they reported and say what changed: `POST /v1/
 - It is refined like any capture.
 
 How follow-ups work:
+- **Sending again.** With a `clientRef` (8 to 64 letters, digits, `-` or `_`), the same follow-up sent again answers 200 with the first one instead of making a copy. The web app does this when a reply is lost.
 - **Who can follow up.** Only the owner of the earlier packet, and not once that packet was deleted.
 - **One history per fault.** Every follow-up of a fault shares the first packet as its `thread`. Listings show `thread`, `threadSize` and `followUp` (the status). `GET /v1/market?thread=<any packet in it>` lists the whole history, so a buyer can see when something appeared, got worse and was fixed.
 - **Quality.** A follow-up adds 0.02 quality.

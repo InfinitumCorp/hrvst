@@ -551,6 +551,11 @@ function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): n
 /** A poster's own id for a mission request (POST /v1/missions `clientRef`), like a capture's clientRef. */
 export const MISSION_REF = /^[A-Za-z0-9_-]{8,64}$/;
 
+/** A device's own id for a capture or follow-up it sends (`clientRef`). */
+function checkCaptureRef(ref: unknown): asserts ref is string {
+  if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+}
+
 /** A payment reference on a top-up (POST /v1/credits `ref`). */
 const TOP_UP_REF = /^[A-Za-z0-9._:-]{1,120}$/;
 
@@ -713,7 +718,7 @@ export class HrvstBackend {
   submitCapture(input: CaptureInput & { clientRef?: string; observedAt?: string }, now = Date.now()): { capture: Capture; created: boolean } {
     const ref = input.clientRef;
     if (ref !== undefined) {
-      if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+      checkCaptureRef(ref);
       const earlier = this.byClientRef(input.owner.trim(), ref);
       if (earlier) return { capture: earlier, created: false };
     }
@@ -727,13 +732,16 @@ export class HrvstBackend {
     }
     const { clientRef: _r, observedAt: _o, ...rest } = input;
     const capture = this.capture(rest);
-    if (ref) {
-      capture.clientRef = ref;
-      this.byClientRef(capture.owner, ref);
-      this.clientRefs!.index.set(`${capture.owner}\u0000${ref}`, capture.id);
-    }
+    if (ref) this.tagCaptureRef(capture, ref);
     if (observedAt) capture.observedAt = observedAt;
     return { capture, created: true };
+  }
+
+  /** Remember the clientRef a capture was sent with (see byClientRef). */
+  private tagCaptureRef(capture: Capture, ref: string) {
+    this.byClientRef(capture.owner, ref); // builds the index if needed
+    capture.clientRef = ref;
+    this.clientRefs!.index.set(`${capture.owner}\u0000${ref}`, capture.id);
   }
 
   /** Owner + clientRef to capture id, built once per captures map so a retry is not a scan of every capture. */
@@ -754,11 +762,21 @@ export class HrvstBackend {
    * A later look at something the person reported before, from one of their own packets. The new
    * capture takes the place, its kind, category, tags and area from the earlier one; the person says
    * what changed and writes what they see now. It is refined like any capture. Only the owner of the
-   * earlier packet can follow it up, and not once it was deleted.
+   * earlier packet can follow it up, and not once it was deleted. With clientRef, the same follow-up
+   * sent again (a reply lost on the way back) returns the first one instead of making a copy.
    */
-  followUp(packetId: string, input: { note: string; status: FollowUpStatus } & Details, actor?: string): Capture {
+  followUp(packetId: string, input: { note: string; status: FollowUpStatus; clientRef?: string } & Details, actor?: string): Capture {
     const earlier = this.requirePacket(packetId);
     mustBe(actor, earlier.owner, "owner");
+    const ref = input.clientRef;
+    if (ref !== undefined) {
+      checkCaptureRef(ref);
+      const sent = this.byClientRef(earlier.owner, ref);
+      if (sent) {
+        if (sent.followsUp?.packetId !== earlier.id) throw new HrvstError("clientRef was already used for another capture", 409);
+        return sent;
+      }
+    }
     if (!FOLLOW_UP_STATUSES.includes(input.status)) throw new HrvstError(`status must be one of ${FOLLOW_UP_STATUSES.join(", ")}`);
     const before = this.captures.get(earlier.captureId);
     if (!before || before.status === "deleted") throw new HrvstError("the earlier observation was deleted", 409);
@@ -776,6 +794,7 @@ export class HrvstBackend {
       ...(before.area ? { area: before.area } : {}),
     });
     capture.followsUp = { packetId: earlier.id, status: input.status, thread: earlier.followsUp?.thread ?? earlier.id };
+    if (ref !== undefined) this.tagCaptureRef(capture, ref);
     return capture;
   }
 

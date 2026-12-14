@@ -1194,8 +1194,15 @@ export function createHrvstServer(
       // A later look at one of the person's own packets: what changed, and what they see now.
       if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
         const body = await readBody(req);
-        const capture = store.followUp(id, { note: text(body, "note"), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
-        return await saved(201, capture);
+        const before = store.captures.size;
+        const capture = store.followUp(id, {
+          note: text(body, "note"),
+          status: body.status as FollowUpStatus,
+          ...captureDetails(body),
+          ...(body.clientRef !== undefined ? { clientRef: body.clientRef as string } : {}),
+        }, actor);
+        // A resend of a follow-up HRVST already has answers 200 with the first one.
+        return await saved(store.captures.size > before ? 201 : 200, capture);
       }
 
       if (resource === "packets" && id && action === "decide" && req.method === "POST") {

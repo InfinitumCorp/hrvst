@@ -522,7 +522,12 @@
       saving = true;
       return act(t("Follow up"), async () => {
         try {
-          return await api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) });
+          const body = { note: note.value, status: state.value, ...factsIfAny(facts.read()) };
+          const same = JSON.stringify(body);
+          let last = unansweredFollowUps.get(p.id);
+          if (!last || last.same !== same) unansweredFollowUps.set(p.id, (last = { same, clientRef: newRef() }));
+          await api(`/v1/packets/${p.id}/follow-up`, { ...body, clientRef: last.clientRef });
+          unansweredFollowUps.delete(p.id);
         } finally {
           saving = false;
         }
@@ -542,6 +547,12 @@
       ),
     );
   }
+
+  /**
+   * Follow-ups sent without an answer, by packet: sent again unchanged, one keeps its clientRef, so the
+   * server hands back the capture it already made. Outside the form, which a reload of the list rebuilds.
+   */
+  const unansweredFollowUps = new Map();
 
   /** "Look again in …" on the person's own packet: a reminder that arrives in Activity. */
   function remindControl(p) {
