@@ -362,8 +362,10 @@
     const res = await fetch(path, {
       method: verb,
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body && body.observedAt ? { ...body, observedAt: serverTime(body.observedAt) } : body),
     });
+    const serverNow = Date.parse((res.headers && res.headers.get("date")) || "");
+    if (serverNow) clockAhead = Date.now() - serverNow;
     trackCall(verb, path, res.status);
     const data = await res.json().catch(() => null);
     if (res.status === 401) return signedOut(beforeSignOut);
@@ -381,6 +383,14 @@
     }
     return data;
   }
+
+  /**
+   * How far this device's clock is ahead of the server's, in ms, from the latest reply. The server refuses an
+   * observedAt in the future or too old, so a device with a wrong clock could not capture at all. A gap over
+   * a minute is taken out of the time as it is sent; a waiting capture keeps the device's own time.
+   */
+  let clockAhead = 0;
+  const serverTime = (at) => (Math.abs(clockAhead) > 60_000 ? new Date(Date.parse(at) - clockAhead).toISOString() : at);
 
   /**
    * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
