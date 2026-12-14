@@ -171,6 +171,7 @@
     "Please sign in again.": "Пожалуйста, войдите снова.",
     "Your sign-in ended. Please sign in again.": "Сеанс входа закончился. Пожалуйста, войдите снова.",
     "Request failed ({status})": "Запрос не выполнен ({status})",
+    "The server's reply could not be read. Try again.": "Не удалось прочитать ответ сервера. Повторите попытку.",
     "{label}: done.": "{label}: готово.",
     "removed: {list}": "удалено: {list}",
     "Opt in: share this restricted place": "Согласие: поделиться этим ограниченным местом",

@@ -357,14 +357,19 @@
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     trackCall(verb, path, res.status);
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => null);
     if (res.status === 401) return signedOut(beforeSignOut);
     if (!res.ok) {
-      const err = new Error(data.error || t("Request failed ({status})", { status: res.status }));
+      const err = new Error((data && data.error) || t("Request failed ({status})", { status: res.status }));
       err.status = res.status;
       // The server or sign-in is briefly unreachable: like being offline, a capture waits and is sent later.
       if (res.status === 502 || res.status === 503 || res.status === 504) err.unavailable = true;
       throw err;
+    }
+    // Every reply from this server is JSON. Anything else under a success status is a proxy's or a sign-in
+    // portal's page, or a reply cut off on the way: not done, so a capture waits and is sent again.
+    if (!data || typeof data !== "object") {
+      throw Object.assign(new Error(t("The server's reply could not be read. Try again.")), { unavailable: true });
     }
     return data;
   }
