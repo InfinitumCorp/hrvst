@@ -73,6 +73,7 @@ test("capture templates: damaged stored entries are skipped, good ones kept", ()
 
 test("with the sign-in token gone, a flush keeps every capture waiting (not marked failed)", async () => {
   const apiCode = APP.slice(APP.indexOf("  async function api("), APP.indexOf("  /**", APP.indexOf("  async function api(")));
+  const signedOutCode = APP.slice(APP.indexOf("  function signedOut("), APP.indexOf("  /** beforeSignOut, when given"));
   const storage = new Map<string, string>();
   const localStorage = {
     getItem: (k: string) => storage.get(k) ?? null,
@@ -84,7 +85,7 @@ test("with the sign-in token gone, a flush keeps every capture waiting (not mark
   const fetch = async () => (fetched++, new Response("{}"));
   const make = new Function(
     "localStorage", "navigator", "window", "fetch", "t", "renderQueue", "status", "load", "me", "crypto",
-    `${apiCode}\n${QUEUE}\nreturn { readQueue, writeQueue, flushQueue };`,
+    `${signedOutCode}\n${apiCode}\n${QUEUE}\nreturn { readQueue, writeQueue, flushQueue };`,
   );
   const q = make(localStorage, { onLine: true }, window, fetch, (s: string) => s, () => {}, () => {}, async () => {}, "cid:ann", globalThis.crypto) as {
     readQueue: () => Item[];

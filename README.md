@@ -263,7 +263,7 @@ People who report the same places again and again can save a template from the c
 ## Offline capture
 
 Field work often has no signal, so the web app keeps working without one.
-- **Kept on the device.** A capture made offline stays on the device under **Waiting to send**. It is stored for that person only, and at most 50 can wait.
+- **Kept on the device.** A capture made offline stays on the device under **Waiting to send**. It is stored for that person only, and at most 50 can wait. A capture sent just as the sign-in ends (the token ran out, or the server refused it) is kept there too, even past 50, and goes out after the same person signs in again.
 - **Sent automatically.** Waiting captures go out by themselves when the connection is back, oldest first, or right away with **Send now**. A reply the app cannot read (a Wi-Fi sign-in page, a proxy's page, a reply cut off on the way) is not taken as sent: the capture waits, and sending it again cannot make two.
 - **Refusals stay visible.** A capture the server turns down stays listed with the reason, until the person sends it again or discards it. **Copy to the form** puts its text, place, category, tags, urgency and checklist answers back into the capture form, to be captured as seen now (the way out for one that waited over 7 days); the time and area are not copied, and the old one stays listed until discarded.
 - **Erase clears it too.** Erasing your data also clears the waiting list.

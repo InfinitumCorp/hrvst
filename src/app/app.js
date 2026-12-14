@@ -364,7 +364,7 @@
     const token = window.CumulusID && window.CumulusID.token();
     // The token ran out while the page was open: end the session the same way a 401 does.
     // Same status as an ended sign-in, so waiting captures stay waiting instead of being marked failed.
-    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401, signedOut: true });
+    if (!token) return signedOut(beforeSignOut);
     const verb = method || (body === undefined ? "GET" : "POST");
     const res = await fetch(path, {
       method: verb,
@@ -1127,7 +1127,8 @@
       // If the session ended, keep the capture on the device before signing out, so the note is not lost.
       await api("/v1/captures", body, undefined, () => {
         const q = readQueue();
-        if (q.length < QUEUE_MAX && !q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+        // Kept even when the queue is full: signing out leaves the page, and the note would be lost with it.
+        if (!q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
       });
       return false;
     } catch (e) {
