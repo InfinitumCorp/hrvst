@@ -1322,9 +1322,10 @@
     // A second tap while a capture is still being sent would send the same observation again under a
     // new clientRef, so it is ignored until the first one is done.
     let capturing = false;
-    // One device id per filled-in form: a second tap while the position is still being found, or a retry
-    // after a failure, sends the same capture again and the server answers with the first one instead of a copy.
-    let captureRef = null;
+    // The last capture that got an error: sent again unchanged, it keeps its clientRef, so the server answers
+    // with the one it may already hold instead of making a copy. An edited one gets a new clientRef, or the
+    // server would answer with the earlier text and the edit would be lost.
+    let unsentCapture = null;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (capturing) return;
@@ -1343,8 +1344,7 @@
       const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
       const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
       const area = wantsArea ? await roughPosition() : null;
-      const ref = captureRef || (captureRef = newRef());
-      const queued = await sendCapture({
+      const body = {
         note: f.get("note"),
         placeLabel: f.get("placeLabel"),
         placeClass: f.get("placeClass"),
@@ -1353,11 +1353,17 @@
         ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
         ...(tags.length ? { tags } : {}),
         ...factsIfAny(captureFacts.read()),
+      };
+      // The position is left out of the comparison: it may read differently on a retry.
+      const same = JSON.stringify([body, Boolean(wantsArea)]);
+      if (!unsentCapture || unsentCapture.same !== same) unsentCapture = { same, clientRef: newRef() };
+      const queued = await sendCapture({
+        ...body,
         ...(area ? { area } : {}),
-        clientRef: ref,
+        clientRef: unsentCapture.clientRef,
         observedAt: new Date().toISOString(),
       });
-      if (captureRef === ref) captureRef = null;
+      unsentCapture = null;
       form.reset();
       showCaptureFacts();
       if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");

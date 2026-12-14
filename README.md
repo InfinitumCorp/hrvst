@@ -269,7 +269,7 @@ Field work often has no signal, so the web app keeps working without one.
 - **Erase clears it too.** Erasing your data also clears the waiting list.
 
 Two optional fields on `POST /v1/captures` make this safe:
-- **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it.
+- **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it. The web app keeps it while the capture is unchanged; an edited one is sent under a new `clientRef`, so the edit is not lost.
 - **`observedAt`** is when the person saw it. It can be at most 7 days back and not in the future. It is kept to the minute, and only when it is more than 2 minutes earlier than receipt. It travels to the packet and the listing ("seen …") and is not part of the proof.
 
 ## Usage collection (always on)

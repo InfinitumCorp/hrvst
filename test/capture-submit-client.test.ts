@@ -212,3 +212,51 @@ test("a follow-up that got no answer is sent again with the same clientRef, even
   await send("Fixed today");
   assert.deepEqual(sent.map((s) => s.clientRef), ["followref1", "followref1", "followref2", "followref2", "followref3"]);
 });
+
+test("a capture that got an error is sent again with the same clientRef; an edited one gets a new ref", async () => {
+  let submit: (ev: unknown) => void = () => {};
+  const form = { addEventListener: (_e: string, fn: (ev: unknown) => void) => void (submit = fn), reset() {} };
+  const sent: { note: string; clientRef: string; area?: unknown }[] = [];
+  let failing = true;
+  const sendCapture = async (body: { note: string; clientRef: string }) => {
+    sent.push(body);
+    if (failing) throw new Error("Request failed (500)");
+    return false;
+  };
+  const acts: Promise<unknown>[] = [];
+  const act = (_label: string, fn: () => Promise<unknown>) => void acts.push(fn().catch(() => {}));
+  const values: Record<string, string> = { note: "Bin overflowing", placeLabel: "Gate", placeClass: "street", category: "other", shareArea: "on" };
+  let refs = 0;
+  let drift = 0;
+  new Function(
+    "$", "FormData", "act", "roughPosition", "sendCapture", "RESTRICTED", "factsIfAny", "captureFacts", "newRef", "showCaptureFacts", "t",
+    SUBMIT,
+  )(
+    () => form,
+    class { get(k: string) { return values[k] ?? null; } },
+    act,
+    async () => ({ lat: 55.75 + drift++ / 100, lon: 37.62 }),
+    sendCapture,
+    new Set(),
+    () => ({}),
+    { read: () => ({}) },
+    () => `captureref${++refs}`,
+    () => {},
+    (s: string) => s,
+  );
+  const send = async () => {
+    submit({ preventDefault() {}, target: form });
+    await Promise.all(acts);
+  };
+  await send();
+  await send();
+  assert.deepEqual(sent.map((s) => s.clientRef), ["captureref1", "captureref1"], "the retry is the same capture");
+  assert.ok(sent[1]!.area, "the area still goes with it");
+  values.note = "Bin overflowing, glass on the ground";
+  await send();
+  assert.equal(sent[2]!.clientRef, "captureref2", "an edited capture is a new one");
+  failing = false;
+  await send();
+  await send();
+  assert.deepEqual(sent.slice(3).map((s) => s.clientRef), ["captureref2", "captureref3"], "once accepted, the next capture is new");
+});
