@@ -328,6 +328,14 @@
   const when = (iso) => new Date(iso).toLocaleString(I18N.lang === "ru" ? "ru-RU" : undefined);
   const fill = (list, items, empty) => list.replaceChildren(...(items.length ? items : [h("li", { class: "empty" }, empty)]));
 
+  const DELETED_KEY = "hrvst:deleted";
+  /** Shown in the signed-out panel: the status line belongs to the signed-in page, which is hidden by then. */
+  function showDeletedNote() {
+    const el = $("deleted-note");
+    el.textContent = t("Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.");
+    el.hidden = false;
+  }
+
   function status(text, isError) {
     const el = $("status");
     el.textContent = text || "";
@@ -1520,26 +1528,47 @@
     $("delete-account").addEventListener("click", () => {
       const typed = prompt(t('This erases your HRVST data and signs you out. Type "delete" to delete your account.'));
       if (typed !== "delete") return;
-      act(t("Delete account"), async () => {
-        await api("/v1/me/erase", { confirm: "erase" });
-        if (usage) usage.clear();
-        writeQueue([]);
-        writeTemplates([]);
-        const message = t("Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.");
-        signedOut();
-        return message;
-      });
+      deleteAccount();
     });
+    /** Not run through act(): signing out leaves nothing to reload, and the confirmation has to outlive the page. */
+    async function deleteAccount() {
+      status(`${t("Delete account")}…`);
+      try {
+        await api("/v1/me/erase", { confirm: "erase" });
+      } catch (e) {
+        status(`${t("Delete account")}: ${e.message}`, true);
+        return;
+      }
+      if (usage) usage.clear();
+      writeQueue([]);
+      writeTemplates([]);
+      // Signing out goes to the Cumulus ID service and back, so the next load of this tab says what happened.
+      try { sessionStorage.setItem(DELETED_KEY, "1"); } catch { /* storage blocked: said on this page only */ }
+      try {
+        signedOut();
+      } catch {
+        // signedOut() always throws to stop its caller; here the sign-out is what was asked for.
+      }
+      showDeletedNote();
+    }
 
     const signedIn = (profile) => {
       const next = profile && profile.cid ? profile.cid : null;
       if (next === me && board) return;
       me = next;
       board = null;
+      if (me) $("deleted-note").hidden = true;
       $("signed-out").hidden = !!me;
       $("signed-in").hidden = !me;
       if (me) load();
     };
+    // Back from signing out after an account deletion: say so once.
+    try {
+      if (sessionStorage.getItem(DELETED_KEY)) {
+        sessionStorage.removeItem(DELETED_KEY);
+        showDeletedNote();
+      }
+    } catch { /* storage blocked */ }
     window.addEventListener("cumulus-id", (ev) => signedIn(ev.detail));
     // The button script runs first and may already have announced who is signed in.
     if (window.CumulusID) signedIn(window.CumulusID.profile());
