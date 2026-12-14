@@ -238,6 +238,13 @@
         }
         return facts;
       },
+      /** Put earlier answers back into the inputs. */
+      fill(facts) {
+        for (const { f, input } of inputs) {
+          const v = facts && facts[f.key];
+          if (v !== undefined) input.value = v === true ? "yes" : v === false ? "no" : String(v);
+        }
+      },
     };
   }
   /** What changed since the earlier observation, as the person picks it. */
@@ -1172,11 +1179,33 @@
       h("p", {}, item.body.note),
       h("div", { class: "meta" }, chip(item.body.placeLabel || t("no place")), t("seen {when}", { when: when(item.body.observedAt || item.keptAt) })),
       item.error ? h("p", { class: "status error" }, item.error) : null,
-      h("div", { class: "actions" }, h("button", {
+      h("div", { class: "actions" }, item.error ? h("button", { type: "button", onclick: () => reuseCapture(item.body) }, t("Copy to the form")) : null, h("button", {
         type: "button",
         onclick: () => confirm(t("Discard this capture? It was never sent.")) && writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef)),
       }, t("Discard"))),
     )), "");
+  }
+
+  /**
+   * A refused capture (one that waited over 7 days is refused every time) goes back into the form, to be
+   * checked and captured as a new one. It stays in the list until the person discards it, so nothing is lost.
+   */
+  function reuseCapture(body) {
+    const form = $("capture-form").elements;
+    const typed = form.note.value.trim();
+    if (typed && typed !== String(body.note).trim() && !confirm(t("Replace the note already typed in the form?"))) return;
+    form.note.value = body.note || "";
+    form.placeLabel.value = body.placeLabel || "";
+    form.placeClass.value = body.placeClass || "street";
+    form.category.value = body.category || "other";
+    form.severity.value = body.severity || "";
+    form.tags.value = Array.isArray(body.tags) ? body.tags.join(", ") : "";
+    // The old position is not reused, and the box is not ticked for them: it would read where they are now.
+    form.shareArea.checked = false;
+    showCaptureFacts();
+    captureFacts.fill(body.facts);
+    form.note.focus();
+    status(t("Copied to the form, without the time and area. Press Capture to save it as seen now, then discard the old copy."));
   }
 
   async function load() {
