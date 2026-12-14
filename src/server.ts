@@ -652,15 +652,19 @@ export function createHrvstServer(
   }, 60_000);
   sweeper.unref();
   const corsOrigins = usageOrigins();
-  // Once an hour: forget usage events past their retention period.
-  const pruner = setInterval(() => {
+  // At start and once an hour: forget usage events past their retention period.
+  const prune = () => {
     try {
       // Roll up first, so the days about to leave raw retention are counted before their events go.
       if (store.usage.rollup() + store.usage.prune() + store.pruneCohortSales()) store.save();
     } catch (error) {
       console.error("HRVST usage prune failed:", error);
     }
-  }, 60 * 60_000);
+  };
+  // The first one waits for the caller's start-up work (the backup of the data file as it was), and does not
+  // depend on the process staying up for an hour.
+  const firstPrune = setImmediate(prune);
+  const pruner = setInterval(prune, 60 * 60_000);
   pruner.unref();
   // Backups of the data file every HRVST_BACKUP_HOURS into HRVST_BACKUP_DIR, when both a data file and a
   // backup folder are set.
@@ -1375,6 +1379,7 @@ export function createHrvstServer(
   // A closed server stops its background work, so a host (or a test) that closes it leaves nothing running.
   server.on("close", () => {
     clearInterval(sweeper);
+    clearImmediate(firstPrune);
     clearInterval(pruner);
     if (backupTimer) clearInterval(backupTimer);
   });
