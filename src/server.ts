@@ -25,7 +25,7 @@ import { assignVariant, buildReport, describeSessions, exportReports, REPORT_MIN
 import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
-import { BACKUP_MAX_DAYS, backupDataFile } from "./backup.ts";
+import { BACKUP_MAX_DAYS, backupAtStart, backupDataFile } from "./backup.ts";
 import { dispatchMil } from "./mil/http.ts";
 import { milAsset, MIL_PAGE_CSP } from "./mil/page.ts";
 import { openMilStore } from "./mil/store.ts";
@@ -1524,12 +1524,13 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
   server.listen(port, "0.0.0.0", () => {
     // One backup at start, before anything changes the data file (no request and no prune has run yet).
     // Only once the port is ours: a start that fails over and over would otherwise add a backup each time,
-    // until the newest HRVST_BACKUP_KEEP held none of the older ones.
+    // until the newest HRVST_BACKUP_KEEP held none of the older ones. For the same reason none is added
+    // while a recent backup already holds this data (a server that crashes after it has started).
     const backups = backupSchedule(process.env);
     const dataFile = getBackend().file;
     if (backups && dataFile) {
       try {
-        const done = backupDataFile(dataFile, backups.dir, backups.keep);
+        const done = backupAtStart(dataFile, backups.dir, backups.keep, backups.hours);
         if (done) console.log(`HRVST backup ${done}`);
       } catch (error) {
         console.error("HRVST backup failed:", error);
