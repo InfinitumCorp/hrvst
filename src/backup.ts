@@ -5,8 +5,8 @@
  * plus `<name>.photos/`. Restoring is copying that folder's contents back (or pointing
  * `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked
  * where the disk allows it and copied otherwise. A backup is built under a `.partial` name and renamed
- * when complete, so an interrupted one never looks finished; the oldest beyond `keep` are removed, and so
- * is any older than BACKUP_MAX_DAYS, however few there are.
+ * when complete, so an interrupted one never looks finished (one that fails is removed). The oldest beyond
+ * `keep` are removed, and so is any older than BACKUP_MAX_DAYS, however few there are.
  *
  * Saves are synchronous, so a backup taken from the event loop always sees a data file and photo
  * folder that belong together.
@@ -66,23 +66,30 @@ export function backupDataFile(file: string, dir: string, keep: number, now = ne
   const name = last ? `${base}-${last + 1}` : base;
   const part = join(dir, `${name}.partial`);
   mkdirSync(part, { mode: 0o700 });
-  const target = join(part, basename(file));
-  copyFileSync(file, target);
-  const photos = photoDir(file);
-  if (existsSync(photos)) {
-    const to = photoDir(target);
-    mkdirSync(to, { mode: 0o700 });
-    for (const photo of readdirSync(photos)) {
-      if (photo.endsWith(".tmp")) continue;
-      try {
-        linkSync(join(photos, photo), join(to, photo));
-      } catch {
-        copyFileSync(join(photos, photo), join(to, photo));
+  const done = join(dir, name);
+  try {
+    const target = join(part, basename(file));
+    copyFileSync(file, target);
+    const photos = photoDir(file);
+    if (existsSync(photos)) {
+      const to = photoDir(target);
+      mkdirSync(to, { mode: 0o700 });
+      for (const photo of readdirSync(photos)) {
+        if (photo.endsWith(".tmp")) continue;
+        try {
+          linkSync(join(photos, photo), join(to, photo));
+        } catch {
+          copyFileSync(join(photos, photo), join(to, photo));
+        }
       }
     }
+    renameSync(part, done);
+  } catch (error) {
+    // Usually a full disk. The half copy holds personal data and would keep the space the live saves need
+    // until the next backup, so it goes now.
+    rmSync(part, { recursive: true, force: true });
+    throw error;
   }
-  const done = join(dir, name);
-  renameSync(part, done);
   removeOldBackups(dir, keep, name, now);
   return done;
 }

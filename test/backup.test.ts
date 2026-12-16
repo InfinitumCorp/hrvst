@@ -217,3 +217,15 @@ test("a server restarted with nothing new does not add a second start-up backup"
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a backup that fails part way leaves no half copy behind and removes no earlier backup", () => withDir((dir) => {
+  const file = join(dir, "hrvst.json");
+  sample(file);
+  const backups = join(dir, "b");
+  backupDataFile(file, backups, 1, new Date("2026-12-02T10:00:00Z"));
+  // A folder among the photos can be neither linked nor copied as a file, so the copy stops after the data file.
+  mkdirSync(join(photoDir(file), "cannot-be-copied"));
+  assert.throws(() => backupDataFile(file, backups, 1, new Date("2026-12-02T16:00:00Z")));
+  assert.deepEqual(readdirSync(backups), ["hrvst-20261202T100000Z"]);
+  assert.equal(checkDataFile(join(backups, "hrvst-20261202T100000Z", "hrvst.json")).ok, true);
+}));
