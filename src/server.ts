@@ -245,11 +245,21 @@ export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.e
   return value;
 }
 
+/**
+ * The chunks of a request body, for a reader that may stop early. By default leaving the loop destroys the
+ * request, which leaves the rest unread on a paused socket: the connection never finishes and server.close()
+ * never returns. A reader that gives up calls req.resume() afterwards, so the rest is read and thrown away.
+ */
+function bodyChunks(req: IncomingMessage) {
+  return req.iterator({ destroyOnReturn: false });
+}
+
 /** A request for the @conjure, @scalvs and @search bridges; an oversized body is a 413, not a 500. */
 async function webRequest(req: IncomingMessage): Promise<Request> {
   try {
-    return await toWebRequest(req);
+    return await toWebRequest({ method: req.method, url: req.url, headers: req.headers, [Symbol.asyncIterator]: () => bodyChunks(req) });
   } catch (error) {
+    req.resume();
     if (error instanceof Error && error.message === "body too large") throw new HrvstError("body too large", 413);
     throw error;
   }
@@ -276,10 +286,15 @@ const IMPORT_BODY_LIMIT = 600_000;
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > limit) throw new HrvstError("body too large", 413);
-    chunks.push(chunk as Buffer);
+  try {
+    for await (const chunk of bodyChunks(req)) {
+      size += (chunk as Buffer).length;
+      if (size > limit) throw new HrvstError("body too large", 413);
+      chunks.push(chunk as Buffer);
+    }
+  } catch (error) {
+    req.resume();
+    throw error;
   }
   if (!chunks.length) return {};
   let parsed: unknown;

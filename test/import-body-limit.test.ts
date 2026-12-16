@@ -84,3 +84,23 @@ test("over HTTP: an import reads placeClass and category whatever their case", a
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+// A body refused half-way must still be read to its end, or the connection stays open and close() never returns.
+for (const path of ["/v1/captures", "/v1/conjure/predict"]) {
+  test(`over HTTP: the server closes after refusing an oversized body on ${path}`, async () => {
+    const server = createHrvstServer("svc");
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const res = await fetch(`${base}${path}`, {
+        method: "POST",
+        headers: { authorization: "Bearer svc", "content-type": "application/json" },
+        body: "x".repeat(2_000_000),
+      });
+      assert.equal(res.status, 413);
+      await res.arrayBuffer();
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
+  });
+}
