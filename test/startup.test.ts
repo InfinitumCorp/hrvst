@@ -106,3 +106,14 @@ test("CID_ISSUER must be https too: it receives every sign-in token", async () =
   assert.equal(run.status, 1);
   assert.match(run.stderr, /CID_ISSUER must use https/);
 });
+
+test("the real process refuses a mistyped return site with a clear message", () => {
+  const server = fileURLToPath(new URL("../src/server.ts", import.meta.url));
+  const run = spawnSync(process.execPath, ["--experimental-strip-types", server], {
+    env: { ...process.env, HRVST_API_TOKEN: "svc", HRVST_BILLING: "on", HRVST_EDITION: "", HRVST_RETURN_ORIGINS: "hrvst.example", PORT: "0" },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /refused to start: HRVST_RETURN_ORIGINS/);
+});

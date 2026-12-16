@@ -473,7 +473,8 @@ Everything below is optional; a feature whose variables are unset stays off.
 | Variable | Meaning |
 |---|---|
 | `PORT` | Listening port (default `7340`). A value that is not a whole number from 0 to 65535 stops startup with a message. |
-| `HRVST_RETURN_URL` | Default page billing returns to when a checkout or portal call sends no `returnUrl`. Once set, a `returnUrl` that is sent must be on the same origin. |
+| `HRVST_RETURN_URL` | Default page billing returns to when a checkout or portal call sends no `returnUrl`. Once set, a `returnUrl` that is sent must be on the same origin or one in `HRVST_RETURN_ORIGINS`. |
+| `HRVST_RETURN_ORIGINS` | More sites billing may return to, comma separated (for example a mirror: `https://ru.hrvst.example`). With this or `HRVST_RETURN_URL` set, no other site is accepted. An entry without `https://` or `http://` stops startup. |
 | `HRVST_SETTINGS_PATH` | Where the saved preferences live (default `.hrvst/settings.json`). |
 | `INFINITUM_GEO_DIR` | Folder holding `geoip.dat` and `geosite.dat` (default `data/`). |
 | `SEARXNG_URL`, `BRAVE_SEARCH_API_KEY`, `YANDEX_SEARCH_API_KEY` + `YANDEX_FOLDER_ID` | Web search engines for `/v1/search`; search is off until at least one is set. |

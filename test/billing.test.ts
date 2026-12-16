@@ -225,3 +225,35 @@ test("an entitlement answer that is not a list of products reads as no plan", as
     assert.equal(await createRevenueClient("https://revenue.example", fetchImpl).entitlement("t"), null);
   }
 });
+
+test("HRVST_RETURN_ORIGINS adds sites a checkout may return to beside HRVST_RETURN_URL", async () => {
+  const before = { url: process.env.HRVST_RETURN_URL, origins: process.env.HRVST_RETURN_ORIGINS };
+  process.env.HRVST_RETURN_URL = "https://hrvst.example/account";
+  process.env.HRVST_RETURN_ORIGINS = "https://ru.hrvst.example";
+  try {
+    const revenue = fakeRevenue();
+    await withServer(revenue.client, async (base) => {
+      for (const returnUrl of ["https://ru.hrvst.example/account", "https://hrvst.example/a", ""]) {
+        const res = await post(base, "/v1/account/plan/checkout", { planId: "hrvst_pro", returnUrl });
+        assert.equal(res.status, 200, returnUrl);
+      }
+      assert.equal((await post(base, "/v1/account/plan/portal", { returnUrl: "https://evil.example/" })).status, 400);
+    });
+  } finally {
+    for (const [name, value] of [["HRVST_RETURN_URL", before.url], ["HRVST_RETURN_ORIGINS", before.origins]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
+test("a mistyped return site is refused, never read as 'any site'", async () => {
+  const { checkReturnUrl } = await import("../src/server.ts");
+  for (const env of [
+    { HRVST_RETURN_ORIGINS: "hrvst.example" },
+    { HRVST_RETURN_ORIGINS: "https://hrvst.example, ru.hrvst.example:443" },
+    { HRVST_RETURN_URL: "hrvst.example/account" },
+  ] as NodeJS.ProcessEnv[]) {
+    assert.throws(() => checkReturnUrl("https://evil.example/", env), /is not a web address/, JSON.stringify(env));
+  }
+});

@@ -205,11 +205,6 @@ export function authClientKey(req: IncomingMessage, trustProxy = /^(1|true|on|ye
   return clientAddress(req) ?? "unknown";
 }
 
-/**
- * Where Stripe may send a person back after Checkout or the billing portal. With HRVST_RETURN_ORIGINS
- * (comma separated) or HRVST_RETURN_URL set, only those origins are accepted, so HRVST cannot be used to
- * bounce someone to another site. With neither set, any http(s) address is accepted (development).
- */
 /** An organisation name for buyer access: optional, but text of at most 120 characters when given. */
 export function orgNameOf(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") return undefined;
@@ -217,6 +212,36 @@ export function orgNameOf(value: unknown): string | undefined {
   return value.trim();
 }
 
+/**
+ * The sites a person may be sent back to: the origins in HRVST_RETURN_ORIGINS (comma separated) and the
+ * one HRVST_RETURN_URL is on. An entry that is not an http(s) address throws, so a typo (a missing
+ * "https://") stops the server instead of leaving the list empty, which would allow every site.
+ */
+export function returnOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
+  const entries: Array<[name: string, value: string]> = (env.HRVST_RETURN_ORIGINS ?? "").split(",").map((v) => ["HRVST_RETURN_ORIGINS", v.trim()]);
+  entries.push(["HRVST_RETURN_URL", (env.HRVST_RETURN_URL ?? "").trim()]);
+  const out = new Set<string>();
+  for (const [name, raw] of entries) {
+    if (!raw) continue;
+    let url: URL | undefined;
+    try {
+      url = new URL(raw);
+    } catch {
+      url = undefined;
+    }
+    if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
+      throw new Error(`${name}: "${raw.slice(0, 80)}" is not a web address such as https://hrvst.example`);
+    }
+    out.add(url.origin);
+  }
+  return out;
+}
+
+/**
+ * Where Stripe may send a person back after Checkout or the billing portal. Once any return site is
+ * configured (returnOrigins), only those are accepted, so HRVST cannot be used to bounce someone to
+ * another site. With none set, any http(s) address is accepted (development).
+ */
 export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.env): string {
   let url: URL;
   try {
@@ -225,22 +250,7 @@ export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.e
     throw new HrvstError("returnUrl is required");
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new HrvstError("returnUrl is required");
-  // Each entry as a real origin, so "https://ru.hrvst.app:443" or capitals still match; bad entries add nothing.
-  const allowed = new Set<string>();
-  for (const entry of (env.HRVST_RETURN_ORIGINS ?? "").split(",")) {
-    try {
-      if (entry.trim()) allowed.add(new URL(entry.trim()).origin);
-    } catch {
-      // not a URL
-    }
-  }
-  if (env.HRVST_RETURN_URL) {
-    try {
-      allowed.add(new URL(env.HRVST_RETURN_URL).origin);
-    } catch {
-      // A malformed HRVST_RETURN_URL adds nothing.
-    }
-  }
+  const allowed = returnOrigins(env);
   if (allowed.size && !allowed.has(url.origin)) throw new HrvstError("returnUrl must be on one of HRVST's own sites", 400);
   return value;
 }
@@ -341,12 +351,12 @@ type Caller = { kind: "service" } | { kind: "person"; profile: CidProfile; admin
 
 /**
  * Where checkout or the billing portal sends the person back: the one asked for, else HRVST_RETURN_URL.
- * It must be an http(s) URL, and once HRVST_RETURN_URL is set, on that same origin, so a checkout link
- * cannot be made to land somewhere else after payment. The parsed, canonical form is passed on (at most
+ * It must be an http(s) URL, and once HRVST_RETURN_URL is set, on that same origin or one of `also`
+ * (HRVST_RETURN_ORIGINS), so a checkout link cannot be made to land somewhere else after payment. The parsed, canonical form is passed on (at most
  * 2048 characters), never the raw text: a backslash, tab or newline that this check reads one way could be
  * read another way by Stripe or the revenue Worker.
  */
-export function billingReturnUrl(asked: unknown, configured: string | undefined): string {
+export function billingReturnUrl(asked: unknown, configured: string | undefined, also: ReadonlySet<string> = new Set()): string {
   const raw = asked === undefined || asked === null || asked === "" ? (configured ?? "") : textFrom(asked, "returnUrl");
   let url: URL;
   try {
@@ -362,7 +372,7 @@ export function billingReturnUrl(asked: unknown, configured: string | undefined)
     } catch {
       home = undefined;
     }
-    if (home && url.origin !== home) throw new HrvstError(`returnUrl must be on ${home}`);
+    if (home && url.origin !== home && !also.has(url.origin)) throw new HrvstError(`returnUrl must be on ${home}`);
   }
   if (url.href.length > 2048) throw new HrvstError("returnUrl must be at most 2048 characters");
   return url.href;
@@ -868,7 +878,7 @@ export function createHrvstServer(
         }
         if (req.method === "POST" && action) {
           const body = await readBody(req);
-          const returnUrl = checkReturnUrl(billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL));
+          const returnUrl = checkReturnUrl(billingReturnUrl(body.returnUrl, process.env.HRVST_RETURN_URL, returnOrigins()));
           if (action === "checkout") {
             const planId = text(body, "planId");
             if (planId === BUYER_PLAN) return json(res, 200, await startBuyerAccess(plans, cidToken, returnUrl, orgNameOf(body.orgName)));
@@ -1482,6 +1492,7 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     const backups = backupSchedule(process.env);
     if (backups && !process.env.HRVST_DATA_FILE) throw new Error("HRVST_BACKUP_DIR needs HRVST_DATA_FILE");
     if (billingEnabled() && process.env.REVENUE_URL) checkRevenueUrl(process.env.REVENUE_URL);
+    if (billingEnabled()) returnOrigins(process.env);
     if (process.env.CID_ISSUER) checkSecureBase(process.env.CID_ISSUER, "CID_ISSUER");
     checkUsageEndpoint(process.env.HRVST_USAGE_ENDPOINT);
     usageOrigins(process.env);
