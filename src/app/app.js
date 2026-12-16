@@ -31,6 +31,33 @@
     ["other", "Other"],
   ];
   const categoryName = (c) => t((CATEGORIES.find(([v]) => v === c) || [c, c])[1]);
+  /**
+   * The text of a chosen import file. Spreadsheets do not always save UTF-8: "Unicode text" is UTF-16, and
+   * Excel's plain "CSV" uses the Windows code page (1251 for Russian, 1252 for western languages). Reading
+   * those as UTF-8 would store garbled notes. Cyrillic is told by the page language, or by words made wholly
+   * of high bytes, which accented western text does not have.
+   */
+  const decodeImport = (bytes, lang) => {
+    const b = new Uint8Array(bytes);
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(b);
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(b);
+    } catch {
+      let high = 0;
+      let inWords = 0;
+      let run = 0;
+      for (let i = 0; i <= b.length; i++) {
+        if (b[i] >= 0xc0) run++;
+        else {
+          high += run;
+          if (run >= 3) inWords += run;
+          run = 0;
+        }
+      }
+      return new TextDecoder(lang === "ru" || inWords * 2 > high ? "windows-1251" : "windows-1252").decode(b);
+    }
+  };
   /** A place label; the server writes "deleted" over an erased one, which is shown in the page's language. */
   const labelOf = (x) => ((x.status === "deleted" || x.status === "retired") && x.placeLabel === "deleted" ? t("deleted") : x.placeLabel);
   /** Category, urgency and tags as chips; nothing for an unstructured packet. */
@@ -211,6 +238,13 @@
         }
         return facts;
       },
+      /** Put earlier answers back into the inputs. */
+      fill(facts) {
+        for (const { f, input } of inputs) {
+          const v = facts && facts[f.key];
+          if (v !== undefined) input.value = v === true ? "yes" : v === false ? "no" : String(v);
+        }
+      },
     };
   }
   /** What changed since the earlier observation, as the person picks it. */
@@ -301,6 +335,14 @@
   const when = (iso) => new Date(iso).toLocaleString(I18N.lang === "ru" ? "ru-RU" : undefined);
   const fill = (list, items, empty) => list.replaceChildren(...(items.length ? items : [h("li", { class: "empty" }, empty)]));
 
+  const DELETED_KEY = "hrvst:deleted";
+  /** Shown in the signed-out panel: the status line belongs to the signed-in page, which is hidden by then. */
+  function showDeletedNote() {
+    const el = $("deleted-note");
+    el.textContent = t("Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.");
+    el.hidden = false;
+  }
+
   function status(text, isError) {
     const el = $("status");
     el.textContent = text || "";
@@ -322,25 +364,40 @@
     const token = window.CumulusID && window.CumulusID.token();
     // The token ran out while the page was open: end the session the same way a 401 does.
     // Same status as an ended sign-in, so waiting captures stay waiting instead of being marked failed.
-    if (!token) throw Object.assign(new Error(t("Please sign in again.")), { status: 401, signedOut: true });
+    if (!token) return signedOut(beforeSignOut);
     const verb = method || (body === undefined ? "GET" : "POST");
     const res = await fetch(path, {
       method: verb,
       headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined ? undefined : JSON.stringify(body && body.observedAt ? { ...body, observedAt: serverTime(body.observedAt) } : body),
     });
+    const serverNow = Date.parse((res.headers && res.headers.get("date")) || "");
+    if (serverNow) clockAhead = Date.now() - serverNow;
     trackCall(verb, path, res.status);
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => null);
     if (res.status === 401) return signedOut(beforeSignOut);
     if (!res.ok) {
-      const err = new Error(data.error || t("Request failed ({status})", { status: res.status }));
+      const err = new Error((data && data.error) || t("Request failed ({status})", { status: res.status }));
       err.status = res.status;
       // The server or sign-in is briefly unreachable: like being offline, a capture waits and is sent later.
       if (res.status === 502 || res.status === 503 || res.status === 504) err.unavailable = true;
       throw err;
     }
+    // Every reply from this server is JSON. Anything else under a success status is a proxy's or a sign-in
+    // portal's page, or a reply cut off on the way: not done, so a capture waits and is sent again.
+    if (!data || typeof data !== "object") {
+      throw Object.assign(new Error(t("The server's reply could not be read. Try again.")), { unavailable: true });
+    }
     return data;
   }
+
+  /**
+   * How far this device's clock is ahead of the server's, in ms, from the latest reply. The server refuses an
+   * observedAt in the future or too old, so a device with a wrong clock could not capture at all. A gap over
+   * a minute is taken out of the time as it is sent; a waiting capture keeps the device's own time.
+   */
+  let clockAhead = 0;
+  const serverTime = (at) => (Math.abs(clockAhead) > 60_000 ? new Date(Date.parse(at) - clockAhead).toISOString() : at);
 
   /**
    * A stored photo as a data: URL for an <img>. The page's policy allows data: images only, so the
@@ -482,7 +539,12 @@
       saving = true;
       return act(t("Follow up"), async () => {
         try {
-          return await api(`/v1/packets/${p.id}/follow-up`, { note: note.value, status: state.value, ...factsIfAny(facts.read()) });
+          const body = { note: note.value, status: state.value, ...factsIfAny(facts.read()) };
+          const same = JSON.stringify(body);
+          let last = unansweredFollowUps.get(p.id);
+          if (!last || last.same !== same) unansweredFollowUps.set(p.id, (last = { same, clientRef: newRef() }));
+          await api(`/v1/packets/${p.id}/follow-up`, { ...body, clientRef: last.clientRef });
+          unansweredFollowUps.delete(p.id);
         } finally {
           saving = false;
         }
@@ -502,6 +564,12 @@
       ),
     );
   }
+
+  /**
+   * Follow-ups sent without an answer, by packet: sent again unchanged, one keeps its clientRef, so the
+   * server hands back the capture it already made. Outside the form, which a reload of the list rebuilds.
+   */
+  const unansweredFollowUps = new Map();
 
   /** "Look again in …" on the person's own packet: a reminder that arrives in Activity. */
   function remindControl(p) {
@@ -886,6 +954,8 @@
   };
   const seenKey = () => `hrvst:seen:${me}`;
   const seenAt = () => { try { return localStorage.getItem(seenKey()) || ""; } catch { return ""; } };
+  /** After an erase or account deletion nothing on the device is kept under the person's Cumulus ID. */
+  const forgetSeen = () => { try { localStorage.removeItem(seenKey()); } catch { /* storage blocked: nothing was kept */ } };
 
   function renderActivity() {
     const items = board.activity || [];
@@ -1059,7 +1129,8 @@
       // If the session ended, keep the capture on the device before signing out, so the note is not lost.
       await api("/v1/captures", body, undefined, () => {
         const q = readQueue();
-        if (q.length < QUEUE_MAX && !q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
+        // Kept even when the queue is full: signing out leaves the page, and the note would be lost with it.
+        if (!q.some((x) => x.body.clientRef === body.clientRef)) writeQueue([...q, { body, keptAt: new Date().toISOString() }]);
       });
       return false;
     } catch (e) {
@@ -1111,11 +1182,33 @@
       h("p", {}, item.body.note),
       h("div", { class: "meta" }, chip(item.body.placeLabel || t("no place")), t("seen {when}", { when: when(item.body.observedAt || item.keptAt) })),
       item.error ? h("p", { class: "status error" }, item.error) : null,
-      h("div", { class: "actions" }, h("button", {
+      h("div", { class: "actions" }, item.error ? h("button", { type: "button", onclick: () => reuseCapture(item.body) }, t("Copy to the form")) : null, h("button", {
         type: "button",
         onclick: () => confirm(t("Discard this capture? It was never sent.")) && writeQueue(readQueue().filter((x) => x.body.clientRef !== item.body.clientRef)),
       }, t("Discard"))),
     )), "");
+  }
+
+  /**
+   * A refused capture (one that waited over 7 days is refused every time) goes back into the form, to be
+   * checked and captured as a new one. It stays in the list until the person discards it, so nothing is lost.
+   */
+  function reuseCapture(body) {
+    const form = $("capture-form").elements;
+    const typed = form.note.value.trim();
+    if (typed && typed !== String(body.note).trim() && !confirm(t("Replace the note already typed in the form?"))) return;
+    form.note.value = body.note || "";
+    form.placeLabel.value = body.placeLabel || "";
+    form.placeClass.value = body.placeClass || "street";
+    form.category.value = body.category || "other";
+    form.severity.value = body.severity || "";
+    form.tags.value = Array.isArray(body.tags) ? body.tags.join(", ") : "";
+    // The old position is not reused, and the box is not ticked for them: it would read where they are now.
+    form.shareArea.checked = false;
+    showCaptureFacts();
+    captureFacts.fill(body.facts);
+    form.note.focus();
+    status(t("Copied to the form, without the time and area. Press Capture to save it as seen now, then discard the old copy."));
   }
 
   async function load() {
@@ -1271,9 +1364,10 @@
     // A second tap while a capture is still being sent would send the same observation again under a
     // new clientRef, so it is ignored until the first one is done.
     let capturing = false;
-    // One device id per filled-in form: a second tap while the position is still being found, or a retry
-    // after a failure, sends the same capture again and the server answers with the first one instead of a copy.
-    let captureRef = null;
+    // The last capture that got an error: sent again unchanged, it keeps its clientRef, so the server answers
+    // with the one it may already hold instead of making a copy. An edited one gets a new clientRef, or the
+    // server would answer with the earlier text and the edit would be lost.
+    let unsentCapture = null;
     $("capture-form").addEventListener("submit", (ev) => {
       ev.preventDefault();
       if (capturing) return;
@@ -1292,8 +1386,7 @@
       const tags = String(f.get("tags") || "").split(",").map((s) => s.trim()).filter(Boolean);
       const wantsArea = f.get("shareArea") && !RESTRICTED.has(String(f.get("placeClass")));
       const area = wantsArea ? await roughPosition() : null;
-      const ref = captureRef || (captureRef = newRef());
-      const queued = await sendCapture({
+      const body = {
         note: f.get("note"),
         placeLabel: f.get("placeLabel"),
         placeClass: f.get("placeClass"),
@@ -1302,11 +1395,17 @@
         ...(f.get("severity") ? { severity: Number(f.get("severity")) } : {}),
         ...(tags.length ? { tags } : {}),
         ...factsIfAny(captureFacts.read()),
+      };
+      // The position is left out of the comparison: it may read differently on a retry.
+      const same = JSON.stringify([body, Boolean(wantsArea)]);
+      if (!unsentCapture || unsentCapture.same !== same) unsentCapture = { same, clientRef: newRef() };
+      const queued = await sendCapture({
+        ...body,
         ...(area ? { area } : {}),
-        clientRef: ref,
+        clientRef: unsentCapture.clientRef,
         observedAt: new Date().toISOString(),
       });
-      if (captureRef === ref) captureRef = null;
+      unsentCapture = null;
       form.reset();
       showCaptureFacts();
       if (queued) return t("No connection. The capture is kept on this device and goes out when you are back online.");
@@ -1343,7 +1442,7 @@
       const errors = $("import-errors");
       act(t("Import"), async () => {
         const file = f.get("file");
-        const text = file && file.size ? await file.text() : String(f.get("csv") || "");
+        const text = file && file.size ? decodeImport(await file.arrayBuffer(), I18N.lang) : String(f.get("csv") || "");
         if (!text.trim()) throw new Error(t("Choose a file or paste CSV first."));
         if (text.length > 190_000) throw new Error(t("The file is too large; import at most 100 rows at a time."));
         let rows = null;
@@ -1478,6 +1577,7 @@
         if (usage) usage.clear();
         writeQueue([]);
         writeTemplates([]);
+        forgetSeen();
         return t("Erased {captures} captures and {packets} packets; {cancelled} missions cancelled, {released} given back.", { captures: done.captures, packets: done.packets, cancelled: done.missionsCancelled, released: done.missionsReleased });
       });
     });
@@ -1488,26 +1588,48 @@
     $("delete-account").addEventListener("click", () => {
       const typed = prompt(t('This erases your HRVST data and signs you out. Type "delete" to delete your account.'));
       if (typed !== "delete") return;
-      act(t("Delete account"), async () => {
-        await api("/v1/me/erase", { confirm: "erase" });
-        if (usage) usage.clear();
-        writeQueue([]);
-        writeTemplates([]);
-        const message = t("Your HRVST data is erased and you are signed out. To close the Cumulus ID itself, use your Cumulus ID account settings.");
-        signedOut();
-        return message;
-      });
+      deleteAccount();
     });
+    /** Not run through act(): signing out leaves nothing to reload, and the confirmation has to outlive the page. */
+    async function deleteAccount() {
+      status(`${t("Delete account")}…`);
+      try {
+        await api("/v1/me/erase", { confirm: "erase" });
+      } catch (e) {
+        status(`${t("Delete account")}: ${e.message}`, true);
+        return;
+      }
+      if (usage) usage.clear();
+      writeQueue([]);
+      writeTemplates([]);
+      forgetSeen();
+      // Signing out goes to the Cumulus ID service and back, so the next load of this tab says what happened.
+      try { sessionStorage.setItem(DELETED_KEY, "1"); } catch { /* storage blocked: said on this page only */ }
+      try {
+        signedOut();
+      } catch {
+        // signedOut() always throws to stop its caller; here the sign-out is what was asked for.
+      }
+      showDeletedNote();
+    }
 
     const signedIn = (profile) => {
       const next = profile && profile.cid ? profile.cid : null;
       if (next === me && board) return;
       me = next;
       board = null;
+      if (me) $("deleted-note").hidden = true;
       $("signed-out").hidden = !!me;
       $("signed-in").hidden = !me;
       if (me) load();
     };
+    // Back from signing out after an account deletion: say so once.
+    try {
+      if (sessionStorage.getItem(DELETED_KEY)) {
+        sessionStorage.removeItem(DELETED_KEY);
+        showDeletedNote();
+      }
+    } catch { /* storage blocked */ }
     window.addEventListener("cumulus-id", (ev) => signedIn(ev.detail));
     // The button script runs first and may already have announced who is signed in.
     if (window.CumulusID) signedIn(window.CumulusID.profile());

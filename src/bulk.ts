@@ -12,7 +12,8 @@ export type ImportRow = Partial<Record<(typeof IMPORT_COLUMNS)[number], string>>
  * Parse CSV text (RFC 4180: commas, double-quoted fields, "" for a quote, CRLF or LF) into rows keyed
  * by the header line. A header line separated by semicolons (Excel where the comma is the decimal sign,
  * as in Russia) or tabs (cells pasted from a spreadsheet) sets that separator instead. Column names are matched without regard to case, spaces or underscores, so
- * "Place class" and "place_class" both mean placeClass. Blank lines are skipped.
+ * "Place class" and "place_class" both mean placeClass. Blank lines are skipped, and so are rows of empty
+ * cells; a column with no name is ignored while it stays empty (spreadsheets save both after cells are cleared).
  */
 export function parseCsv(text: string): ImportRow[] {
   const records: string[][] = [];
@@ -29,7 +30,7 @@ export function parseCsv(text: string): ImportRow[] {
   const endRecord = () => {
     record.push(field);
     field = "";
-    if (record.length > 1 || record[0]!.trim() !== "") records.push(record);
+    if (record.some((value) => value.trim() !== "")) records.push(record);
     record = [];
   };
   while (i < src.length) {
@@ -53,19 +54,24 @@ export function parseCsv(text: string): ImportRow[] {
   if (!records.length) throw new HrvstError("the CSV is empty");
 
   const known = new Map(IMPORT_COLUMNS.map((c) => [squash(c), c]));
-  const header = records[0]!.map((name) => {
+  const header = records[0]!.map((name, k) => {
+    if (!name.trim()) {
+      if (records.slice(1).some((values) => values[k]?.trim())) throw new HrvstError(`column ${k + 1} has values but no name`);
+      return undefined;
+    }
     const column = known.get(squash(name));
     if (!column) throw new HrvstError(`unknown column "${name.trim().slice(0, 40)}"; use ${IMPORT_COLUMNS.join(", ")}`);
     return column;
   });
-  if (new Set(header).size !== header.length) throw new HrvstError("a column appears twice");
+  const named = header.filter((column) => column !== undefined);
+  if (new Set(named).size !== named.length) throw new HrvstError("a column appears twice");
   if (!header.includes("note")) throw new HrvstError("the CSV needs a note column");
   const rows = records.slice(1).map((values, n) => {
     if (values.length > header.length) throw new HrvstError(`line ${n + 2} has more fields than the header`);
     const row: ImportRow = {};
     header.forEach((column, k) => {
       const value = (values[k] ?? "").trim();
-      if (value) row[column] = value;
+      if (column && value) row[column] = value;
     });
     return row;
   });

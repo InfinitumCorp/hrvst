@@ -179,6 +179,8 @@
     })();
     /** Batches being sent right now: saved with the queue until the server has them. */
     const inflight = new Set();
+    /** Counts clear() calls: a send that was under way at one of them is not put back if it fails. */
+    let cleared = 0;
     /** What an earlier launch left: { owner, events }, merged once that owner is signed in. */
     let restored = null;
     function currentOwner() {
@@ -280,6 +282,7 @@
       // Saved before sending: a page closed mid-send still has them on the next launch.
       inflight.add(events);
       persist();
+      const sentAfter = cleared;
       call("/events", { app, events }, keepalive).then(() => {
         inflight.delete(events);
         sendFailures = 0;
@@ -287,6 +290,8 @@
         persist();
       }, (error) => {
         inflight.delete(events);
+        // Signed out or erased while it was on its way: the batch is dropped with everything else that waited.
+        if (sentAfter !== cleared) return;
         // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
         // goes back to the front and is tried again later, still at most 100 waiting.
         if (error && (error.status === 400 || error.status === 413)) return persist();
@@ -369,6 +374,7 @@
      * so nothing from before the erase is put back. Collection carries on with the next action.
      */
     function clear() {
+      cleared++;
       queue = [];
       restored = null;
       inflight.clear();

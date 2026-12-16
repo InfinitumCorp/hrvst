@@ -219,7 +219,7 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}/gu, "[email]", "email"],
     // A link to someone's profile or chat (t.me/ivan_petrov, https://vk.com/id123456, wa.me/79123456789).
     // The bare site name ("vk.com is down") stays. Before phones, which would take only the digits.
-    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|vk\.com|vk\.me|vk\.ru|ok\.ru\/profile|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
+    [/(?<![\p{L}\p{N}.-])(?:https?:\/\/)?(?:www\.|m\.|mobile\.|[a-z]{2}-[a-z]{2}\.)?(?:t\.me|telegram\.me|chat\.whatsapp\.com|max\.ru\/(?:u|join)|vk\.com|vk\.me|vk\.ru|ok\.ru|instagram\.com|facebook\.com|fb\.com|linkedin\.com\/in|twitter\.com|x\.com|tiktok\.com|wa\.me)\/[@+]?[\p{L}\p{N}_.\/-]{0,99}[\p{L}\p{N}_]\/?/giu, "[handle]", "handle"],
     // A handle that names a person on Telegram, VK, Instagram and the like (@ivan_petrov): 4 to 32
     // letters, digits or _, starting with a letter. Not after a letter or digit, so an email is not split.
     // Infinitum's own @mentions (@conjure, @search, @scalvs...) name a product, not a person, and stay.
@@ -228,13 +228,17 @@ export function privacyFilter(raw: string, { plates = true } = {}): { text: stri
     [/\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,3})?\b/g, "[account]", "bank-account", iban],
     // Payment cards: 13 to 19 digits, spaced or not, that pass the Luhn check. Before phones, which
     // would otherwise take a piece of the number.
-    [/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    [/(?<!\d)\d(?:[ ‐-―−-]?\d){12,18}(?!\d)/g, "[card]", "card", luhn],
+    // The same typed with dots, only as four groups of four, so coordinates and IP addresses are not taken.
+    [/(?<!\d|\d\.)\d{4}\.\d{4}\.\d{4}\.\d{4}(?!\.?\d)/g, "[card]", "card", luhn],
     // Russian SNILS (pension number), written 123-456-789 01.
     [/(?<!\d)\d{3}-\d{3}-\d{3}[ -]\d{2}(?!\d)/g, "[id]", "national-id"],
     // Russian INN (taxpayer number): 10 or 12 digits whose check digits hold. Before phones.
     [/(?<!\d)(?:\d{12}|\d{10})(?!\d)/g, "[id]", "national-id", innValid],
     // Russian passport: series and number, 45 12 345678 or 4512 345678.
     [/(?<![\d+])(?:\d{2} \d{2}|\d{4}) \d{6}(?!\d)/g, "[id]", "national-id"],
+    // Russian numbers typed with dots (8.912.345.67.89), grouped exactly, so a decimal is not taken for one.
+    [/(?<!\d|\d\.)(?:\+7|8)\.\d{3}\.\d{3}\.(?:\d{2}\.\d{2}|\d{4})(?!\.?\d)/g, "[phone]", "phone"],
     // Russian numbers: +7 or 8, then 10 digits grouped 3-3-2-2 or 3-3-4, with spaces, hyphens or brackets.
     [/(?:\+7|(?<!\d)8)[\s\u2010-\u2015\u2212-]*\(?\d{3}\)?[\s\u2010-\u2015\u2212-]*\d{3}[\s\u2010-\u2015\u2212-]*\d{2}[\s\u2010-\u2015\u2212-]*\d{2}(?!\d)/g, "[phone]", "phone"],
     [/(?:\+?\d{1,3}[\s.\u2010-\u2015\u2212-]?)?(?:\(?\d{3}\)?[\s.\u2010-\u2015\u2212-]*)\d{3}[\s.\u2010-\u2015\u2212-]*\d{4}\b/g, "[phone]", "phone"],
@@ -551,6 +555,11 @@ function qualityOf(text: string, placeClass: PlaceClass, extra: Details = {}): n
 /** A poster's own id for a mission request (POST /v1/missions `clientRef`), like a capture's clientRef. */
 export const MISSION_REF = /^[A-Za-z0-9_-]{8,64}$/;
 
+/** A device's own id for a capture or follow-up it sends (`clientRef`). */
+function checkCaptureRef(ref: unknown): asserts ref is string {
+  if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+}
+
 /** A payment reference on a top-up (POST /v1/credits `ref`). */
 const TOP_UP_REF = /^[A-Za-z0-9._:-]{1,120}$/;
 
@@ -713,7 +722,7 @@ export class HrvstBackend {
   submitCapture(input: CaptureInput & { clientRef?: string; observedAt?: string }, now = Date.now()): { capture: Capture; created: boolean } {
     const ref = input.clientRef;
     if (ref !== undefined) {
-      if (typeof ref !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(ref)) throw new HrvstError("clientRef must be 8 to 64 letters, digits, - or _");
+      checkCaptureRef(ref);
       const earlier = this.byClientRef(input.owner.trim(), ref);
       if (earlier) return { capture: earlier, created: false };
     }
@@ -727,13 +736,16 @@ export class HrvstBackend {
     }
     const { clientRef: _r, observedAt: _o, ...rest } = input;
     const capture = this.capture(rest);
-    if (ref) {
-      capture.clientRef = ref;
-      this.byClientRef(capture.owner, ref);
-      this.clientRefs!.index.set(`${capture.owner}\u0000${ref}`, capture.id);
-    }
+    if (ref) this.tagCaptureRef(capture, ref);
     if (observedAt) capture.observedAt = observedAt;
     return { capture, created: true };
+  }
+
+  /** Remember the clientRef a capture was sent with (see byClientRef). */
+  private tagCaptureRef(capture: Capture, ref: string) {
+    this.byClientRef(capture.owner, ref); // builds the index if needed
+    capture.clientRef = ref;
+    this.clientRefs!.index.set(`${capture.owner}\u0000${ref}`, capture.id);
   }
 
   /** Owner + clientRef to capture id, built once per captures map so a retry is not a scan of every capture. */
@@ -754,11 +766,21 @@ export class HrvstBackend {
    * A later look at something the person reported before, from one of their own packets. The new
    * capture takes the place, its kind, category, tags and area from the earlier one; the person says
    * what changed and writes what they see now. It is refined like any capture. Only the owner of the
-   * earlier packet can follow it up, and not once it was deleted.
+   * earlier packet can follow it up, and not once it was deleted. With clientRef, the same follow-up
+   * sent again (a reply lost on the way back) returns the first one instead of making a copy.
    */
-  followUp(packetId: string, input: { note: string; status: FollowUpStatus } & Details, actor?: string): Capture {
+  followUp(packetId: string, input: { note: string; status: FollowUpStatus; clientRef?: string } & Details, actor?: string): Capture {
     const earlier = this.requirePacket(packetId);
     mustBe(actor, earlier.owner, "owner");
+    const ref = input.clientRef;
+    if (ref !== undefined) {
+      checkCaptureRef(ref);
+      const sent = this.byClientRef(earlier.owner, ref);
+      if (sent) {
+        if (sent.followsUp?.packetId !== earlier.id) throw new HrvstError("clientRef was already used for another capture", 409);
+        return sent;
+      }
+    }
     if (!FOLLOW_UP_STATUSES.includes(input.status)) throw new HrvstError(`status must be one of ${FOLLOW_UP_STATUSES.join(", ")}`);
     const before = this.captures.get(earlier.captureId);
     if (!before || before.status === "deleted") throw new HrvstError("the earlier observation was deleted", 409);
@@ -776,6 +798,7 @@ export class HrvstBackend {
       ...(before.area ? { area: before.area } : {}),
     });
     capture.followsUp = { packetId: earlier.id, status: input.status, thread: earlier.followsUp?.thread ?? earlier.id };
+    if (ref !== undefined) this.tagCaptureRef(capture, ref);
     return capture;
   }
 
@@ -2029,6 +2052,7 @@ export class HrvstBackend {
         missionsReleased++;
       }
     }
+    this.eraseMissionWords(cid);
     // A follow-up they asked for is no longer awaited: listing one later must not write to their erased feed.
     for (const grant of this.grants) if (grant.licensee === cid) delete grant.followUpAskedAt;
     this.activity = this.activity.filter((a) => a.account !== cid);
@@ -2036,6 +2060,34 @@ export class HrvstBackend {
     this.cohortSales = this.cohortSales.filter((s) => s.buyer !== cid);
     this.usage.erase(cid);
     return { captures, packets, missionsCancelled, missionsReleased };
+  }
+
+  /**
+   * The title, brief, questions and area of the missions a person posted are their own words and roughly
+   * where they were, so erasing drops them from finished and cancelled missions, repeat templates and the
+   * activity lines that repeat a title. Who was paid what stays.
+   */
+  private eraseMissionWords(cid: string) {
+    const posted = new Set<string>();
+    for (const mission of this.missions.values()) {
+      if (mission.buyer !== cid) continue;
+      posted.add(mission.id);
+      mission.title = "deleted";
+      mission.brief = "";
+      delete mission.questions;
+      delete mission.answers;
+      delete mission.area;
+      delete mission.withinKm;
+    }
+    for (const { buyer, template } of this.recurrences.values()) {
+      if (buyer !== cid) continue;
+      template.title = "deleted";
+      template.brief = "";
+      delete template.questions;
+      delete template.area;
+      delete template.withinKm;
+    }
+    for (const a of this.activity) if (a.missionId && posted.has(a.missionId)) a.title = "deleted";
   }
 
   /**

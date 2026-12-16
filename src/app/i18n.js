@@ -52,6 +52,9 @@
     "Made without a connection. These are kept on this device only and go out by themselves when you are back online.": "Сделаны без связи. Хранятся только на этом устройстве и отправятся сами, когда связь появится.",
     "Send now": "Отправить сейчас",
     "Discard": "Удалить",
+    "Copy to the form": "Перенести в форму",
+    "Replace the note already typed in the form?": "Заменить уже введённый в форме текст?",
+    "Copied to the form, without the time and area. Press Capture to save it as seen now, then discard the old copy.": "Перенесено в форму без времени и района. Нажмите «Зафиксировать», чтобы сохранить как замеченное сейчас, затем удалите старую копию.",
     "Discard this capture? It was never sent.": "Удалить это наблюдение? Оно так и не было отправлено.",
     "no place": "место не указано",
     "No connection. The capture is kept on this device and goes out when you are back online.": "Нет связи. Наблюдение сохранено на устройстве и отправится, когда связь появится.",
@@ -168,9 +171,9 @@
     "cancelled": "отменено",
 
     // App messages
-    "Please sign in again.": "Пожалуйста, войдите снова.",
     "Your sign-in ended. Please sign in again.": "Сеанс входа закончился. Пожалуйста, войдите снова.",
     "Request failed ({status})": "Запрос не выполнен ({status})",
+    "The server's reply could not be read. Try again.": "Не удалось прочитать ответ сервера. Повторите попытку.",
     "{label}: done.": "{label}: готово.",
     "removed: {list}": "удалено: {list}",
     "Opt in: share this restricted place": "Согласие: поделиться этим ограниченным местом",

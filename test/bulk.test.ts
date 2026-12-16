@@ -134,6 +134,13 @@ test("CSV saved with semicolons (Excel in Russia) or pasted with tabs is read th
   assert.deepEqual(parseCsv("note\nOne; two"), [{ note: "One; two" }]);
 });
 
+test("CSV: rows of empty cells and empty unnamed columns, as spreadsheets save them, are ignored", () => {
+  assert.deepEqual(parseCsv("note,tags,,\r\nA,bins,,\r\n,,,\r\n , ,,\r\nB,,,\r\n"), [{ note: "A", tags: "bins" }, { note: "B" }]);
+  assert.deepEqual(parseCsv(";;\nnote;;severity\nA;;2\n;;\n"), [{ note: "A", severity: "2" }]);
+  assert.equal(parseCsv(`note,\n${"x,\n".repeat(100)}${",\n".repeat(50)}`).length, 100, "empty rows do not count");
+  assert.throws(() => parseCsv("note,\nx,kept?"), /column 2 has values but no name/);
+});
+
 test("a large file of blank space is refused quickly, and blank lines before the header still work", () => {
   const start = performance.now();
   assert.throws(() => parseCsv(" ".repeat(190_000)), /empty/);

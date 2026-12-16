@@ -245,11 +245,21 @@ export function checkReturnUrl(value: string, env: NodeJS.ProcessEnv = process.e
   return value;
 }
 
+/**
+ * The chunks of a request body, for a reader that may stop early. By default leaving the loop destroys the
+ * request, which leaves the rest unread on a paused socket: the connection never finishes and server.close()
+ * never returns. A reader that gives up calls req.resume() afterwards, so the rest is read and thrown away.
+ */
+function bodyChunks(req: IncomingMessage) {
+  return req.iterator({ destroyOnReturn: false });
+}
+
 /** A request for the @conjure, @scalvs and @search bridges; an oversized body is a 413, not a 500. */
 async function webRequest(req: IncomingMessage): Promise<Request> {
   try {
-    return await toWebRequest(req);
+    return await toWebRequest({ method: req.method, url: req.url, headers: req.headers, [Symbol.asyncIterator]: () => bodyChunks(req) });
   } catch (error) {
+    req.resume();
     if (error instanceof Error && error.message === "body too large") throw new HrvstError("body too large", 413);
     throw error;
   }
@@ -270,13 +280,21 @@ export function requestUrl(target: string | undefined): URL | null {
   }
 }
 
+/** The web app takes an import of up to 190,000 characters; in UTF-8 one can be three bytes. */
+const IMPORT_BODY_LIMIT = 600_000;
+
 async function readBody(req: IncomingMessage, limit = 200_000): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    if (size > limit) throw new HrvstError("body too large", 413);
-    chunks.push(chunk as Buffer);
+  try {
+    for await (const chunk of bodyChunks(req)) {
+      size += (chunk as Buffer).length;
+      if (size > limit) throw new HrvstError("body too large", 413);
+      chunks.push(chunk as Buffer);
+    }
+  } catch (error) {
+    req.resume();
+    throw error;
   }
   if (!chunks.length) return {};
   let parsed: unknown;
@@ -489,7 +507,8 @@ function captureDetails(body: Record<string, unknown>): Details {
   if (body.category !== undefined && body.category !== null && body.category !== "") out.category = text(body, "category") as Category;
   if (body.severity !== undefined && body.severity !== null && body.severity !== "") out.severity = typeof body.severity === "number" || typeof body.severity === "string" ? Number(body.severity) : NaN;
   if (body.tags !== undefined && body.tags !== null && body.tags !== "") {
-    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",");
+    // In a comma list, a trailing or doubled comma leaves a blank piece; that is not a tag and does not count.
+    out.tags = Array.isArray(body.tags) ? body.tags.map((t) => textFrom(t, "a tag")) : text(body, "tags").split(",").filter((t) => t.trim() !== "");
     if (out.tags.length > 5) throw new HrvstError("at most 5 tags");
   }
   if (body.facts !== undefined && body.facts !== null) out.facts = body.facts as Details["facts"];
@@ -549,6 +568,14 @@ function threadFilter(value: string | null): Pick<MarketFilter, "thread"> {
   if (!value) return {};
   if (!/^pkt_[0-9a-f-]{1,60}$/.test(value)) throw new HrvstError("thread must be a packet id");
   return { thread: value };
+}
+
+/**
+ * A placeClass or category as typed into a spreadsheet: "Public Building" means public_building.
+ * Anything that is not text is left alone, to be refused as before.
+ */
+function importToken(value: unknown): unknown {
+  return typeof value === "string" ? value.trim().toLowerCase().replace(/[\s-]+/g, "_") : value;
 }
 
 function place(value: unknown): PlaceClass {
@@ -640,15 +667,19 @@ export function createHrvstServer(
   }, 60_000);
   sweeper.unref();
   const corsOrigins = usageOrigins();
-  // Once an hour: forget usage events past their retention period.
-  const pruner = setInterval(() => {
+  // At start and once an hour: forget usage events past their retention period.
+  const prune = () => {
     try {
       // Roll up first, so the days about to leave raw retention are counted before their events go.
       if (store.usage.rollup() + store.usage.prune() + store.pruneCohortSales()) store.save();
     } catch (error) {
       console.error("HRVST usage prune failed:", error);
     }
-  }, 60 * 60_000);
+  };
+  // The first one waits for the caller's start-up work (the backup of the data file as it was), and does not
+  // depend on the process staying up for an hour.
+  const firstPrune = setImmediate(prune);
+  const pruner = setInterval(prune, 60 * 60_000);
   pruner.unref();
   // Backups of the data file every HRVST_BACKUP_HOURS into HRVST_BACKUP_DIR, when both a data file and a
   // backup folder are set.
@@ -938,7 +969,7 @@ export function createHrvstServer(
       // Many captures at once: { csv } (a header line, then one capture per line) or { rows: [...] }.
       // No areas here; an import is notes typed or exported elsewhere, not a position.
       if (resource === "captures" && id === "import" && !action && req.method === "POST") {
-        const body = await readBody(req);
+        const body = await readBody(req, IMPORT_BODY_LIMIT);
         const owner = ownerFor(who, body.owner);
         if (!owner) throw new HrvstError("owner is required");
         let rows: unknown[];
@@ -955,9 +986,9 @@ export function createHrvstServer(
             return {
               note: text(r, "note"),
               placeLabel: text(r, "placeLabel"),
-              placeClass: place(r.placeClass ?? "street"),
+              placeClass: place(importToken(r.placeClass) || "street"),
               mediaKind: "note" as const,
-              ...captureDetails({ ...r, tags }),
+              ...captureDetails({ ...r, category: importToken(r.category), tags }),
             };
           } catch (error) {
             if (error instanceof HrvstError) return { error: error.message };
@@ -1182,8 +1213,15 @@ export function createHrvstServer(
       // A later look at one of the person's own packets: what changed, and what they see now.
       if (resource === "packets" && id && action === "follow-up" && req.method === "POST") {
         const body = await readBody(req);
-        const capture = store.followUp(id, { note: text(body, "note"), status: body.status as FollowUpStatus, ...captureDetails(body) }, actor);
-        return await saved(201, capture);
+        const before = store.captures.size;
+        const capture = store.followUp(id, {
+          note: text(body, "note"),
+          status: body.status as FollowUpStatus,
+          ...captureDetails(body),
+          ...(body.clientRef !== undefined ? { clientRef: body.clientRef as string } : {}),
+        }, actor);
+        // A resend of a follow-up HRVST already has answers 200 with the first one.
+        return await saved(store.captures.size > before ? 201 : 200, capture);
       }
 
       if (resource === "packets" && id && action === "decide" && req.method === "POST") {
@@ -1356,6 +1394,7 @@ export function createHrvstServer(
   // A closed server stops its background work, so a host (or a test) that closes it leaves nothing running.
   server.on("close", () => {
     clearInterval(sweeper);
+    clearImmediate(firstPrune);
     clearInterval(pruner);
     if (backupTimer) clearInterval(backupTimer);
   });

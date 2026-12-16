@@ -77,7 +77,7 @@ A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: a
 
 - **Delete a packet** (`decide` with `delete`): the capture's note and place and the packet's observation, place and tags are wiped (also where an activity line repeats the place), a fault signal still waiting for Architect is dropped and the text of one already sent is blanked; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
 - **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON.
-- **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets and your app usage data, cancels the missions you posted that are open, claimed or awaiting your decision (reward refunded, the contributor told), stops your repeating missions, and gives back missions you claimed. Licences already sold, your credit balance and the ledger stay.
+- **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets and your app usage data, cancels the missions you posted that are open, claimed or awaiting your decision (reward refunded, the contributor told), stops your repeating missions, and gives back missions you claimed. The title, brief, questions and area of every mission you posted (finished ones too) are wiped, also from repeat templates and other people's activity lines. Licences already sold, your credit balance and the ledger stay.
 
 A person can only export or erase their own data. Both are in the web app under Credits.
 
@@ -124,9 +124,9 @@ Every note, place name, text answer and text fact goes through the privacy filte
 | What | Becomes |
 |---|---|
 | Email addresses, in Latin or Cyrillic (иван@почта.рф) | `[email]` |
-| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov), and links to their profile or chat (t.me/ivan_petrov, vk.com/id123456, wa.me/…) | `[handle]` |
-| Payment card numbers (13 to 19 digits that pass the Luhn check) | `[card]` |
-| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89, 89123456789 and 912-345-67-89, and any number written with a + and a country code (+44 20 7946 0958) | `[phone]` |
+| Handles that name a person on Telegram, VK, Instagram and the like (@ivan_petrov), and links to their profile or chat (t.me/ivan_petrov, vk.com/id123456, wa.me/…, ok.ru pages, chat.whatsapp.com invites, max.ru/u/ and max.ru/join/) | `[handle]` |
+| Payment card numbers (13 to 19 digits that pass the Luhn check; with dots, as four groups of four) | `[card]` |
+| Phone numbers, including Russian spellings such as +7 (912) 345-67-89, 8 912 345 67 89, 89123456789 and 912-345-67-89, dotted ones such as 8.912.345.67.89, and any number written with a + and a country code (+44 20 7946 0958) | `[phone]` |
 | US-style ID numbers, Russian SNILS (112-233-445 95) and passport series and number (4510 123456) | `[id]` |
 | Bank account numbers written as an IBAN (checked with its mod-97 check digits) | `[account]` |
 | Number plates, including Russian plates in Cyrillic or look-alike Latin letters (А123ВС77) | `[plate]` |
@@ -212,8 +212,10 @@ A buyer can tie a mission to an approximate area: `area: { lat, lon }`, snapped 
 ## Bulk import
 
 `POST /v1/captures/import` adds up to 100 captures in one go, for notes kept elsewhere. The body holds one of:
-- `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently.
+- `csv`: a header line, then one capture per line. Fields are separated by commas, or by semicolons or tabs when the header line is (Excel in a Russian locale saves semicolons). The columns are `note`, `placeLabel`, `placeClass`, `category`, `severity` and `tags`, with tags separated by `;`. Only `note` is required, and the place defaults to `street`. Column names ignore case, spaces and underscores. An unknown column is refused, so a typo cannot drop data silently. Rows of empty cells are skipped and not counted, and a column with no name is ignored while it is empty, as spreadsheets save both after cells are cleared. `placeClass` and `category` values ignore case too, and a space or hyphen stands for `_` ("Public Building" is `public_building`).
 - `rows`: an array of objects with the same fields.
+
+The request body may be up to 600,000 bytes, so that a file within the web app's 190,000 characters fits in any alphabet; beyond that the reply is `413`.
 
 How it behaves:
 - **Each row stands alone.** Good rows go in. Bad rows come back as `errors`, each with its row number (counting from 1, the first data row) and the reason.
@@ -221,7 +223,7 @@ How it behaves:
 - **No location.** An import cannot carry an area.
 - **Optional refine.** With `refine: true`, each new capture goes through the privacy filter into a packet straight away. Restricted places still stay on the device, because an import cannot opt in for them.
 
-In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV.
+In the web app, the import sits under the capture form. Choose a CSV or JSON file, or paste CSV. A chosen file may be UTF-8, UTF-16 with a byte-order mark (Excel's "Unicode text"), or a Windows code page as Excel's plain "CSV" saves it: 1251 for Russian, 1252 for western languages. Save any other encoding as UTF-8. The API itself takes UTF-8 only.
 
 ## Photos
 
@@ -246,6 +248,7 @@ A person can go back to something they reported and say what changed: `POST /v1/
 - It is refined like any capture.
 
 How follow-ups work:
+- **Sending again.** With a `clientRef` (8 to 64 letters, digits, `-` or `_`), the same follow-up sent again answers 200 with the first one instead of making a copy. The web app does this when a reply is lost.
 - **Who can follow up.** Only the owner of the earlier packet, and not once that packet was deleted.
 - **One history per fault.** Every follow-up of a fault shares the first packet as its `thread`. Listings show `thread`, `threadSize` and `followUp` (the status). `GET /v1/market?thread=<any packet in it>` lists the whole history, so a buyer can see when something appeared, got worse and was fixed.
 - **Quality.** A follow-up adds 0.02 quality.
@@ -260,14 +263,14 @@ People who report the same places again and again can save a template from the c
 ## Offline capture
 
 Field work often has no signal, so the web app keeps working without one.
-- **Kept on the device.** A capture made offline stays on the device under **Waiting to send**. It is stored for that person only, and at most 50 can wait.
-- **Sent automatically.** Waiting captures go out by themselves when the connection is back, oldest first, or right away with **Send now**.
-- **Refusals stay visible.** A capture the server turns down stays listed with the reason, until the person sends it again or discards it.
-- **Erase clears it too.** Erasing your data also clears the waiting list.
+- **Kept on the device.** A capture made offline stays on the device under **Waiting to send**. It is stored for that person only, and at most 50 can wait. A capture sent just as the sign-in ends (the token ran out, or the server refused it) is kept there too, even past 50, and goes out after the same person signs in again.
+- **Sent automatically.** Waiting captures go out by themselves when the connection is back, oldest first, or right away with **Send now**. A reply the app cannot read (a Wi-Fi sign-in page, a proxy's page, a reply cut off on the way) is not taken as sent: the capture waits, and sending it again cannot make two.
+- **Refusals stay visible.** A capture the server turns down stays listed with the reason, until the person sends it again or discards it. **Copy to the form** puts its text, place, category, tags, urgency and checklist answers back into the capture form, to be captured as seen now (the way out for one that waited over 7 days); the time and area are not copied, and the old one stays listed until discarded.
+- **Erase clears it too.** Erasing your data, or deleting your account, also clears the waiting list, the saved capture templates and the Activity "last seen" mark kept on the device under your Cumulus ID.
 
 Two optional fields on `POST /v1/captures` make this safe:
-- **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it.
-- **`observedAt`** is when the person saw it. It can be at most 7 days back and not in the future. It is kept to the minute, and only when it is more than 2 minutes earlier than receipt. It travels to the packet and the listing ("seen …") and is not part of the proof.
+- **`clientRef`** (8 to 64 letters, digits, `-` or `_`) is the device's own id for the capture. Sending the same one again returns the first capture with `200` instead of making a second, so a reply lost on a bad connection is safe to retry. Erasing drops it. The web app keeps it while the capture is unchanged; an edited one is sent under a new `clientRef`, so the edit is not lost.
+- **`observedAt`** is when the person saw it. It can be at most 7 days back and not in the future. It is kept to the minute, and only when it is more than 2 minutes earlier than receipt. It travels to the packet and the listing ("seen …") and is not part of the proof. The web app reads the server's `Date` header and takes a device clock that is off by more than a minute out of the time it sends, so a wrong clock does not get captures refused.
 
 ## Usage collection (always on)
 
@@ -279,7 +282,7 @@ The commercial marketplace is separate. A person still chooses to list, license,
 - Keys made of identity or location words are dropped: email, phone, name, address, IP, coordinates, device, user or session ID, SIM, tax, social-security or bank account numbers, and the like.
 - Text values go through the privacy filter. Values over 80 characters, or with five or more digits in a row, are dropped.
 - No IP address or browser string is stored.
-- Raw events are kept for 30 days, at most 5,000 per person (past that, the oldest events of the app holding the most go first, so a busy app cannot push out a quieter one), then pruned hourly. Collection covers at most 100 apps per person; a batch for a 101st app is refused (`409`).
+- Raw events are kept for 30 days, at most 5,000 per person (past that, the oldest events of the app holding the most go first, so a busy app cannot push out a quieter one), then pruned when the server starts and hourly after that. Collection covers at most 100 apps per person; a batch for a 101st app is refused (`409`).
 - The first batch from a signed-in product creates the collection record. `POST /v1/usage/events` does not answer `403` for lack of a toggled consent.
 - Sold Infinitum products are accepted, including VEIL, VEIL VPN, the VEIL browser, AETHER, E(O)N and Infinitum Defense. There is no deny-list on this path.
 
@@ -321,7 +324,7 @@ These calls take a person's Cumulus ID token. The service token cannot collect f
 
 **HRVST's own usage.** The HRVST web app (and the Android and iOS apps, which load it) embeds the same collector as app `hrvst`: `app.open` (with `platform`), `tab.<name>`, and `do.<route>` for each change a person makes, with ids removed and only `ok`/`status` as properties. It sends to this server's `/v1/usage` unless `HRVST_USAGE_ENDPOINT` names another HRVST server (https, ending in `/v1/usage`; the page's CSP then allows that origin, and that server must list this site in `HRVST_USAGE_ORIGINS`). A bad value stops the server at start.
 
-**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`. Events that cannot be sent before the page or app closes wait in the device's `localStorage` (`hrvst-usage:q:<app>`, at most 100, none older than 7 days) and go out on the next launch with their original event ids, so the server drops any that already arrived. They are kept with the signed-in person's Cumulus ID (pass `owner: () => cid`) and go out only when that same person is signed in again; under anyone else they are dropped. Without `owner`, nothing is kept on the device. Sign-out and `clear()` empty it; `storage: null` keeps the queue in memory only.
+**For product teams.** Copy `src/collector/hrvst-usage.js` into the product, and add the HRVST origin to the product's CSP `connect-src`. Events that cannot be sent before the page or app closes wait in the device's `localStorage` (`hrvst-usage:q:<app>`, at most 100, none older than 7 days) and go out on the next launch with their original event ids, so the server drops any that already arrived. They are kept with the signed-in person's Cumulus ID (pass `owner: () => cid`) and go out only when that same person is signed in again; under anyone else they are dropped. Without `owner`, nothing is kept on the device. Sign-out and `clear()` empty it, and a send still under way at that moment is not queued again if it fails; `storage: null` keeps the queue in memory only.
 - `HRVSTUsage.init({ app, endpoint, token })` starts sending once `token()` returns a Cumulus ID token. `track(name, props)` records one action. A batch that fails (offline, server busy, signed out) goes back in the queue (at most 100 waiting) and is tried again after 30 seconds; a batch the server calls malformed is dropped.
 - `enable()` may be called on launch with no UI. `init` already calls it when a token is present. It creates the collection record and does not draw a switch.
 

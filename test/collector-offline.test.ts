@@ -141,3 +141,46 @@ test("server: revoking an app forgets its event ids and batch keys too", async (
   assert.ok(seen.every((k: string) => !k.startsWith("veil/")), "nothing kept for the revoked app");
   assert.ok(seen.some((k: string) => k.startsWith("fabric/")), "other apps keep theirs");
 });
+
+test("a send still under way at sign-out or clear() is not queued again when it fails", async () => {
+  for (const drop of ["clear", "sign-out"] as const) {
+    const storage = memoryStorage();
+    let token: string | null = "t-ada";
+    const batches: string[][] = [];
+    const failures: Array<() => void> = [];
+    let hold = true;
+    const listeners: Record<string, Array<() => void>> = {};
+    const fetch = (url: string, init: { body: string }) => {
+      if (!url.endsWith("/events")) return Promise.resolve({ ok: true, json: async () => ({}) });
+      batches.push(JSON.parse(init.body).events.map((e: { name: string }) => e.name));
+      if (!hold) return Promise.resolve({ ok: true, json: async () => ({}) });
+      return new Promise((_, reject) => failures.push(() => reject(new Error("offline"))));
+    };
+    const window: Record<string, unknown> = { addEventListener: (n: string, f: () => void) => (listeners[n] ??= []).push(f) };
+    const document = { addEventListener: (n: string, f: () => void) => (listeners[n] ??= []).push(f), visibilityState: "visible" };
+    runInNewContext(SOURCE, { window, document, fetch, setTimeout: () => 1, clearTimeout: () => {} });
+    const api = (window.HRVSTUsage as { init: (o: unknown) => Record<string, (...a: unknown[]) => unknown> }).init({
+      app: "veil", endpoint: "https://hrvst.example/v1/usage", token: () => token, owner: () => (token ? `cid:${token}` : null), storage, auto: false,
+    });
+    const fire = (n: string) => (listeners[n] ?? []).forEach((f) => f());
+    const settle = () => new Promise((r) => setTimeout(r, 5));
+    await settle();
+    api.track!("before");
+    fire("pagehide");
+    assert.equal(batches.length, 1, "the send is under way");
+    if (drop === "clear") api.clear!();
+    else {
+      token = null;
+      fire("cumulus-id");
+      token = "t-bo";
+    }
+    failures.forEach((fail) => fail());
+    await settle();
+    assert.equal(storage.map.has("hrvst-usage:q:veil"), false, `${drop}: nothing kept on the device`);
+    hold = false;
+    api.track!("after");
+    fire("pagehide");
+    await settle();
+    assert.deepEqual(batches.slice(1), [["after"]], `${drop}: the dropped event is not sent`);
+  }
+});
