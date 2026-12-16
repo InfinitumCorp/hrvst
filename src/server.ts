@@ -1516,18 +1516,25 @@ if (self.endsWith("server.ts") || self.endsWith("server.js")) {
     console.error(`HRVST: ${error instanceof Error ? error.message : "could not start"}`);
     process.exit(1);
   }
-  // One backup at start, before anything changes the data file.
-  const backups = backupSchedule(process.env);
-  const dataFile = getBackend().file;
-  if (backups && dataFile) {
-    try {
-      const done = backupDataFile(dataFile, backups.dir, backups.keep);
-      if (done) console.log(`HRVST backup ${done}`);
-    } catch (error) {
-      console.error("HRVST backup failed:", error);
-    }
-  }
+  // A port that is taken (a second copy, another program) ends with a message, not a stack trace.
+  server.once("error", (error) => {
+    console.error(`HRVST could not listen on port ${port}: ${error.message}`);
+    process.exit(1);
+  });
   server.listen(port, "0.0.0.0", () => {
+    // One backup at start, before anything changes the data file (no request and no prune has run yet).
+    // Only once the port is ours: a start that fails over and over would otherwise add a backup each time,
+    // until the newest HRVST_BACKUP_KEEP held none of the older ones.
+    const backups = backupSchedule(process.env);
+    const dataFile = getBackend().file;
+    if (backups && dataFile) {
+      try {
+        const done = backupDataFile(dataFile, backups.dir, backups.keep);
+        if (done) console.log(`HRVST backup ${done}`);
+      } catch (error) {
+        console.error("HRVST backup failed:", error);
+      }
+    }
     console.log(`HRVST listening on ${port}`);
   });
   // Stop taking requests, write the store one last time, then exit.
