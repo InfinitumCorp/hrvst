@@ -5,8 +5,8 @@
  * plus `<name>.photos/`. Restoring is copying that folder's contents back (or pointing
  * `HRVST_DATA_FILE` at the copy). Photo files never change once written, so they are hard-linked
  * where the disk allows it and copied otherwise. A backup is built under a `.partial` name and renamed
- * when complete, so an interrupted one never looks finished; the oldest beyond `keep` are removed, and so
- * is any older than BACKUP_MAX_DAYS, however few there are.
+ * when complete, so an interrupted one never looks finished (one that fails is removed). The oldest beyond
+ * `keep` are removed, and so is any older than BACKUP_MAX_DAYS, however few there are.
  *
  * Saves are synchronous, so a backup taken from the event loop always sees a data file and photo
  * folder that belong together.
@@ -66,32 +66,69 @@ export function backupDataFile(file: string, dir: string, keep: number, now = ne
   const name = last ? `${base}-${last + 1}` : base;
   const part = join(dir, `${name}.partial`);
   mkdirSync(part, { mode: 0o700 });
-  const target = join(part, basename(file));
-  copyFileSync(file, target);
-  const photos = photoDir(file);
-  if (existsSync(photos)) {
-    const to = photoDir(target);
-    mkdirSync(to, { mode: 0o700 });
-    for (const photo of readdirSync(photos)) {
-      if (photo.endsWith(".tmp")) continue;
-      try {
-        linkSync(join(photos, photo), join(to, photo));
-      } catch {
-        copyFileSync(join(photos, photo), join(to, photo));
+  const done = join(dir, name);
+  try {
+    const target = join(part, basename(file));
+    copyFileSync(file, target);
+    const photos = photoDir(file);
+    if (existsSync(photos)) {
+      const to = photoDir(target);
+      mkdirSync(to, { mode: 0o700 });
+      for (const photo of readdirSync(photos)) {
+        if (photo.endsWith(".tmp")) continue;
+        try {
+          linkSync(join(photos, photo), join(to, photo));
+        } catch {
+          copyFileSync(join(photos, photo), join(to, photo));
+        }
       }
     }
+    renameSync(part, done);
+  } catch (error) {
+    // Usually a full disk. The half copy holds personal data and would keep the space the live saves need
+    // until the next backup, so it goes now.
+    rmSync(part, { recursive: true, force: true });
+    throw error;
   }
-  const done = join(dir, name);
-  renameSync(part, done);
+  removeOldBackups(dir, keep, name, now);
+  return done;
+}
+
+/** Remove the backups beyond the newest `keep`, and any older than BACKUP_MAX_DAYS. `spare` is never removed. */
+function removeOldBackups(dir: string, keep: number, spare: string, now: Date): void {
   const all = listBackups(dir);
   // Count alone is not enough: after a long stop, or with a changed schedule, the newest `keep` can
-  // include copies far older than the limit. The backup just made is never one of those removed.
+  // include copies far older than the limit.
   const extra = all.length - keep;
   const cutoff = now.getTime() - BACKUP_MAX_DAYS * 86_400_000;
   for (const [i, old] of all.entries()) {
-    if (old !== name && (i < extra || takenAt(old) < cutoff)) rmSync(join(dir, old), { recursive: true, force: true });
+    if (old !== spare && (i < extra || takenAt(old) < cutoff)) rmSync(join(dir, old), { recursive: true, force: true });
   }
-  return done;
+}
+
+/** Whether the backup in `folder` holds `file` byte for byte, with every photo beside it. */
+function holdsSame(folder: string, file: string): boolean {
+  const copy = join(folder, basename(file));
+  if (!existsSync(copy) || !readFileSync(copy).equals(readFileSync(file))) return false;
+  const photos = photoDir(file);
+  return !existsSync(photos) || readdirSync(photos).every((photo) => photo.endsWith(".tmp") || existsSync(join(photoDir(copy), photo)));
+}
+
+/**
+ * The backup a server takes as it starts. Skipped (null) while the newest backup is less than `hours` old and
+ * already holds the same data: a server that crashes and restarts over and over would otherwise add a copy
+ * each time, until the newest `keep` held none of the older states.
+ */
+export function backupAtStart(file: string, dir: string, keep: number, hours: number, now = new Date()): string | null {
+  const newest = listBackups(dir).at(-1);
+  if (newest && existsSync(file)) {
+    const age = now.getTime() - takenAt(newest);
+    if (age >= 0 && age < hours * 3_600_000 && holdsSame(join(dir, newest), file)) {
+      removeOldBackups(dir, keep, newest, now);
+      return null;
+    }
+  }
+  return backupDataFile(file, dir, keep, now);
 }
 
 export type DataFileReport = {
