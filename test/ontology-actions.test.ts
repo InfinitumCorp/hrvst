@@ -252,3 +252,27 @@ test("audit log recovers from a torn trailing write without losing acknowledged 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("create applies defaults for properties named like Object.prototype members", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({
+    name: "Odd",
+    version: 1,
+    primaryKey: "id",
+    properties: { id: { type: "string" }, toString: { type: "string", defaultValue: "dflt" } },
+  });
+  r.registerAction({
+    name: "makeOdd",
+    version: 1,
+    objectType: "Odd",
+    kind: "create",
+    parameters: { id: { type: "string", required: true } },
+    edits: { id: { param: "id" } },
+    policies: [{ role: "admin" }],
+  });
+  const store = new OntologyStore(r, { now: fixedNow, newId });
+  const ex = new ActionExecutor(r, store, new AuditLog({ now: fixedNow, newId }));
+  const res = ex.execute("makeOdd", admin, { params: { id: "o1" } });
+  assert.equal(res.status, "applied");
+  assert.equal(store.getObject("Odd", "o1")?.properties.toString, "dflt");
+});
