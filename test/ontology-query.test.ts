@@ -217,3 +217,22 @@ test("eq filter with an undefined value matches missing properties, same as with
   const ids = q.search("Record", { filters: [{ property: "price", op: "eq", value: undefined }] }).items.map((o: any) => o.id);
   assert.deepEqual(ids, ["r4"]);
 });
+
+test("search: paging edges, ne/exists on missing values, and eq index agrees with a scan", () => {
+  const { q } = build() as any;
+  const idsOf = (o: any) => o.items.map((x: any) => x.id);
+  // limit 0 still reports the total; offset past the end yields nothing.
+  const none = q.search("Record", { limit: 0 });
+  assert.equal(none.total, 4);
+  assert.deepEqual(none.items, []);
+  assert.deepEqual(idsOf(q.search("Record", { offset: 99 })), []);
+  // ne keeps objects where the property is missing.
+  assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "region", op: "ne", value: "msk" }] })), ["r3", "r4"]);
+  assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "ne", value: 10 }] })), ["r2", "r3", "r4"]);
+  // exists true/false/default.
+  assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "exists" }] })), ["r1", "r2", "r3"]);
+  assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "exists", value: false }] })), ["r4"]);
+  // Indexed eq is strictly typed: the string "10" does not match the number 10.
+  assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "eq", value: "10" }] })), []);
+  assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "eq", value: 10 }] })), ["r1"]);
+});
