@@ -272,3 +272,15 @@ test("link property validation ignores inherited Object.prototype members", () =
   s.createObject("Source", { id: "st" });
   assert.throws(() => s.link("tagged", "rt", "st", {}), /Missing required link property 'constructor'/);
 });
+
+test("aggregate: metrics on a declared 'constructor' property ignore inherited members", () => {
+  const r = registry();
+  r.registerObjectType({ name: "Odd", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "number" } } });
+  r.registerMetric({ name: "oddSet", version: 1, objectType: "Odd", computation: "count", property: "constructor" });
+  r.registerMetric({ name: "oddMax", version: 1, objectType: "Odd", computation: "max", property: "constructor" });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Odd", { id: "o1" });
+  s.createObject("Odd", JSON.parse('{"id":"o2","constructor":5}'));
+  assert.equal(s.aggregate("oddSet")[0].value, 1);
+  assert.equal(s.aggregate("oddMax")[0].value, 5);
+});

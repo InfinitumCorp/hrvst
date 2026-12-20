@@ -263,10 +263,12 @@ export class OntologyStore {
       if (v !== null && (typeof v !== 'number' || !Number.isFinite(v))) throw new Error(`Metric '${metric.name}': custom computation returned a non-number`);
       return v;
     }
+    // Read by own property: a declared name like 'constructor' must not match Object.prototype members.
+    const own = (r: ObjectInstance): unknown => (Object.hasOwn(r.properties, metric.property!) ? r.properties[metric.property!] : undefined);
     if (metric.computation === 'count') {
-      return metric.property ? rows.filter((r) => r.properties[metric.property!] !== undefined && r.properties[metric.property!] !== null).length : rows.length;
+      return metric.property ? rows.filter((r) => own(r) !== undefined && own(r) !== null).length : rows.length;
     }
-    const values = rows.map((r) => r.properties[metric.property!]).filter((v): v is number => typeof v === 'number');
+    const values = rows.map((r) => own(r)).filter((v): v is number => typeof v === 'number');
     if (values.length === 0) return metric.computation === 'sum' ? 0 : null;
     switch (metric.computation) {
       case 'sum':
