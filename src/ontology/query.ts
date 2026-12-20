@@ -8,6 +8,7 @@
  * queries over an unchanged store do not rescan every object.
  */
 import { isDatetimeValue, parseDatetime, type OntologyRegistry } from './registry.ts';
+import { canonicalJson } from './audit.ts';
 import type { OntologyStore } from './store.ts';
 import type { LinkInstance, ObjectInstance } from './types.ts';
 
@@ -84,6 +85,13 @@ function compare(a: unknown, b: unknown): number {
   const sa = typeof a === 'string' ? a : JSON.stringify(a);
   const sb = typeof b === 'string' ? b : JSON.stringify(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+/** Strict equality, except json objects/arrays compare structurally (key order is irrelevant). */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
+  return canonicalJson(a) === canonicalJson(b);
 }
 
 function boundedInt(v: unknown, name: string, min: number, max: number, fallback: number): number {
@@ -174,9 +182,9 @@ export class OntologyQuery {
     const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? parseDatetime(x) : x);
     switch (f.op) {
       case 'eq':
-        return ptype === 'datetime' && present ? num(v) === num(f.value) : v === f.value;
+        return ptype === 'datetime' && present ? num(v) === num(f.value) : same(v, f.value);
       case 'ne':
-        return ptype === 'datetime' && present ? num(v) !== num(f.value) : v !== f.value;
+        return ptype === 'datetime' && present ? num(v) !== num(f.value) : !same(v, f.value);
       case 'gt':
         return present && compare(num(v), num(f.value)) > 0;
       case 'gte':
@@ -187,7 +195,7 @@ export class OntologyQuery {
         return present && compare(num(v), num(f.value)) <= 0;
       case 'in':
         // Datetimes match by instant, like eq.
-        return ptype === 'datetime' && present ? (f.value as unknown[]).some((x) => num(x) === num(v)) : (f.value as unknown[]).includes(v);
+        return ptype === 'datetime' && present ? (f.value as unknown[]).some((x) => num(x) === num(v)) : (f.value as unknown[]).some((x) => same(x, v));
       case 'contains':
         return typeof v === 'string' && v.toLowerCase().includes((f.value as string).toLowerCase());
       case 'prefix':

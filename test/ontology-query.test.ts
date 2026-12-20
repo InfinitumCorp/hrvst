@@ -362,8 +362,10 @@ test("search: boolean, json and signed-zero properties filter and sort consisten
   const found = (filters: any[]) => ids(q.search("R", { filters }).items);
   assert.deepEqual(found([{ property: "ok", op: "eq", value: false }]), ["b", "c"]);
   assert.throws(() => q.search("R", { filters: [{ property: "ok", op: "gt", value: false }] }), /does not suit a boolean/);
-  // Object values never match by eq (they are not indexed); exists still sees them.
-  assert.deepEqual(found([{ property: "m", op: "eq", value: { x: 1 } }]), []);
+  // Object values match structurally (not indexed, but compared by content); exists still sees them.
+  assert.deepEqual(found([{ property: "m", op: "eq", value: { x: 1 } }]), ["a"]);
+  assert.deepEqual(found([{ property: "m", op: "ne", value: { x: 1 } }]), ["b", "c"]);
+  assert.deepEqual(found([{ property: "m", op: "in", value: [{ x: 2 }, 5] }]), ["b"]);
   assert.deepEqual(found([{ property: "m", op: "exists" }]), ["a", "b"]);
   // Missing values sort last; false sorts before true.
   assert.deepEqual(ids(q.search("R", { sort: { property: "ok" } }).items), ["b", "c", "a"]);
