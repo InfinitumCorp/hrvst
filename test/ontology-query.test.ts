@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OntologyRegistry } from "../src/ontology/registry.ts";
 import { OntologyStore } from "../src/ontology/store.ts";
-import { OntologyQuery, MAX_DEPTH, MAX_LIMIT } from "../src/ontology/query.ts";
+import { OntologyQuery, MAX_DEPTH, MAX_LIMIT, MAX_PATHS } from "../src/ontology/query.ts";
 
 const fixedNow = () => new Date("2026-12-20T12:00:00.000Z");
 
@@ -540,4 +540,17 @@ test("search: scalar json values match eq/ne/in by type and survive falsy values
   assert.deepEqual(find("eq", [0]), ["e"]);
   assert.deepEqual(find("in", [0, false]), ["a", "c"]);
   assert.deepEqual(find("ne", 0), ["b", "c", "d", "e"]);
+});
+
+test("paths: a path from an object to itself is empty (simple paths only), and maxPaths above the cap is clamped", () => {
+  const { q } = build();
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }, { maxDepth: MAX_DEPTH }), []);
+  assert.doesNotThrow(() => q.paths({ type: "Owner", id: "o1" }, { type: "Record", id: "r1" }, { maxPaths: MAX_PATHS * 10 }));
+});
+
+test("search: 'contains' ignores case but 'prefix' is case-sensitive", () => {
+  const { q } = build();
+  const ids = (items: { id: string }[]) => items.map((i) => i.id);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "contains", value: "APPLE" }], sort: { property: "id" } }).items), ["r1", "r3"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "prefix", value: "apple" }] }).items), ["r3"]);
 });
