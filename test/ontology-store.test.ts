@@ -615,3 +615,17 @@ test("where matches json values structurally, regardless of key order", () => {
   assert.equal(s.listObjects("Tagged", { meta: { a: 2 } }).length, 1);
   assert.equal(s.listObjects("Tagged", { meta: { a: 3 } }).length, 0);
 });
+
+test("where json matching handles nested values, array order, and null/type mismatches", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Tagged", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Tagged", { id: "t1", meta: { n: { x: 1, y: [1, 2] }, z: 0 } });
+  s.createObject("Tagged", { id: "t2", meta: [1, 2] });
+  s.createObject("Tagged", { id: "t3", meta: null });
+  assert.equal(s.listObjects("Tagged", { meta: { z: 0, n: { y: [1, 2], x: 1 } } }).length, 1);
+  assert.equal(s.listObjects("Tagged", { meta: { z: 0, n: { y: [2, 1], x: 1 } } }).length, 0);
+  assert.deepEqual(s.listObjects("Tagged", { meta: [1, 2] }).map((o) => o.id), ["t2"]);
+  assert.equal(s.listObjects("Tagged", { meta: { 0: 1, 1: 2 } }).length, 0);
+  assert.deepEqual(s.listObjects("Tagged", { meta: null }).map((o) => o.id), ["t3"]);
+});
