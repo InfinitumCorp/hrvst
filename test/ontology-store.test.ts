@@ -494,3 +494,16 @@ test("restore: free-text (host-dependent) timestamps are rejected, not guessed",
   snap.objects.find((x: any) => x.id === "r1").createdAt = "March 5 2026";
   assert.throws(() => new OntologyStore(registry(), { now: fixedNow, newId }).restore(snap), /createdAt must be an ISO timestamp/);
 });
+
+test("restore: a link with a free-text or non-string createdAt is rejected and the store is unchanged", () => {
+  const { s } = seeded();
+  s.link("owns", "o1", "r1");
+  for (const bad of ["March 5 2026", "", 12345, null] as any[]) {
+    const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+    assert.ok(snap.links.length > 0);
+    snap.links[0].createdAt = bad;
+    const target = new OntologyStore(registry(), { now: fixedNow, newId });
+    assert.throws(() => target.restore(snap), /createdAt must be an ISO timestamp/);
+    assert.equal(target.snapshot().objects.length, 0);
+  }
+});
