@@ -14,13 +14,19 @@ const CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many
 const COMPUTATIONS = new Set(['sum', 'avg', 'count', 'min', 'max', 'custom']);
 /** Names are identifiers so they can be used in routes, tool names and persisted keys. */
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
-/** ISO 8601 date or date-time (the form JSON persistence writes). */
 /** Parses an ISO datetime; a string with no zone designator is read as UTC, never the host's local time. */
 export function parseDatetime(v: string): number {
   return Date.parse(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v) ? v + 'Z' : v);
 }
 
+/** ISO 8601 date or date-time (the form JSON persistence writes). */
 const ISO_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/** True for a valid Date or a strict ISO 8601 string (same rule as object datetime properties). */
+export function isDatetimeValue(v: unknown): boolean {
+  if (v instanceof Date) return !Number.isNaN(v.getTime());
+  return typeof v === 'string' && ISO_RE.test(v) && !Number.isNaN(parseDatetime(v));
+}
 
 export interface ValidateOptions {
   /** Allow a partial write: missing required properties are not reported (for updates). */
@@ -66,7 +72,7 @@ function valueError(name: string, def: PropertyDefinition, val: unknown): string
       return typeof val === 'boolean' ? undefined : `property '${name}' must be boolean, got ${typeof val}`;
     case 'datetime':
       if (val instanceof Date) return Number.isNaN(val.getTime()) ? `property '${name}' is an invalid date` : undefined;
-      if (typeof val === 'string' && ISO_RE.test(val) && !Number.isNaN(Date.parse(val))) return undefined;
+      if (isDatetimeValue(val)) return undefined;
       return `property '${name}' must be a Date or ISO 8601 string`;
     case 'json':
       try {

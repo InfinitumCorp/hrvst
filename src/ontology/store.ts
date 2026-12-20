@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { parseDatetime, type OntologyRegistry } from './registry.ts';
+import { isDatetimeValue, parseDatetime, type OntologyRegistry } from './registry.ts';
 import type { LinkInstance, LinkTypeDefinition, MetricDefinition, ObjectInstance, PropertyDefinition } from './types.ts';
 
 export const STORE_FORMAT = 'hrvst-ontology-store';
@@ -400,7 +400,7 @@ function linkPropertyErrors(lt: LinkTypeDefinition, properties: Record<string, a
       def.type === 'string' ? typeof v === 'string' :
       def.type === 'number' ? typeof v === 'number' && Number.isFinite(v) :
       def.type === 'boolean' ? typeof v === 'boolean' :
-      def.type === 'datetime' ? (v instanceof Date && !Number.isNaN(v.getTime())) || (typeof v === 'string' && !Number.isNaN(Date.parse(v))) :
+      def.type === 'datetime' ? isDatetimeValue(v) :
       true;
     if (!ok) errors.push(`Link property '${k}' must be ${def.type}`);
   }

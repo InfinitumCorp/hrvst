@@ -455,3 +455,13 @@ test('offset-less datetimes are read as UTC regardless of the host timezone', ()
     if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev;
   }
 });
+
+test("link datetime properties accept strict ISO only, not host-dependent free text", () => {
+  const r = registry();
+  r.registerLinkType({ name: "seen", version: 1, sourceType: "Owner", targetType: "Record", cardinality: "many-to-many", properties: { at: { type: "datetime" } } });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Owner", { id: "o1" });
+  s.createObject("Record", { id: "r1" });
+  assert.throws(() => s.link("seen", "o1", "r1", { at: "March 5 2026" }), /must be datetime/);
+  assert.ok(s.link("seen", "o1", "r1", { at: "2026-12-20T10:00:00Z" }));
+});
