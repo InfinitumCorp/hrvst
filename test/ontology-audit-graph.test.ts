@@ -1,0 +1,104 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { AuditLog, GENESIS_HASH, canonicalJson, verifyChain } from '../src/ontology/audit.ts';
+import { LineageGraph } from '../src/ontology/graph.ts';
+import type { LineageEdge } from '../src/ontology/types.ts';
+
+const input = (n: number) => ({
+  outcome: 'applied' as const,
+  actor: 'a',
+  actionName: 'act',
+  objectType: 'T',
+  objectId: `o${n}`,
+  parameters: { n },
+});
+
+test('canonicalJson ignores key order and undefined values', () => {
+  assert.equal(canonicalJson({ b: 1, a: { d: 2, c: undefined } }), canonicalJson({ a: { d: 2 }, b: 1 }));
+});
+
+test('audit chain links entries and detects tampering, reordering and removal', () => {
+  const log = new AuditLog();
+  for (let i = 1; i <= 3; i++) log.append(input(i));
+  assert.equal(log.entries()[0].previousHash, GENESIS_HASH);
+  assert.equal(log.head(), log.entries()[2].hash);
+  assert.ok(log.verify().valid);
+  const e = log.entries();
+  assert.equal(verifyChain([{ ...e[0], actor: 'evil' }, e[1], e[2]]).brokenAt, 1);
+  assert.equal(verifyChain([e[1], e[0], e[2]]).brokenAt, 1);
+  assert.equal(verifyChain([e[0], e[2]]).brokenAt, 2);
+  assert.throws(() => { (e[0] as any).actor = 'x'; }, TypeError);
+});
+
+test('audit entries filter by field', () => {
+  const log = new AuditLog();
+  log.append(input(1));
+  log.append({ ...input(2), actor: 'b' });
+  assert.equal(log.entries({ actor: 'b' }).length, 1);
+  assert.equal(log.entries({ objectId: 'o1' }).length, 1);
+});
+
+test('audit file persists, reloads, drops a torn tail and rejects tampering', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-'));
+  try {
+    const file = join(dir, 'sub', 'audit.jsonl');
+    const a = new AuditLog({ file });
+    a.append(input(1));
+    a.append(input(2));
+    appendFileSync(file, '{"seq":3,"trunc');
+    const b = new AuditLog({ file });
+    assert.equal(b.length, 2);
+    assert.equal(b.head(), a.head());
+    b.append(input(3));
+    assert.equal(new AuditLog({ file }).length, 3);
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"actor":"a"', '"actor":"z"'));
+    assert.throws(() => new AuditLog({ file }), /failed verification at entry 1/);
+    writeFileSync(file, 'not json\n');
+    assert.throws(() => new AuditLog({ file }), /not valid JSON/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const edge = (id: string, up: string, down: string, extra: Partial<LineageEdge> = {}): LineageEdge => ({
+  id, upstreamId: up, upstreamType: 'T', downstreamId: down, downstreamType: 'T',
+  transformation: 'x', timestamp: '2026-01-01T00:00:00Z', ...extra,
+});
+
+test('lineage rejects invalid and duplicate edges', () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge('e', 'a', 'a')), /own upstream/);
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { timestamp: 'nope' })), /ISO date/);
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { fieldLevel: [{ upstreamField: '', downstreamField: 'f' }] })), /field mappings/);
+  g.addEdge(edge('e', 'a', 'b'));
+  assert.throws(() => g.addEdge(edge('e', 'b', 'c')), /already exists/);
+});
+
+test('lineage returns copies, not internal state', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('e', 'a', 'b'));
+  g.getEdge('e')!.transformation = 'mutated';
+  assert.equal(g.getEdge('e')!.transformation, 'x');
+});
+
+test('impact and provenance walk transitively and terminate on cycles', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('1', 'a', 'b'));
+  g.addEdge(edge('2', 'b', 'c'));
+  g.addEdge(edge('3', 'c', 'a'));
+  const r = g.impactAnalysis('a');
+  assert.deepEqual(r.affectedObjectIds, ['b', 'c']);
+  assert.equal(r.totalAffected, 2);
+  assert.deepEqual(g.provenance('a').affectedObjectIds, ['c', 'b']);
+});
+
+test('fieldImpact follows mappings and treats unmapped edges as whole-object', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('1', 'a', 'b', { fieldLevel: [{ upstreamField: 'x', downstreamField: 'y' }, { upstreamField: 'z', downstreamField: 'w' }] }));
+  g.addEdge(edge('2', 'b', 'c'));
+  assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'y' }, { objectId: 'c', field: '*' }]);
+  assert.deepEqual(g.fieldImpact('a', 'unmapped'), []);
+});
