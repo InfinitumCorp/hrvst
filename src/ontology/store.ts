@@ -239,7 +239,7 @@ export class OntologyStore {
   /** Links of one type (or all), optionally only from a source id or to a target id. Sorted by creation then id. */
   public listLinks(filter: { linkType?: string; sourceId?: string; targetId?: string } = {}): LinkInstance[] {
     return Array.from(this.links.values())
-      .filter((l) => (!filter.linkType || l.linkType === filter.linkType) && (filter.sourceId === undefined || l.sourceId === filter.sourceId) && (filter.targetId === undefined || l.targetId === filter.targetId))
+      .filter((l) => (filter.linkType === undefined || l.linkType === filter.linkType) && (filter.sourceId === undefined || l.sourceId === filter.sourceId) && (filter.targetId === undefined || l.targetId === filter.targetId))
       .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
       .map(clone);
   }

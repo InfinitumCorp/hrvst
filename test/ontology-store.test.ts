@@ -522,3 +522,11 @@ test("persistence: a snapshot file with a UTF-8 BOM still loads", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("listLinks: an empty-string linkType matches nothing instead of being ignored", () => {
+  const { s } = seeded();
+  s.link("owns", "o1", "r1");
+  assert.equal(s.listLinks({ linkType: "" }).length, 0);
+  assert.equal(s.listLinks({ linkType: "owns" }).length, 1);
+  assert.equal(s.listLinks({}).length, 1);
+});
