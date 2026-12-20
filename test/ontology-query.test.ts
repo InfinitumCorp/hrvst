@@ -263,3 +263,16 @@ test("traversal: bad inputs are refused, and limits are clamped", () => {
   // An oversized maxDepth is clamped, not rejected.
   assert.ok(q.reachable("Record", "r1", { maxDepth: 999 }).length > 0);
 });
+
+test("search: datetimes stored from Date objects filter and sort like ISO strings", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "R", version: 1, primaryKey: "id", properties: { id: { type: "string" }, at: { type: "datetime" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("R", { id: "a", at: new Date("2026-01-01T00:00:00Z") });
+  s.createObject("R", { id: "b", at: "2026-01-02T00:00:00Z" });
+  const q = new OntologyQuery(r, s);
+  const idsOf = (res: { items: { id: string }[] }) => res.items.map((i) => i.id);
+  assert.deepEqual(idsOf(q.search("R", { filters: [{ property: "at", op: "gt", value: "2026-01-01T12:00:00Z" }] })), ["b"]);
+  assert.deepEqual(idsOf(q.search("R", { filters: [{ property: "at", op: "eq", value: "2026-01-01T03:00:00+03:00" }] })), ["a"]);
+  assert.deepEqual(idsOf(q.search("R", { sort: { property: "at", direction: "desc" } })), ["b", "a"]);
+});
