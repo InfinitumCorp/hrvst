@@ -207,7 +207,7 @@ export class OntologyQuery {
     if (options.sort && options.sort.property !== 'id' && !Object.hasOwn(def.properties, options.sort.property)) {
       throw new Error(`Cannot sort '${type}' by unknown property '${String(options.sort.property)}'`);
     }
-    if (options.sort?.direction && options.sort.direction !== 'asc' && options.sort.direction !== 'desc') throw new Error('sort direction must be asc or desc');
+    if (options.sort?.direction != null && options.sort.direction !== 'asc' && options.sort.direction !== 'desc') throw new Error('sort direction must be asc or desc');
     if (options.select !== undefined && !Array.isArray(options.select)) throw new Error('select must be an array of property names');
     for (const p of options.select ?? []) {
       if (p !== 'id' && !Object.hasOwn(def.properties, p)) throw new Error(`Cannot select unknown property '${String(p)}' of '${type}'`);
