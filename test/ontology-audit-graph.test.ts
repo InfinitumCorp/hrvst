@@ -284,3 +284,22 @@ test('addEdge snapshots the caller\'s edge: later mutation does not change the r
   assert.equal(g.getEdge('e')!.downstreamId, 'b');
   assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'y' }]);
 });
+
+test('an unserialisable entry is rejected without advancing the chain or touching the file', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-unser-'));
+  try {
+    const file = join(dir, 'audit.jsonl');
+    const log = new AuditLog({ file });
+    const first = log.append(input(1));
+    const before = readFileSync(file, 'utf8');
+    assert.throws(() => log.append({ ...input(2), parameters: { big: 10n } }));
+    assert.equal(log.length, 1);
+    assert.equal(log.head(), first.hash);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    assert.equal(log.append(input(3)).seq, 2);
+    assert.ok(log.verify().valid);
+    assert.ok(new AuditLog({ file }).verify().valid);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
