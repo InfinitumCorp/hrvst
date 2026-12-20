@@ -42,17 +42,27 @@ export interface StoreOptions {
   newId?: () => string;
 }
 
-/** Converts Date values to ISO strings and fills defaults so stored values are JSON-stable. */
+/** One canonical form (UTC, ISO 8601) for a datetime value; anything unparseable is returned unchanged. */
+function canonicalDatetime(v: any): any {
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'string') {
+    const t = Date.parse(v);
+    if (!Number.isNaN(t)) return new Date(t).toISOString();
+  }
+  return v;
+}
+
+/** Converts Date values to ISO strings (datetimes to one canonical form) and fills defaults so stored values are JSON-stable. */
 function normalise(schema: Record<string, PropertyDefinition>, props: Record<string, any>, fillDefaults: boolean): Record<string, any> {
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(props)) {
     if (v === undefined) continue;
-    out[k] = v instanceof Date ? v.toISOString() : v;
+    out[k] = Object.hasOwn(schema, k) && schema[k].type === 'datetime' ? canonicalDatetime(v) : v instanceof Date ? v.toISOString() : v;
   }
   if (fillDefaults) {
     for (const [k, def] of Object.entries(schema)) {
       if ((!Object.hasOwn(out, k) || out[k] === null) && def.defaultValue !== undefined) {
-        out[k] = def.defaultValue instanceof Date ? def.defaultValue.toISOString() : structuredClone(def.defaultValue);
+        out[k] = def.type === 'datetime' ? canonicalDatetime(def.defaultValue) : def.defaultValue instanceof Date ? def.defaultValue.toISOString() : structuredClone(def.defaultValue);
       }
     }
   }

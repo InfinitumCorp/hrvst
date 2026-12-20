@@ -434,3 +434,11 @@ test("persistence: a failed save leaves no temp file behind and the previous fil
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("objects: datetime strings are stored in one canonical UTC form, on create and update", () => {
+  const { s } = seeded();
+  s.createObject("Record", { id: "rz", capturedAt: "2026-12-20T15:00:00+03:00" });
+  assert.equal(s.getObject("Record", "rz")!.properties.capturedAt, "2026-12-20T12:00:00.000Z");
+  s.updateObject("Record", "rz", { capturedAt: "2026-12-21T00:00:00-05:00" });
+  assert.equal(s.getObject("Record", "rz")!.properties.capturedAt, "2026-12-21T05:00:00.000Z");
+});
