@@ -41,6 +41,15 @@ test('audit entries filter by field', () => {
   assert.equal(log.entries({ objectId: 'o1' }).length, 1);
 });
 
+test('audit entries() treats an empty-string filter as a value to match, not as "no filter"', () => {
+  const log = new AuditLog();
+  log.append(input(1));
+  log.append(input(2));
+  assert.equal(log.entries({ objectId: '' }).length, 0);
+  assert.equal(log.entries({ actor: '' }).length, 0);
+  assert.equal(log.entries({}).length, 2);
+});
+
 test('audit file persists, reloads, drops a torn tail and rejects tampering', () => {
   const dir = mkdtempSync(join(tmpdir(), 'audit-'));
   try {

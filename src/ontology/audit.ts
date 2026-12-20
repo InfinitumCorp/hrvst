@@ -154,13 +154,13 @@ export class AuditLog {
 
   /** Entries in order; each is frozen, and the returned array is a copy. */
   public entries(filter: { objectType?: string; objectId?: string; actor?: string; actionName?: string } | null = {}): AuditLogEntry[] {
-    filter ??= {}; // null means "no filter", like undefined
+    filter ??= {}; // null means "no filter", like undefined; an empty string is a real (non-matching) value
     return this.log.filter(
       (e) =>
-        (!filter.objectType || e.objectType === filter.objectType) &&
-        (!filter.objectId || e.objectId === filter.objectId) &&
-        (!filter.actor || e.actor === filter.actor) &&
-        (!filter.actionName || e.actionName === filter.actionName),
+        (filter.objectType === undefined || e.objectType === filter.objectType) &&
+        (filter.objectId === undefined || e.objectId === filter.objectId) &&
+        (filter.actor === undefined || e.actor === filter.actor) &&
+        (filter.actionName === undefined || e.actionName === filter.actionName),
     );
   }
 
