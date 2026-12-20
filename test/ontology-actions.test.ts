@@ -384,3 +384,13 @@ test("missing actor, throwing/mutating policy conditions and no-op updates", () 
   assert.deepEqual(noop.changedFields, []);
   assert.equal(audit.entries().length, before + 1);
 });
+
+test("a null request or options is treated as empty instead of throwing", () => {
+  const { audit, ex } = setup();
+  const res = ex.execute("cancelJob", u1, null as any, null as any);
+  assert.equal(res.ok, false);
+  assert.equal(res.status, "invalid");
+  assert.deepEqual(res.errors, ["Missing required property 'reason'"]);
+  assert.equal(audit.entries().length, 1);
+  assert.equal(ex.plan("cancelJob", u1, null as any).status, "invalid");
+});
