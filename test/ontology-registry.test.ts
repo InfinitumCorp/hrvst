@@ -284,3 +284,13 @@ test("registering cannot smuggle in a deprecated flag or revive a type by passin
   assert.equal(r.getObjectType("Source")!.deprecated, true);
   assert.equal(r.getObjectType("Source")!.deprecationReason, "old");
 });
+
+test("registered object types are isolated from later mutation of the caller's definition", () => {
+  const r = registry();
+  const def = { ...source, name: "Iso", tags: ["a"], properties: { ...source.properties, note: { type: "string" as const } } };
+  r.registerObjectType(def);
+  def.tags.push("b");
+  (def.properties.note as any).type = "bogus";
+  assert.deepEqual(r.getObjectType("Iso")!.tags, ["a"]);
+  assert.equal(r.getObjectType("Iso")!.properties.note.type, "string");
+});

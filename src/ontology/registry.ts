@@ -112,7 +112,10 @@ export class OntologyRegistry {
       throw new Error(`ObjectType '${def.name}': tags must be non-empty strings`);
     }
     const existing = this.objectTypes.get(def.name);
-    const next: ObjectTypeDefinition = { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } };
+    // Copy tags and property definitions so later caller mutation cannot bypass validation.
+    const props = Object.fromEntries(Object.entries(def.properties).map(([k, v]) => [k, { ...v }]));
+    const next: ObjectTypeDefinition = { ...def, properties: { ...props, [def.primaryKey]: { ...pk, required: true } } };
+    if (def.tags) next.tags = [...def.tags];
     // An upgrade must not quietly revive a deprecated type; only a deliberate new type does that.
     // Deprecation is only set through deprecateObjectType, so drop any flag the caller supplied.
     delete next.deprecated;
