@@ -38,23 +38,24 @@ export class LineageGraph {
         throw new Error(`Invalid lineage edge '${edge.id}': field mappings need upstreamField and downstreamField`);
       }
     }
-    this.edges.set(edge.id, { ...edge, fieldLevel: edge.fieldLevel?.map((f) => ({ ...f })) });
+    this.edges.set(edge.id, structuredClone({ ...edge, fieldLevel: edge.fieldLevel?.map((f) => ({ ...f })) }));
   }
 
   public getEdge(id: string): LineageEdge | undefined {
-    return this.edges.get(id);
+    const e = this.edges.get(id);
+    return e ? structuredClone(e) : undefined;
   }
 
   public listEdges(): LineageEdge[] {
-    return Array.from(this.edges.values());
+    return Array.from(this.edges.values(), (e) => structuredClone(e));
   }
 
   public getUpstream(objectId: string): LineageEdge[] {
-    return this.listEdges().filter((e) => e.downstreamId === objectId);
+    return Array.from(this.edges.values()).filter((e) => e.downstreamId === objectId).map((e) => structuredClone(e));
   }
 
   public getDownstream(objectId: string): LineageEdge[] {
-    return this.listEdges().filter((e) => e.upstreamId === objectId);
+    return Array.from(this.edges.values()).filter((e) => e.upstreamId === objectId).map((e) => structuredClone(e));
   }
 
   /** Everything downstream of objectId (transitively). Terminates on cycles. */

@@ -186,3 +186,16 @@ test("lineage: field-level impact follows column mappings; unmapped edges affect
   assert.deepEqual(g.fieldImpact("source", "unused"), []);
   assert.deepEqual(g.fieldImpact("source", "*").map((r) => r.field), ["text", "origin", "summary", "*"]);
 });
+
+test("lineage: recorded edges cannot be mutated through returned or input objects", () => {
+  const g = new LineageGraph();
+  const input = edge("m", "a", "b", [{ upstreamField: "x", downstreamField: "y" }]);
+  g.addEdge(input);
+  input.downstreamId = "zzz";
+  input.fieldLevel![0].downstreamField = "zzz";
+  g.getEdge("m")!.downstreamId = "evil";
+  g.listEdges()[0].fieldLevel![0].downstreamField = "evil";
+  g.getDownstream("a")[0].downstreamId = "evil";
+  assert.equal(g.getEdge("m")!.downstreamId, "b");
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
+});
