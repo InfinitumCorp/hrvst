@@ -199,3 +199,17 @@ test("lineage: recorded edges cannot be mutated through returned or input object
   assert.equal(g.getEdge("m")!.downstreamId, "b");
   assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
 });
+
+test("a new object type version may not drop a property an action edits or a policy names", () => {
+  const r = registry();
+  r.registerAction({
+    name: "SetStatus", version: 1, objectType: "HarvestJob", parameters: { status: { type: "string" } },
+    edits: { status: { param: "status" } }, policies: [{ columns: ["records"] }],
+  });
+  const { status: _s, ...noStatus } = harvestJob.properties;
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: noStatus }), /drops 'status', used by action 'SetStatus'/);
+  const { records: _r, ...noRecords } = harvestJob.properties;
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: noRecords }), /drops 'records', used by action 'SetStatus'/);
+  r.registerObjectType({ ...harvestJob, version: 2, properties: { ...harvestJob.properties, extra: { type: "string" } } });
+  assert.equal(r.getObjectType("HarvestJob")!.version, 2);
+});
