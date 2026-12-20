@@ -182,7 +182,8 @@ export class OntologyQuery {
       case 'lte':
         return present && compare(num(v), num(f.value)) <= 0;
       case 'in':
-        return (f.value as unknown[]).includes(v);
+        // Datetimes match by instant, like eq.
+        return ptype === 'datetime' && present ? (f.value as unknown[]).some((x) => num(x) === num(v)) : (f.value as unknown[]).includes(v);
       case 'contains':
         return typeof v === 'string' && v.toLowerCase().includes((f.value as string).toLowerCase());
       case 'prefix':
