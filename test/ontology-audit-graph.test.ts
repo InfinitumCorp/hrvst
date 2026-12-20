@@ -137,3 +137,29 @@ test('canonicalJson handles primitives, arrays and unserialisable values like JS
   assert.equal(canonicalJson([1, undefined, { b: 1, a: 2 }]), '[1,null,{"a":2,"b":1}]');
   assert.notEqual(canonicalJson({ a: 1 }), canonicalJson({ a: '1' }));
 });
+
+test('audit file recovers from a torn tail that is multibyte or the only content', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-torn-'));
+  try {
+    const only = join(dir, 'only.jsonl');
+    writeFileSync(only, '{"seq":1,"actor":"é');
+    const a = new AuditLog({ file: only });
+    assert.equal(a.length, 0);
+    assert.equal(readFileSync(only, 'utf8'), '');
+    a.append(input(1));
+    assert.equal(new AuditLog({ file: only }).length, 1);
+
+    const multi = join(dir, 'multi.jsonl');
+    const first = new AuditLog({ file: multi });
+    first.append({ ...input(1), actor: 'ünï—日本' });
+    const good = readFileSync(multi, 'utf8');
+    appendFileSync(multi, '{"seq":2,"actor":"日本語');
+    const second = new AuditLog({ file: multi });
+    assert.equal(second.length, 1);
+    assert.equal(readFileSync(multi, 'utf8'), good);
+    second.append(input(2));
+    assert.ok(new AuditLog({ file: multi }).verify().valid);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
