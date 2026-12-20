@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { AuditLog, GENESIS_HASH, canonicalJson, verifyChain } from '../src/ontology/audit.ts';
@@ -471,4 +471,26 @@ test('spreading a whole earlier entry into append cannot forge id, seq, timestam
   assert.equal(second.objectId, 'o2');
   assert.equal(log.verify().valid, true);
   assert.equal(log.length, 2);
+});
+
+test('a failed file write leaves the in-memory log unchanged and the next append reuses the same seq', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-fail-'));
+  try {
+    const file = join(dir, 'log.jsonl');
+    const log = new AuditLog({ file });
+    log.append(input(1));
+    const head = log.head();
+    rmSync(file);
+    mkdirSync(file); // appending to a directory fails
+    assert.throws(() => log.append(input(2)));
+    assert.equal(log.length, 1);
+    assert.equal(log.head(), head);
+    assert.ok(log.verify().valid);
+    rmSync(file, { recursive: true });
+    const e = log.append(input(3));
+    assert.equal(e.seq, 2);
+    assert.equal(e.previousHash, head);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
