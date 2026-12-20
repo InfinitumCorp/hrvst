@@ -183,3 +183,30 @@ test("hrvst ontology: stats count what was projected, and an empty board project
   const empty = buildHrvstOntology({ ...board, captures: [], packets: [], missions: [], grants: [], ledger: [], signals: [], balances: {} }, { now: fixedNow });
   assert.deepEqual(empty.stats, { objects: 0, links: 0, lineageEdges: 0 });
 });
+
+test("hrvst ontology: missions, grants and signals for an erased packet keep their objects but get no dangling link or lineage", () => {
+  const { board, packet, grant, mission, signal } = liveBoard();
+  const gone = "pkt-erased";
+  const o = buildHrvstOntology(
+    {
+      ...board,
+      missions: board.missions.map((m) => (m.id === mission.id ? { ...m, packetId: gone } : m)),
+      grants: board.grants.map((g) => (g.id === grant.id ? { ...g, packetId: gone } : g)),
+      signals: board.signals.map((s) => (s.id === signal.id ? { ...s, packetId: gone } : s)),
+    },
+    { now: fixedNow },
+  );
+  assert.ok(o.store.getObject("Mission", mission.id));
+  assert.ok(o.store.getObject("Grant", grant.id));
+  assert.ok(o.store.getObject("Signal", signal.id));
+  for (const [type, id, link] of [["Mission", mission.id, "submittedFor"], ["Grant", grant.id, "licensedAs"], ["Signal", signal.id, "signalled"]] as const) {
+    assert.deepEqual(o.query.neighbours(type, id, { linkTypes: [link] }), [], `${type} has no ${link} link`);
+  }
+  for (const e of o.lineage.listEdges()) {
+    assert.notEqual(e.upstreamId, node("Packet", gone));
+    assert.notEqual(e.downstreamId, node("Packet", gone));
+  }
+  // the grant's licensee link does not depend on the packet
+  assert.ok(o.query.neighbours("Grant", grant.id, { linkTypes: ["licensee"] }).length > 0);
+  assert.ok(o.store.getObject("Packet", packet.id));
+});
