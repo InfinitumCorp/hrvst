@@ -291,9 +291,9 @@ export class OntologyStore {
       case 'avg':
         return values.reduce((a, b) => a + b, 0) / values.length;
       case 'min':
-        return Math.min(...values);
+        return values.reduce((a, b) => (b < a ? b : a)); // not Math.min(...values): spreading a huge array overflows the stack
       case 'max':
-        return Math.max(...values);
+        return values.reduce((a, b) => (b > a ? b : a));
     }
     return null;
   }

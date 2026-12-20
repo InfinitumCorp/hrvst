@@ -332,3 +332,11 @@ test("null patch, where and aggregate options are handled without TypeError", ()
   assert.equal(s.listObjects("Record", null).length, 1);
   assert.equal(s.aggregate("revenue", null)[0].value, 5);
 });
+
+test("metrics: min/max work over very large result sets (no argument-spread stack overflow)", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  const n = 150_000;
+  for (let i = 0; i < n; i++) s.createObject("Record", { id: `b${i}`, price: i % 1000 });
+  assert.equal(s.aggregate("minPrice")[0].value, 0);
+  assert.equal(s.aggregate("maxPrice")[0].value, 999);
+});
