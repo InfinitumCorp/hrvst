@@ -435,3 +435,20 @@ test("search: non-finite numeric range bounds are refused", () => {
     }
   }
 });
+
+test("search: contains/prefix with an empty needle match present strings only; prefix is case-sensitive, contains folds case incl. Cyrillic", () => {
+  const { q } = build();
+  const f = (property: string, op: "contains" | "prefix", value: string) => ids(q.search("Record", { filters: [{ property, op, value }] }).items);
+  // r4 has no title, so it never matches even an empty needle.
+  assert.deepEqual(f("title", "contains", ""), ["r1", "r2", "r3"]);
+  assert.deepEqual(f("title", "prefix", ""), ["r1", "r2", "r3"]);
+  assert.deepEqual(f("title", "prefix", "Apple"), ["r1"]);
+  assert.deepEqual(f("title", "prefix", "apple"), ["r3"]);
+  assert.deepEqual(f("title", "contains", "aPPle"), ["r1", "r3"]);
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Note", version: 1, primaryKey: "id", properties: { id: { type: "string" }, text: { type: "string" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("Note", { id: "n1", text: "Яблоки на рынке" });
+  const nq = new OntologyQuery(r, s);
+  assert.deepEqual(nq.search("Note", { filters: [{ property: "text", op: "contains", value: "ЯБЛОКИ" }] }).items.map((o) => o.id), ["n1"]);
+});
