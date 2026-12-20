@@ -393,3 +393,13 @@ test('an unterminated tail that parses as a non-object is dropped, but a forged 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('lineage timestamps must be strict ISO dates, not anything Date.parse tolerates', () => {
+  const g = new LineageGraph();
+  for (const ts of ['1', 'March 7, 2020', '2026-02-31T00:00:00Z', '2026-01-01T24:00:00Z', '']) {
+    assert.throws(() => g.addEdge(edge('e', 'a', 'b', { timestamp: ts })), /ISO date/, ts);
+  }
+  g.addEdge(edge('e', 'a', 'b', { timestamp: '2026-01-01' }));
+  g.addEdge(edge('f', 'b', 'c', { timestamp: '2026-01-01T10:00:00.123+03:00' }));
+  assert.equal(g.listEdges().length, 2);
+});

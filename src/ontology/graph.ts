@@ -1,4 +1,5 @@
 import type { LineageEdge } from './types.ts';
+import { isDatetimeValue } from './registry.ts';
 
 /** A field reached by field-level impact analysis; field '*' means the whole object. */
 export interface FieldRef {
@@ -27,7 +28,7 @@ export class LineageGraph {
     if (edge.upstreamId === edge.downstreamId) {
       throw new Error(`Invalid lineage edge '${edge.id}': an object cannot be its own upstream`);
     }
-    if (typeof edge.timestamp !== 'string' || Number.isNaN(Date.parse(edge.timestamp))) {
+    if (typeof edge.timestamp !== 'string' || !isDatetimeValue(edge.timestamp)) {
       throw new Error(`Invalid lineage edge '${edge.id}': timestamp must be an ISO date`);
     }
     if (this.edges.has(edge.id)) {
