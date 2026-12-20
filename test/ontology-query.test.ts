@@ -249,3 +249,17 @@ test("traversal: self-links and cycles never repeat an object or loop", () => {
   assert.ok(p.length >= 1 && p.every((path) => new Set(path.map((x) => x.id)).size === path.length));
   assert.equal(p[0].length, 2);
 });
+
+test("traversal: bad inputs are refused, and limits are clamped", () => {
+  const { q } = build();
+  assert.throws(() => q.neighbours("Record", "missing"), /not found/);
+  assert.throws(() => q.neighbours("Nope", "x"), /Unknown object type/);
+  assert.throws(() => q.neighbours("Record", "r1", { direction: "sideways" as any }), /direction/);
+  assert.throws(() => q.neighbours("Record", "r1", { linkTypes: ["nope"] }), /Unknown link type/);
+  assert.throws(() => q.reachable("Record", "r1", { maxDepth: 0 }), /maxDepth/);
+  assert.throws(() => q.reachable("Record", "r1", { maxDepth: 1.5 }), /maxDepth/);
+  assert.throws(() => q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "missing" }), /not found/);
+  assert.throws(() => q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { maxPaths: 0 }), /maxPaths/);
+  // An oversized maxDepth is clamped, not rejected.
+  assert.ok(q.reachable("Record", "r1", { maxDepth: 999 }).length > 0);
+});
