@@ -400,3 +400,26 @@ test("evaluatePolicies: a string roles value does not match by substring", () =>
   assert.equal(evaluatePolicies(policies, { id: "u", roles: "superadmin" as any }, {}).allowed, false);
   assert.equal(evaluatePolicies(policies, { id: "u", roles: ["admin"] }, {}).allowed, true);
 });
+
+test("an action editing a property to null clears an optional one; clearing a required one is refused at registration", () => {
+  const { r, store, audit, ex } = setup();
+  r.registerAction({
+    name: "clearNote",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: {},
+    edits: { note: { value: null } },
+    policies: [{ role: "admin" }],
+  });
+  assert.throws(
+    () => r.registerAction({ name: "clearOwner", version: 1, objectType: "HarvestJob", parameters: {}, edits: { owner: { value: null } }, policies: [{ role: "admin" }] }),
+    /cannot clear required property 'owner'/,
+  );
+  store.updateObject("HarvestJob", "j1", { note: "hello" });
+  const cleared = ex.execute("clearNote", admin, { objectId: "j1" });
+  assert.equal(cleared.status, "applied");
+  assert.deepEqual(cleared.changedFields, ["note"]);
+  assert.equal(Object.hasOwn(store.getObject("HarvestJob", "j1")!.properties, "note"), false);
+  assert.equal(audit.entries().at(-1)!.outcome, "applied");
+  assert.equal(audit.verify().valid, true);
+});
