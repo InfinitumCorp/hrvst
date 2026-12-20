@@ -243,3 +243,12 @@ test("a new object type version may not invalidate an action's fixed edit value"
   assert.throws(() => r.registerObjectType(retyped), /breaks action 'Close'/);
   assert.equal(r.getObjectType("HarvestJob")!.version, 1);
 });
+
+test("a new object type version may not change or retype the primary key", () => {
+  const r = registry();
+  const other = { ...source, version: 2, primaryKey: "url" };
+  assert.throws(() => r.registerObjectType(other), /cannot change its primary key from 'id' to 'url'/);
+  const retyped = { ...source, version: 2, properties: { ...source.properties, id: { type: "number" as const } } };
+  assert.throws(() => r.registerObjectType(retyped), /cannot change the type of primary key 'id'/);
+  assert.equal(r.getObjectType("Source")!.version, 1);
+});

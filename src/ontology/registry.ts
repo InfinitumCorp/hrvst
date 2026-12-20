@@ -120,6 +120,13 @@ export class OntologyRegistry {
     }
     const upgrade = this.bump('objectType', 'ObjectType', def.name, def.version, existing);
     if (existing) {
+      // Stored objects are keyed by the primary key, so an upgrade cannot move or retype it.
+      if (existing.primaryKey !== def.primaryKey) {
+        throw new Error(`ObjectType '${def.name}' v${def.version} cannot change its primary key from '${existing.primaryKey}' to '${def.primaryKey}'`);
+      }
+      if (existing.properties[existing.primaryKey]?.type !== pk.type) {
+        throw new Error(`ObjectType '${def.name}' v${def.version} cannot change the type of primary key '${def.primaryKey}'`);
+      }
       // A new version may add properties but not drop one that links, metrics or actions still use.
       for (const m of this.metrics.values()) {
         if (m.objectType === def.name && m.property && !def.properties[m.property]) {
