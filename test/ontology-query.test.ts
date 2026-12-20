@@ -236,3 +236,16 @@ test("search: paging edges, ne/exists on missing values, and eq index agrees wit
   assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "eq", value: "10" }] })), []);
   assert.deepEqual(idsOf(q.search("Record", { filters: [{ property: "price", op: "eq", value: 10 }] })), ["r1"]);
 });
+
+test("traversal: self-links and cycles never repeat an object or loop", () => {
+  const { s, q } = build();
+  s.link("cites", "r4", "r3"); // r3 <-> r4 cycle
+  s.link("cites", "r3", "r3"); // self-link
+  const reach = q.reachable("Record", "r3", { linkTypes: ["cites"], maxDepth: MAX_DEPTH });
+  assert.deepEqual(reach.map((n) => `${n.id}@${n.depth}`), ["r4@1"]); // start is never reported, r4 only once
+  const same = q.paths({ type: "Record", id: "r3" }, { type: "Record", id: "r3" }, { linkTypes: ["cites"], maxDepth: 3 });
+  assert.deepEqual(same, []); // simple paths cannot revisit the start
+  const p = q.paths({ type: "Record", id: "r3" }, { type: "Record", id: "r4" }, { linkTypes: ["cites"], maxDepth: 4 });
+  assert.ok(p.length >= 1 && p.every((path) => new Set(path.map((x) => x.id)).size === path.length));
+  assert.equal(p[0].length, 2);
+});
