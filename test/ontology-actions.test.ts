@@ -423,3 +423,23 @@ test("an action editing a property to null clears an optional one; clearing a re
   assert.equal(audit.entries().at(-1)!.outcome, "applied");
   assert.equal(audit.verify().valid, true);
 });
+
+test("precondition and validation failures are audited as rejected with a reason and leave the store untouched", () => {
+  const { store, audit, ex } = setup();
+  const before = JSON.stringify(store.getObject("HarvestJob", "j2")!.properties);
+  const pre = ex.execute("cancelJob", admin, { objectId: "j2", params: { reason: "late" } });
+  assert.equal(pre.status, "precondition_failed");
+  assert.equal(pre.ok, false);
+  assert.equal(pre.dryRun, false);
+  const bad = ex.execute("cancelJob", admin, { objectId: "j1", params: {} });
+  assert.equal(bad.status, "invalid");
+  const missing = ex.execute("cancelJob", admin, { objectId: "nope", params: { reason: "x" } });
+  assert.equal(missing.status, "not_found");
+  assert.equal(JSON.stringify(store.getObject("HarvestJob", "j2")!.properties), before);
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.status, "queued");
+  const entries = audit.entries();
+  assert.equal(entries.length, 3);
+  assert.ok(entries.every((e) => e.outcome === "rejected" && e.reason && !e.changes));
+  assert.match(entries[0].reason!, /job must not be finished failed/);
+  assert.equal(audit.verify().valid, true);
+});
