@@ -309,8 +309,10 @@ export class OntologyStore {
       case 'sum':
         return finiteOrThrow(metric, values.reduce((a, b) => a + b, 0));
       case 'avg':
-        // Divide first so many large finite values cannot overflow the running total.
-        return finiteOrThrow(metric, values.reduce((a, b) => a + b / values.length, 0));
+        // Plain sum/n keeps exact results (seven 1s average to 1); only when the total overflows,
+        // fall back to dividing each value first so large finite values still average correctly.
+        const total = values.reduce((a, b) => a + b, 0);
+        return finiteOrThrow(metric, Number.isFinite(total) ? total / values.length : values.reduce((a, b) => a + b / values.length, 0));
       case 'min':
         return values.reduce((a, b) => (b < a ? b : a)); // not Math.min(...values): spreading a huge array overflows the stack
       case 'max':

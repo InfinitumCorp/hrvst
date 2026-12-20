@@ -552,3 +552,12 @@ test("aggregate: sum overflowing the number range throws instead of returning In
   s.createObject("Record", { id: "big2", region: "x", price: 1.7e308, sold: true });
   assert.throws(() => s.aggregate("revenue", { where: { region: "x" } }), /overflowed/);
 });
+
+test("aggregate: avg is exact for equal values and still survives a sum that overflows", () => {
+  const { s } = seeded();
+  for (let i = 0; i < 7; i++) s.createObject("Record", { id: `eq${i}`, region: "eq", price: 1, sold: true });
+  assert.equal(s.aggregate("avgPrice", { where: { region: "eq" } })[0].value, 1);
+  s.createObject("Record", { id: "bigA", region: "huge", price: 1.7e308, sold: true });
+  s.createObject("Record", { id: "bigB", region: "huge", price: 1.7e308, sold: true });
+  assert.equal(s.aggregate("avgPrice", { where: { region: "huge" } })[0].value, 1.7e308);
+});
