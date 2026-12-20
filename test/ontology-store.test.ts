@@ -643,3 +643,28 @@ test("json property values are copied on write: mutating the caller's object lat
   patchMeta.n = 2;
   assert.deepEqual(s.getObject("Doc", "d1")!.properties.meta, { n: 1 });
 });
+
+test("revision increases on every successful change and is untouched by failed or no-op calls", () => {
+  const { s } = seeded();
+  s.link("owns", "o1", "r1");
+  let rev = s.revision;
+  const bump = (fn: () => unknown) => { fn(); assert.ok(s.revision > rev); rev = s.revision; };
+  const stay = (fn: () => unknown) => { try { fn(); } catch { /* expected */ } assert.equal(s.revision, rev); };
+  bump(() => s.createObject("Record", { id: "r9" }));
+  bump(() => s.updateObject("Record", "r9", { price: 1 }));
+  const l = s.link("owns", "o1", "r9");
+  bump(() => s.link("cites", "r1", "r9"));
+  bump(() => s.unlink(l.id));
+  bump(() => s.deleteObject("Record", "r9"));
+  bump(() => s.restore(s.snapshot()));
+  stay(() => s.createObject("Record", { id: "r1" })); // duplicate
+  stay(() => s.createObject("Record", { id: "rx", price: "nope" }));
+  stay(() => s.updateObject("Record", "r1", { price: "nope" }));
+  stay(() => s.updateObject("Record", "missing", {}));
+  stay(() => s.link("owns", "o2", "r1")); // r1 already owned
+  stay(() => s.deleteObject("Record", "missing"));
+  stay(() => s.unlink("no-such-link"));
+  stay(() => s.restore({ format: "bogus" } as any));
+  stay(() => s.aggregate("revenue"));
+  stay(() => s.listObjects("Record"));
+});
