@@ -162,7 +162,7 @@ export class OntologyQuery {
     }
     if (ptype === 'datetime' && ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in'].includes(f.op)) {
       const vals = f.op === 'in' ? (f.value as unknown[]) : [f.value];
-      if (vals.some((x) => typeof x === 'string' && !isDatetimeValue(x))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
+      if (vals.some((x) => (typeof x === 'string' ? !isDatetimeValue(x) : x !== null && x !== undefined))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
     }
     if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }

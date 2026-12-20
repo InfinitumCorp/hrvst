@@ -123,6 +123,8 @@ test("search: bad queries are refused with a clear error", () => {
   assert.throws(() => q.search("Record", { filters: [null as any] }), /Filter must be an object/);
   assert.throws(() => q.search("Record", { filters: [{ property: "price", op: "exists", value: "yes" as any }] }), /exists: value must be boolean/);
   assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "gt", value: "not-a-date" }] }), /not a valid datetime/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "eq", value: 5 as any }] }), /not a valid datetime/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [{}] as any }] }), /not a valid datetime/);
 });
 
 test("indexes follow store changes (create, update, delete)", () => {
