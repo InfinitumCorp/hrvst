@@ -376,7 +376,7 @@ export class OntologyStore {
     if (!existsSync(file)) return false;
     let parsed: StoreSnapshot;
     try {
-      parsed = JSON.parse(readFileSync(file, 'utf8'));
+      parsed = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); // Windows editors may prepend a UTF-8 BOM
     } catch (e) {
       throw new Error(`Ontology store file is not valid JSON: ${(e as Error).message}`);
     }

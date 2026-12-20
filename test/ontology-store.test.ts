@@ -507,3 +507,18 @@ test("restore: a link with a free-text or non-string createdAt is rejected and t
     assert.equal(target.snapshot().objects.length, 0);
   }
 });
+
+test("persistence: a snapshot file with a UTF-8 BOM still loads", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-ontology-"));
+  try {
+    const { r, s } = seeded();
+    const file = join(dir, "ontology.json");
+    s.save(file);
+    writeFileSync(file, "﻿" + readFileSync(file, "utf8"));
+    const back = new OntologyStore(r, { now: fixedNow, newId });
+    assert.equal(back.load(file), true);
+    assert.deepEqual(back.snapshot(), s.snapshot());
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
