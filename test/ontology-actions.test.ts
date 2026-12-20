@@ -511,3 +511,23 @@ test("evaluatePolicies: attribute rules need truthiness or exact equality, rules
   assert.equal(evaluatePolicies([{ allowed: false, description: "frozen" }], u({}), {}).reason, "frozen");
   assert.equal(evaluatePolicies([{ allowed: false }], u({}), {}).reason, "denied by policy");
 });
+
+test("column-restricted create may only set allowed columns (defaults count as writes); an unrestricted allow lifts the limit", () => {
+  const { r, store, audit, ex } = setup();
+  const base = { version: 1, objectType: "HarvestJob", kind: "create" as const, parameters: { id: { type: "string" as const, required: true }, owner: { type: "string" as const, required: true }, note: { type: "string" as const } }, edits: { id: { param: "id" }, owner: { param: "owner" }, note: { param: "note" } } };
+  // Defaults (status, priority) are written on create, so a narrow column list must cover them.
+  r.registerAction({ ...base, name: "narrowCreate", policies: [{ role: "admin", columns: ["id", "owner"] }] });
+  r.registerAction({ ...base, name: "fullColsCreate", policies: [{ role: "admin", columns: ["id", "owner", "note", "status", "priority"] }] });
+  r.registerAction({ ...base, name: "mixedCreate", policies: [{ role: "admin", columns: ["id"] }, { role: "admin" }] });
+
+  const narrow = ex.execute("narrowCreate", admin, { params: { id: "c1", owner: "u1" } });
+  assert.equal(narrow.status, "denied");
+  assert.match(narrow.errors[0], /not allowed to write: priority, status/);
+  assert.equal(store.getObject("HarvestJob", "c1"), undefined);
+
+  assert.equal(ex.execute("fullColsCreate", admin, { params: { id: "c2", owner: "u1", note: "n" } }).status, "applied");
+  assert.equal(ex.execute("mixedCreate", admin, { params: { id: "c3", owner: "u1" } }).status, "applied");
+  assert.ok(store.getObject("HarvestJob", "c3"));
+  assert.equal(audit.entries().filter((e) => e.outcome === "denied").length, 1);
+  assert.equal(audit.verify().valid, true);
+});
