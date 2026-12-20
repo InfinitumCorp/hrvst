@@ -75,6 +75,15 @@ test("deprecated object types stay readable but take no new links, metrics or ac
   assert.throws(() => r.registerAction({ name: "retire", version: 1, objectType: "Source", parameters: {} }), /deprecated/);
 });
 
+test("upgrading a deprecated object type keeps it deprecated", () => {
+  const r = registry();
+  r.deprecateObjectType("Source", "old");
+  r.registerObjectType({ ...source, version: 2 });
+  assert.equal(r.getObjectType("Source")!.deprecated, true);
+  assert.equal(r.getObjectType("Source")!.deprecationReason, "old");
+  assert.throws(() => r.registerMetric({ name: "sources", version: 1, objectType: "Source", computation: "count" }), /deprecated/);
+});
+
 test("link types: cardinality and endpoints are checked, and endpoints cannot change", () => {
   const r = registry();
   assert.throws(() => r.registerLinkType({ name: "feeds", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "lots" as any }), /unknown cardinality/);

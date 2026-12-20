@@ -113,6 +113,11 @@ export class OntologyRegistry {
     }
     const existing = this.objectTypes.get(def.name);
     const next: ObjectTypeDefinition = { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } };
+    // An upgrade must not quietly revive a deprecated type; only a deliberate new type does that.
+    if (existing?.deprecated) {
+      next.deprecated = true;
+      next.deprecationReason = existing.deprecationReason;
+    }
     const upgrade = this.bump('objectType', 'ObjectType', def.name, def.version, existing);
     if (existing) {
       // A new version may add properties but not drop one that links, metrics or actions still use.
