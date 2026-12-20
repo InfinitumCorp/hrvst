@@ -399,3 +399,9 @@ test("search: stored datetimes with mixed offsets and date-only values sort by i
   assert.deepEqual(idsOf(q.search("R", { sort: { property: "at", direction: "desc" } })), ["b", "c", "a"]);
   assert.deepEqual(idsOf(q.search("R", { filters: [{ property: "at", op: "eq", value: "2026-01-01T03:00:00+03:00" }] })), ["b", "c"]);
 });
+
+test("search: datetime 'in' with an empty list matches nothing, and null entries are ignored (missing values never match)", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [] }] }).items), []);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [null, "2026-12-01T00:00:00Z"] as any }] }).items), ["r1"]);
+});
