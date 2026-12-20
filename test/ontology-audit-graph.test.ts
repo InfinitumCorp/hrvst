@@ -211,3 +211,12 @@ test('verifyChain rejects non-object entries and a forged hash', () => {
   assert.equal(verifyChain([{ ...e, hash: 'x' }]).valid, false);
   assert.equal(verifyChain([]).valid, true);
 });
+
+test('fieldImpact stops at mapped edges that do not carry the field and returns nothing for unknown objects', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('e1', 'a', 'b', { fieldLevel: [{ upstreamField: 'x', downstreamField: 'y' }] }));
+  g.addEdge(edge('e2', 'b', 'c', { fieldLevel: [{ upstreamField: 'other', downstreamField: 'z' }] }));
+  assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'y' }]);
+  assert.deepEqual(g.fieldImpact('a', 'unmapped'), []);
+  assert.deepEqual(g.fieldImpact('nope', 'x'), []);
+});
