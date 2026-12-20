@@ -5,7 +5,7 @@
  * to a JSON Lines file (owner-only) that is re-verified on open.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AuditLogEntry } from './types.ts';
 
@@ -79,7 +79,16 @@ export class AuditLog {
     this.newId = options.newId ?? (() => randomUUID());
     this.file = options.file;
     if (this.file && existsSync(this.file)) {
-      const lines = readFileSync(this.file, 'utf8').split('\n').filter((l) => l.trim());
+      let text = readFileSync(this.file, 'utf8');
+      // A crash mid-append leaves an unterminated fragment: that entry was never acknowledged,
+      // so drop it (and only it) instead of bricking the log or gluing the next entry onto it.
+      // Every complete entry is still chain-verified below.
+      if (text && !text.endsWith('\n')) {
+        const cut = text.lastIndexOf('\n') + 1;
+        truncateSync(this.file, Buffer.byteLength(text.slice(0, cut)));
+        text = text.slice(0, cut);
+      }
+      const lines = text.split('\n').filter((l) => l.trim());
       const parsed: AuditLogEntry[] = [];
       for (const [i, line] of lines.entries()) {
         try {

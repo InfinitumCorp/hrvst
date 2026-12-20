@@ -229,3 +229,23 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("audit log recovers from a torn trailing write without losing acknowledged entries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "onto-audit-torn-"));
+  try {
+    const file = join(dir, "actions.jsonl");
+    const first = setup(file);
+    first.ex.execute("cancelJob", u1, { objectId: "j1", params: { reason: "a" } });
+    const head = first.audit.head();
+    writeFileSync(file, `${readFileSync(file, "utf8")}{"seq":2,"actor":"x`);
+    const reopened = new AuditLog({ file });
+    assert.equal(reopened.length, 1);
+    assert.equal(reopened.head(), head);
+    reopened.append({ actor: "x", actionName: "manual", objectType: "HarvestJob", objectId: "j1", parameters: {}, outcome: "rejected", reason: "t" });
+    const again = new AuditLog({ file });
+    assert.equal(again.length, 2);
+    assert.equal(again.verify().valid, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
