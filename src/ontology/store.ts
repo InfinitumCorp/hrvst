@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { canonicalJson } from './audit.ts';
 import { isDatetimeValue, parseDatetime, type OntologyRegistry } from './registry.ts';
 import type { LinkInstance, LinkTypeDefinition, MetricDefinition, ObjectInstance, PropertyDefinition } from './types.ts';
 
@@ -277,7 +278,7 @@ export class OntologyStore {
     const groups = new Map<string, { group: unknown; items: ObjectInstance[] }>();
     for (const o of rows) {
       const g = (Object.hasOwn(o.properties, options.groupBy) ? o.properties[options.groupBy] : undefined) ?? null;
-      const key = JSON.stringify(g);
+      const key = canonicalJson(g); // key order inside json values must not split a group
       if (!groups.has(key)) groups.set(key, { group: g, items: [] });
       groups.get(key)!.items.push(o);
     }

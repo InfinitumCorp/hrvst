@@ -578,3 +578,15 @@ test("aggregate: numeric groups of extreme magnitude and negative values still s
   const groups = s.aggregate("recordCount", { groupBy: "price" }).map((r) => r.group);
   assert.deepEqual(groups, [-1.7e308, -3, 5, 10, 30, 1.7e308, null]);
 });
+
+test("aggregate: json groups that differ only in key order are one group", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Tagged", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  r.registerMetric({ name: "taggedCount", version: 1, objectType: "Tagged", computation: "count" });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Tagged", { id: "t1", meta: { a: 1, b: { c: 2, d: 3 } } });
+  s.createObject("Tagged", { id: "t2", meta: { b: { d: 3, c: 2 }, a: 1 } });
+  const rows = s.aggregate("taggedCount", { groupBy: "meta" });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].count, 2);
+});
