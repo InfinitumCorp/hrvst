@@ -262,10 +262,12 @@ export class OntologyQuery {
     for (const l of this.adjacency.get(key(node.type, node.id)) ?? []) {
       if (linkTypes && !linkTypes.has(l.linkType)) continue;
       const lt = this.registry.getLinkType(l.linkType)!;
-      if (direction !== 'in' && lt.sourceType === node.type && l.sourceId === node.id) {
+      const isSource = lt.sourceType === node.type && l.sourceId === node.id;
+      if (direction !== 'in' && isSource) {
         out.push({ type: lt.targetType, id: l.targetId, linkType: l.linkType, linkId: l.id, direction: 'out' });
       }
-      if (direction !== 'out' && lt.targetType === node.type && l.targetId === node.id) {
+      // A self-link touches the node at both ends: report it once under 'both'.
+      if (direction !== 'out' && lt.targetType === node.type && l.targetId === node.id && !(direction === 'both' && isSource)) {
         out.push({ type: lt.sourceType, id: l.sourceId, linkType: l.linkType, linkId: l.id, direction: 'in' });
       }
     }

@@ -133,6 +133,14 @@ test("indexes follow store changes (create, update, delete)", () => {
   assert.deepEqual(q.neighbours("Owner", "o1").map((n) => n.id), ["r1"]);
 });
 
+test("neighbours: a self-link is reported once, and per requested direction", () => {
+  const { s, q } = build();
+  s.link("cites", "r4", "r4");
+  assert.deepEqual(q.neighbours("Record", "r4", { linkTypes: ["cites"] }).map((n) => `${n.direction}:${n.id}`), ["in:r3", "out:r4"]);
+  assert.deepEqual(q.neighbours("Record", "r4", { direction: "in" }).map((n) => n.id), ["r3", "r4"]);
+  assert.deepEqual(q.neighbours("Record", "r4", { direction: "out" }).map((n) => n.id), ["r4"]);
+});
+
 test("neighbours: direction and link type filters", () => {
   const { q } = build();
   assert.deepEqual(q.neighbours("Record", "r1").map((n) => `${n.direction}:${n.linkType}:${n.type}:${n.id}`), ["in:owns:Owner:o1", "out:fromSource:Source:s1", "out:inCollection:Collection:c1"]);
