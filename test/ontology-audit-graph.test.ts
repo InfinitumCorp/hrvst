@@ -102,3 +102,38 @@ test('fieldImpact follows mappings and treats unmapped edges as whole-object', (
   assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'y' }, { objectId: 'c', field: '*' }]);
   assert.deepEqual(g.fieldImpact('a', 'unmapped'), []);
 });
+
+test('impact lists a diamond node once but records every path to it', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('1', 'a', 'b'));
+  g.addEdge(edge('2', 'a', 'c'));
+  g.addEdge(edge('3', 'b', 'd'));
+  g.addEdge(edge('4', 'c', 'd'));
+  const r = g.impactAnalysis('a');
+  assert.deepEqual(r.affectedObjectIds, ['b', 'c', 'd']);
+  assert.equal(r.totalAffected, 3);
+  assert.deepEqual(r.paths.filter((p) => p.at(-1) === 'd'), [['a', 'b', 'd'], ['a', 'c', 'd']]);
+  assert.deepEqual(g.impactAnalysis('d').affectedObjectIds, []);
+});
+
+test('fieldImpact terminates on cycles and expands a whole-object dependency to all mapped fields', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('1', 'a', 'b', { fieldLevel: [{ upstreamField: 'x', downstreamField: 'y' }] }));
+  g.addEdge(edge('2', 'b', 'a', { fieldLevel: [{ upstreamField: 'y', downstreamField: 'x' }] }));
+  assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'y' }]);
+  const h = new LineageGraph();
+  h.addEdge(edge('1', 'a', 'b'));
+  h.addEdge(edge('2', 'b', 'c', { fieldLevel: [{ upstreamField: 'p', downstreamField: 'q' }, { upstreamField: 'r', downstreamField: 's' }] }));
+  assert.deepEqual(h.fieldImpact('a', 'x'), [
+    { objectId: 'b', field: '*' },
+    { objectId: 'c', field: 'q' },
+    { objectId: 'c', field: 's' },
+  ]);
+});
+
+test('canonicalJson handles primitives, arrays and unserialisable values like JSON does', () => {
+  assert.equal(canonicalJson(undefined), 'null');
+  assert.equal(canonicalJson(null), 'null');
+  assert.equal(canonicalJson([1, undefined, { b: 1, a: 2 }]), '[1,null,{"a":2,"b":1}]');
+  assert.notEqual(canonicalJson({ a: 1 }), canonicalJson({ a: '1' }));
+});
