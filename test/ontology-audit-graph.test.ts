@@ -337,3 +337,21 @@ test('audit file with CRLF line endings and blank lines still loads, verifies an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('impact and provenance stay linear on a long chain of diamonds', () => {
+  const g = new LineageGraph();
+  const layers = 40;
+  let n = 0;
+  for (let i = 0; i < layers; i++) {
+    for (const mid of ['l', 'r']) {
+      g.addEdge(edge(`e${n++}`, `n${i}`, `${mid}${i}`));
+      g.addEdge(edge(`e${n++}`, `${mid}${i}`, `n${i + 1}`));
+    }
+  }
+  const down = g.impactAnalysis('n0');
+  assert.equal(down.totalAffected, layers * 3);
+  assert.ok(down.paths.length <= n); // one path per edge, not one per route (2^40)
+  const up = g.provenance(`n${layers}`);
+  assert.equal(up.totalAffected, layers * 3);
+  assert.ok(up.paths.length <= n);
+});
