@@ -284,3 +284,11 @@ test("aggregate: metrics on a declared 'constructor' property ignore inherited m
   assert.equal(s.aggregate("oddSet")[0].value, 1);
   assert.equal(s.aggregate("oddMax")[0].value, 5);
 });
+
+test("createObject applies the default of a declared 'constructor' property", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string", defaultValue: "dflt" } } });
+  const s = new OntologyStore(r, { newId });
+  const o = s.createObject("Job", { id: "a" });
+  assert.equal(Object.hasOwn(o.properties, "constructor") ? o.properties.constructor : undefined, "dflt");
+});

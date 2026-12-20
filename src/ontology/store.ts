@@ -51,7 +51,7 @@ function normalise(schema: Record<string, PropertyDefinition>, props: Record<str
   }
   if (fillDefaults) {
     for (const [k, def] of Object.entries(schema)) {
-      if ((out[k] === undefined || out[k] === null) && def.defaultValue !== undefined) {
+      if ((!Object.hasOwn(out, k) || out[k] === null) && def.defaultValue !== undefined) {
         out[k] = def.defaultValue instanceof Date ? def.defaultValue.toISOString() : structuredClone(def.defaultValue);
       }
     }
