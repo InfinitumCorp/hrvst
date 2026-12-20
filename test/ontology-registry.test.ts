@@ -332,3 +332,10 @@ test("inherited Object.prototype names are not treated as declared properties", 
   assert.throws(() => r.registerAction({ name: "a", version: 1, objectType: "Job", edits: { toString: { value: "x" } } } as any), /unknown property 'toString'/);
   assert.throws(() => r.registerAction({ name: "a", version: 1, objectType: "Job", edits: { n: { param: "constructor" } } } as any), /undeclared parameter/);
 });
+
+test("a declared property named like an Object.prototype member is optional when omitted", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string" }, toString: { type: "number", required: true } } });
+  assert.deepEqual(r.validateObject("Job", { id: "a", toString: 1 }), { valid: true, errors: [] });
+  assert.deepEqual(r.validateObject("Job", { id: "a" }).errors, ["Missing required property 'toString'"]);
+});

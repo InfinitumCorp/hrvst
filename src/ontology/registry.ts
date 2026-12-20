@@ -346,7 +346,7 @@ function checkValues(schema: Record<string, PropertyDefinition>, values: Record<
     if (!Object.hasOwn(schema, key)) errors.push(`Unknown property '${key}'`);
   }
   for (const [propName, propDef] of Object.entries(schema)) {
-    const val = values[propName];
+    const val = Object.hasOwn(values, propName) ? values[propName] : undefined;
     if (val === undefined || val === null) {
       if (propDef.required && !options.partial && propDef.defaultValue === undefined) {
         errors.push(`Missing required property '${propName}'`);
