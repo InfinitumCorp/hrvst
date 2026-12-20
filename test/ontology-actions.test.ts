@@ -531,3 +531,20 @@ test("column-restricted create may only set allowed columns (defaults count as w
   assert.equal(audit.entries().filter((e) => e.outcome === "denied").length, 1);
   assert.equal(audit.verify().valid, true);
 });
+
+test("execute: non-object params are rejected as invalid, and a string roles value or null attributes never throw or grant access", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "J", version: 1, primaryKey: "id", properties: { id: { type: "string" }, n: { type: "string" } } });
+  r.registerAction({ name: "a", version: 1, objectType: "J", parameters: { x: { type: "string" } }, edits: { n: { param: "x" } }, policies: [{ role: "admin" }] });
+  const s = new OntologyStore(r);
+  s.createObject("J", { id: "1" });
+  const ex = new ActionExecutor(r, s, new AuditLog());
+  const admin = { id: "u", roles: ["admin"] };
+  for (const params of ["str", 5, [], true] as any[]) {
+    assert.equal(ex.execute("a", admin, { objectId: "1", params }).status, "invalid");
+  }
+  // 'admin' as a bare string must not match via substring semantics.
+  assert.equal(ex.execute("a", { id: "u", roles: "admin" as any }, { objectId: "1", params: { x: "a" } }).status, "denied");
+  assert.equal(ex.execute("a", { ...admin, attributes: null as any }, { objectId: "1", params: { x: "a" } }).status, "applied");
+  assert.equal(s.getObject("J", "1")!.properties.n, "a");
+});
