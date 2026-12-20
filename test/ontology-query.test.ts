@@ -405,3 +405,14 @@ test("search: datetime 'in' with an empty list matches nothing, and null entries
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [] }] }).items), []);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [null, "2026-12-01T00:00:00Z"] as any }] }).items), ["r1"]);
 });
+
+test("search: datetime gt/lt/lte compare instants across offsets, accept date-only bounds, and never match missing values", () => {
+  const { q } = build();
+  const f = (op: "gt" | "lt" | "lte", value: string) => ids(q.search("Record", { filters: [{ property: "capturedAt", op, value }] }).items);
+  // r2 is 2026-12-05T00:00Z written as 03:00+03:00; r3/r4 have no capturedAt.
+  assert.deepEqual(f("gt", "2026-12-05T00:00:00Z"), []);
+  assert.deepEqual(f("gt", "2026-12-04T23:59:59Z"), ["r2"]);
+  assert.deepEqual(f("lt", "2026-12-05T00:00:00Z"), ["r1"]);
+  assert.deepEqual(f("lte", "2026-12-05T00:00:00Z"), ["r1", "r2"]);
+  assert.deepEqual(f("lt", "2026-12-02"), ["r1"]);
+});
