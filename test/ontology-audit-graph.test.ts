@@ -220,3 +220,8 @@ test('fieldImpact stops at mapped edges that do not carry the field and returns 
   assert.deepEqual(g.fieldImpact('a', 'unmapped'), []);
   assert.deepEqual(g.fieldImpact('nope', 'x'), []);
 });
+
+test('canonicalJson distinguishes Dates and other toJSON values', () => {
+  assert.notEqual(canonicalJson({ a: new Date(0) }), canonicalJson({ a: new Date(1e12) }));
+  assert.equal(canonicalJson({ a: new Date(0) }), '{"a":"1970-01-01T00:00:00.000Z"}');
+});
