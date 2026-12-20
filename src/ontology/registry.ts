@@ -269,7 +269,7 @@ export class OntologyRegistry {
     const type = this.liveType(`Metric '${def.name}'`, def.objectType);
     if (def.computation === 'custom') {
       if (typeof def.expression !== 'string' || !def.expression.trim()) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
-      if (def.property && !ownProp(type.properties, def.property)) {
+      if (def.property !== undefined && !ownProp(type.properties, def.property)) {
         throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       }
     } else if (def.computation !== 'count') {
@@ -277,7 +277,7 @@ export class OntologyRegistry {
       const prop = ownProp(type.properties, def.property);
       if (!prop) throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       if (prop.type !== 'number') throw new Error(`Metric '${def.name}': ${def.computation} needs a number property, '${def.property}' is ${prop.type}`);
-    } else if (def.property && !ownProp(type.properties, def.property)) {
+    } else if (def.property !== undefined && !ownProp(type.properties, def.property)) {
       throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
     }
     // One canonical computation per metric name: changing it needs a version bump.

@@ -96,6 +96,12 @@ test("link types: cardinality and endpoints are checked, and endpoints cannot ch
   assert.deepEqual(r.linkTypesFor("HarvestJob").map((l) => l.name), ["feeds"]);
 });
 
+test("metrics: an empty-string property is rejected, not treated as absent", () => {
+  const r = registry();
+  assert.throws(() => r.registerMetric({ name: "n", version: 1, objectType: "HarvestJob", computation: "count", property: "" }), /no property ''/);
+  assert.throws(() => r.registerMetric({ name: "c", version: 1, objectType: "HarvestJob", computation: "custom", expression: "x", property: "" }), /no property ''/);
+});
+
 test("metrics: one canonical computation per name, over a real number property", () => {
   const r = registry();
   assert.throws(() => r.registerMetric({ name: "total", version: 1, objectType: "HarvestJob", computation: "sum" }), /needs a property/);
