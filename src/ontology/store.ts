@@ -125,7 +125,7 @@ export class OntologyStore {
     const merged: Record<string, any> = { ...inst.properties };
     for (const [k, v] of Object.entries(patch)) {
       if (v === null) {
-        if (def.properties[k]?.required) throw new Error(`Invalid ${type}: property '${k}' is required`);
+        if (Object.hasOwn(def.properties, k) && def.properties[k].required) throw new Error(`Invalid ${type}: property '${k}' is required`);
         delete merged[k];
       } else if (v !== undefined) {
         merged[k] = v;

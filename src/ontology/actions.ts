@@ -76,6 +76,10 @@ function iso(v: unknown): unknown {
   return v instanceof Date ? v.toISOString() : v;
 }
 
+function ownValue(o: Record<string, any> | undefined, k: string): unknown {
+  return o && Object.hasOwn(o, k) ? o[k] : undefined;
+}
+
 function same(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -157,7 +161,7 @@ export class ActionExecutor {
     const changed =
       kind === 'delete'
         ? Object.keys(existing!.properties)
-        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(existing?.properties[k], after![k]));
+        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(ownValue(existing?.properties, k), ownValue(after, k)));
     changed.sort();
     if (decision.columns) {
       if (kind === 'delete') return fail('denied', ['column-restricted policy cannot delete objects']);
