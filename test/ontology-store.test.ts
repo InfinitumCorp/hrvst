@@ -561,3 +561,11 @@ test("aggregate: avg is exact for equal values and still survives a sum that ove
   s.createObject("Record", { id: "bigB", region: "huge", price: 1.7e308, sold: true });
   assert.equal(s.aggregate("avgPrice", { where: { region: "huge" } })[0].value, 1.7e308);
 });
+
+test("aggregate: sum whose intermediate total overflows but whose final total is finite is returned", () => {
+  const { s } = seeded();
+  s.createObject("Record", { id: "c1", region: "cancel", price: 1.7e308, sold: true });
+  s.createObject("Record", { id: "c2", region: "cancel", price: 1.7e308, sold: true });
+  s.createObject("Record", { id: "c3", region: "cancel", price: -1.7e308, sold: true });
+  assert.equal(s.aggregate("revenue", { where: { region: "cancel" } })[0].value, 1.7e308);
+});

@@ -307,7 +307,11 @@ export class OntologyStore {
     if (values.length === 0) return metric.computation === 'sum' ? 0 : null;
     switch (metric.computation) {
       case 'sum':
-        return finiteOrThrow(metric, values.reduce((a, b) => a + b, 0));
+      {
+        // An intermediate overflow can cancel out (1e308 + 1e308 - 1e308); retry on halved values before giving up.
+        const t = values.reduce((a, b) => a + b, 0);
+        return finiteOrThrow(metric, Number.isFinite(t) ? t : values.reduce((a, b) => a + b / 2, 0) * 2);
+      }
       case 'avg':
         // Plain sum/n keeps exact results (seven 1s average to 1); only when the total overflows,
         // fall back to dividing each value first so large finite values still average correctly.
