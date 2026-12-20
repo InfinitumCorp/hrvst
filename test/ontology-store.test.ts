@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OntologyRegistry } from "../src/ontology/registry.ts";
@@ -415,4 +415,22 @@ test("restore: null entries and non-object properties are refused with a clear e
     assert.throws(() => target.restore(snap), re);
   }
   assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
+});
+
+test("persistence: a failed save leaves no temp file behind and the previous file intact", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-ontology-"));
+  try {
+    const { s } = seeded();
+    const file = join(dir, "o.json");
+    s.save(file);
+    const before = readFileSync(file, "utf8");
+    // Make the rename step fail: the destination is a non-empty directory.
+    const blocked = join(dir, "blocked.json");
+    mkdirSync(join(blocked, "child"), { recursive: true });
+    assert.throws(() => s.save(blocked));
+    assert.deepEqual(readdirSync(dir).sort(), ["blocked.json", "o.json"]);
+    assert.equal(readFileSync(file, "utf8"), before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
