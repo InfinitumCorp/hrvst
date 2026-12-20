@@ -487,3 +487,10 @@ test("restore: object and link timestamps are stored canonically (offset-less re
   assert.equal(got.createdAt, "2026-12-01T00:00:00.000Z");
   assert.equal(got.updatedAt, "2026-12-01T10:00:00.000Z");
 });
+
+test("restore: free-text (host-dependent) timestamps are rejected, not guessed", () => {
+  const { s } = seeded();
+  const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+  snap.objects.find((x: any) => x.id === "r1").createdAt = "March 5 2026";
+  assert.throws(() => new OntologyStore(registry(), { now: fixedNow, newId }).restore(snap), /createdAt must be an ISO timestamp/);
+});

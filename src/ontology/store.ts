@@ -331,7 +331,7 @@ export class OntologyStore {
       if (!check.valid) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${check.errors.join('; ')}`);
       if (!Number.isInteger(o.version) || o.version < 1) throw new Error(`Snapshot ${o.type} '${String(o.id)}': version must be a positive integer`);
       for (const k of ['createdAt', 'updatedAt'] as const) {
-        if (typeof o[k] !== 'string' || Number.isNaN(parseDatetime(o[k]))) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${k} must be an ISO timestamp`);
+        if (typeof o[k] !== 'string' || !isDatetimeValue(o[k])) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${k} must be an ISO timestamp`);
       }
       if (String(o.properties[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
       const b = staging.bucket(o.type);
@@ -342,7 +342,7 @@ export class OntologyStore {
       const lt = l && this.registry.getLinkType(l.linkType);
       if (!lt) throw new Error(`Snapshot link of unknown type '${String(l?.linkType)}'`);
       if (typeof l.id !== 'string' || !l.id || staging.links.has(l.id)) throw new Error(`Snapshot link has a missing or duplicate id`);
-      if (typeof l.createdAt !== 'string' || Number.isNaN(parseDatetime(l.createdAt))) throw new Error(`Snapshot link '${l.id}': createdAt must be an ISO timestamp`);
+      if (typeof l.createdAt !== 'string' || !isDatetimeValue(l.createdAt)) throw new Error(`Snapshot link '${l.id}': createdAt must be an ISO timestamp`);
       if (!staging.objects.get(lt.sourceType)?.has(l.sourceId) || !staging.objects.get(lt.targetType)?.has(l.targetId)) {
         throw new Error(`Snapshot link '${l.id}' points at a missing object`);
       }
