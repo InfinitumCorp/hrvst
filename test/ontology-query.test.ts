@@ -347,3 +347,26 @@ test("search: equal sort keys tie-break by id in both directions, and eq-index n
   assert.deepEqual(ids(res.items), ["r3"]);
   assert.equal(res.total, 1);
 });
+
+test("search: boolean, json and signed-zero properties filter and sort consistently with and without the eq index", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "R", version: 1, primaryKey: "id", properties: { id: { type: "string" }, ok: { type: "boolean" }, m: { type: "json" }, n: { type: "number" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("R", { id: "a", ok: true, m: { x: 1 }, n: 0 });
+  s.createObject("R", { id: "b", ok: false, m: { x: 2 }, n: -0 });
+  s.createObject("R", { id: "c", ok: false });
+  const q = new OntologyQuery(r, s);
+  const found = (filters: any[]) => ids(q.search("R", { filters }).items);
+  assert.deepEqual(found([{ property: "ok", op: "eq", value: false }]), ["b", "c"]);
+  assert.throws(() => q.search("R", { filters: [{ property: "ok", op: "gt", value: false }] }), /does not suit a boolean/);
+  // Object values never match by eq (they are not indexed); exists still sees them.
+  assert.deepEqual(found([{ property: "m", op: "eq", value: { x: 1 } }]), []);
+  assert.deepEqual(found([{ property: "m", op: "exists" }]), ["a", "b"]);
+  // Missing values sort last; false sorts before true.
+  assert.deepEqual(ids(q.search("R", { sort: { property: "ok" } }).items), ["b", "c", "a"]);
+  assert.deepEqual(ids(q.search("R", { sort: { property: "m" } }).items), ["a", "b", "c"]);
+  // 0 and -0 are the same number whether found through the index, 'in' or a negative-zero literal.
+  assert.deepEqual(found([{ property: "n", op: "eq", value: 0 }]), ["a", "b"]);
+  assert.deepEqual(found([{ property: "n", op: "eq", value: -0 }]), ["a", "b"]);
+  assert.deepEqual(found([{ property: "n", op: "in", value: [0] }]), ["a", "b"]);
+});
