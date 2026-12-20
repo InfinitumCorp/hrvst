@@ -457,3 +457,13 @@ test("re-saving a json property with reordered keys is not a change", () => {
   const diff = ex.execute("setMeta", { id: "u", roles: ["admin"] }, { objectId: "d1", params: { meta: { a: 2, b: { x: 1, y: 2 } } } }, { dryRun: true });
   assert.deepEqual(diff.changedFields, ["meta"]);
 });
+
+test("the same datetime instant written in another ISO form is not a change", () => {
+  const { store, audit, ex } = setup();
+  store.updateObject("HarvestJob", "j1", { cancelledAt: "2026-12-20T13:00:00.000Z" });
+  const res = ex.execute("cancelJob", admin, { objectId: "j1", params: { reason: "dup", at: "2026-12-20T13:00:00Z" } }, { dryRun: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.changedFields.includes("cancelledAt"), false);
+  assert.equal(res.after!.cancelledAt, "2026-12-20T13:00:00.000Z");
+  assert.equal(audit.entries().length, 0);
+});

@@ -78,6 +78,16 @@ function iso(v: unknown): unknown {
   return v instanceof Date ? v.toISOString() : v;
 }
 
+/** Datetimes are stored in one canonical form, so the same instant written differently is not a change. */
+function normalise(type: { properties: Record<string, { type: string }> }, prop: string, v: unknown): unknown {
+  v = iso(v);
+  if (typeof v === 'string' && Object.hasOwn(type.properties, prop) && type.properties[prop].type === 'datetime') {
+    const t = Date.parse(v);
+    if (!Number.isNaN(t)) return new Date(t).toISOString();
+  }
+  return v;
+}
+
 function ownValue(o: Record<string, any> | undefined, k: string): unknown {
   return o && Object.hasOwn(o, k) ? o[k] : undefined;
 }
@@ -201,9 +211,9 @@ export class ActionExecutor {
     for (const [prop, src] of Object.entries(def.edits ?? {})) {
       if ('param' in src) {
         const v = (Object.hasOwn(params, src.param) ? params[src.param] : undefined);
-        if (v !== undefined) out[prop] = iso(v);
+        if (v !== undefined) out[prop] = normalise(type, prop, v);
       } else {
-        out[prop] = src.value;
+        out[prop] = normalise(type, prop, src.value);
       }
     }
     if (def.apply) {
@@ -214,7 +224,7 @@ export class ActionExecutor {
         if ((def.kind ?? 'update') === 'update' && k === type.primaryKey && String(v) !== String(object?.[k])) {
           throw new Error(`Action '${def.name}': cannot change primary key '${k}'`);
         }
-        if (v !== undefined) out[k] = iso(v);
+        if (v !== undefined) out[k] = normalise(type, k, v);
       }
     }
     return out;
