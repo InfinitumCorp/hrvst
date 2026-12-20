@@ -182,6 +182,13 @@ test("metrics: custom computations need a registered implementation returning a 
   assert.throws(() => s.aggregate("sellThrough"), /non-number/);
 });
 
+test("metrics: a custom expression named __proto__ registers as an own key", () => {
+  const { r, s } = seeded();
+  r.registerMetric({ name: "protoMetric", version: 1, objectType: "Record", computation: "custom", expression: "__proto__" });
+  s.registerCustomComputation("__proto__", () => 7);
+  assert.equal(s.aggregate("protoMetric")[0].value, 7);
+});
+
 test("persistence: save/load round-trips objects, links and metric results", () => {
   const dir = mkdtempSync(join(tmpdir(), "hrvst-ontology-"));
   try {

@@ -74,7 +74,8 @@ export class OntologyStore {
   constructor(registry: OntologyRegistry, options: StoreOptions = {}) {
     this.registry = registry;
     this.now = options.now ?? (() => new Date());
-    this.custom = { ...(options.customComputations ?? {}) };
+    this.custom = Object.create(null) as Record<string, CustomComputation>;
+    for (const [k, fn] of Object.entries(options.customComputations ?? {})) Object.defineProperty(this.custom, k, { value: fn, enumerable: true, writable: true, configurable: true });
     this.newId = options.newId ?? (() => randomUUID());
   }
 
@@ -222,7 +223,7 @@ export class OntologyStore {
 
   public registerCustomComputation(expression: string, fn: CustomComputation): void {
     if (typeof fn !== 'function') throw new Error('Custom computation must be a function');
-    this.custom[expression] = fn;
+    Object.defineProperty(this.custom, expression, { value: fn, enumerable: true, writable: true, configurable: true });
   }
 
   /**
