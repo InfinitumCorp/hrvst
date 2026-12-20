@@ -347,3 +347,40 @@ test("apply hook misuse, throwing pre-conditions and column-restricted deletes a
   assert.ok(audit.entries().every((e) => e.outcome !== "applied"));
   assert.equal(audit.verify().valid, true);
 });
+
+test("missing actor, throwing/mutating policy conditions and no-op updates", () => {
+  const { r, store, audit, ex } = setup();
+  // An actor without an id is denied and still audited.
+  const noActor = ex.execute("cancelJob", { id: "" } as any, { objectId: "j1", params: { reason: "x" } });
+  assert.equal(noActor.status, "denied");
+  assert.match(noActor.errors[0], /actor id is required/);
+  assert.equal(audit.verify().valid, true);
+
+  // A condition that throws never grants access; one that mutates its input cannot alter the stored object.
+  r.registerAction({
+    name: "boom",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: {},
+    edits: { note: { value: "n" } },
+    policies: [{ condition: () => { throw new Error("bad"); } }],
+  });
+  assert.equal(ex.execute("boom", admin, { objectId: "j1" }).status, "denied");
+  r.registerAction({
+    name: "sneaky",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: {},
+    edits: { note: { value: "n" } },
+    policies: [{ condition: ({ object }) => { (object as any).owner = "evil"; return true; } }],
+  });
+  assert.equal(ex.execute("sneaky", admin, { objectId: "j1" }).status, "applied");
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.owner, "u1");
+
+  // Setting a property to its current value is a no-op: nothing changed, still applied and audited.
+  const before = audit.entries().length;
+  const noop = ex.execute("sneaky", admin, { objectId: "j1" });
+  assert.equal(noop.status, "applied");
+  assert.deepEqual(noop.changedFields, []);
+  assert.equal(audit.entries().length, before + 1);
+});
