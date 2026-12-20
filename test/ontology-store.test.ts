@@ -629,3 +629,17 @@ test("where json matching handles nested values, array order, and null/type mism
   assert.equal(s.listObjects("Tagged", { meta: { 0: 1, 1: 2 } }).length, 0);
   assert.deepEqual(s.listObjects("Tagged", { meta: null }).map((o) => o.id), ["t3"]);
 });
+
+test("json property values are copied on write: mutating the caller's object later does not change the store", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Doc", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  const meta = { tags: ["a"] };
+  s.createObject("Doc", { id: "d1", meta });
+  meta.tags.push("b");
+  assert.deepEqual(s.getObject("Doc", "d1")!.properties.meta, { tags: ["a"] });
+  const patchMeta = { n: 1 };
+  s.updateObject("Doc", "d1", { meta: patchMeta });
+  patchMeta.n = 2;
+  assert.deepEqual(s.getObject("Doc", "d1")!.properties.meta, { n: 1 });
+});

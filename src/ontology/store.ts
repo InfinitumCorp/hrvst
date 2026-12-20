@@ -58,7 +58,7 @@ function normalise(schema: Record<string, PropertyDefinition>, props: Record<str
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(props)) {
     if (v === undefined) continue;
-    out[k] = Object.hasOwn(schema, k) && schema[k].type === 'datetime' ? canonicalDatetime(v) : v instanceof Date ? v.toISOString() : v;
+    out[k] = Object.hasOwn(schema, k) && schema[k].type === 'datetime' ? canonicalDatetime(v) : v instanceof Date ? v.toISOString() : typeof v === 'object' && v !== null ? structuredClone(v) : v;
   }
   if (fillDefaults) {
     for (const [k, def] of Object.entries(schema)) {
