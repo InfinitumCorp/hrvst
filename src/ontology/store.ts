@@ -187,7 +187,7 @@ export class OntologyStore {
   }
 
   public countObjects(type?: string): number {
-    if (type) return this.objects.get(type)?.size ?? 0;
+    if (type !== undefined) return this.objects.get(type)?.size ?? 0;
     let n = 0;
     for (const b of this.objects.values()) n += b.size;
     return n;

@@ -530,3 +530,9 @@ test("listLinks: an empty-string linkType matches nothing instead of being ignor
   assert.equal(s.listLinks({ linkType: "owns" }).length, 1);
   assert.equal(s.listLinks({}).length, 1);
 });
+
+test("countObjects: an empty-string type matches nothing instead of counting everything", () => {
+  const { s } = seeded();
+  assert.equal(s.countObjects(""), 0);
+  assert.ok(s.countObjects() > 0);
+});
