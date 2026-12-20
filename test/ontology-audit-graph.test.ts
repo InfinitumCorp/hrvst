@@ -252,3 +252,14 @@ test('audit entries() treats a null filter as no filter and addEdge rejects non-
   assert.throws(() => g.addEdge({ ...base, transformation: {} } as any), /missing upstreamType/);
   assert.equal(g.listEdges().length, 0);
 });
+
+test('traversals do not expose or mutate stored edges', () => {
+  const g = new LineageGraph();
+  const mk = (id: string, up: string, down: string) => ({ id, upstreamId: up, upstreamType: 'T', downstreamId: down, downstreamType: 'T', transformation: 'x', timestamp: '2026-01-01T00:00:00Z' });
+  g.addEdge(mk('e1', 'a', 'b'));
+  g.addEdge(mk('e2', 'b', 'c'));
+  assert.deepEqual(g.impactAnalysis('a').affectedObjectIds, ['b', 'c']);
+  assert.deepEqual(g.provenance('c').affectedObjectIds, ['b', 'a']);
+  assert.deepEqual(g.fieldImpact('a', 'f'), [{ objectId: 'b', field: '*' }, { objectId: 'c', field: '*' }]);
+  assert.equal(g.listEdges().length, 2);
+});

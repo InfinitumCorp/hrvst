@@ -54,6 +54,11 @@ export class LineageGraph {
     return Array.from(this.edges.values(), (e) => structuredClone(e));
   }
 
+  /** Internal, uncloned view for traversals (callers must not mutate or leak the edges). */
+  private rawDownstream(objectId: string): LineageEdge[] {
+    return Array.from(this.edges.values()).filter((e) => e.upstreamId === objectId);
+  }
+
   public getUpstream(objectId: string): LineageEdge[] {
     return Array.from(this.edges.values()).filter((e) => e.downstreamId === objectId).map((e) => structuredClone(e));
   }
@@ -64,12 +69,12 @@ export class LineageGraph {
 
   /** Everything downstream of objectId (transitively). Terminates on cycles. */
   public impactAnalysis(objectId: string): ImpactResult {
-    return this.walk(objectId, (id) => this.getDownstream(id).map((e) => e.downstreamId));
+    return this.walk(objectId, (id) => this.rawDownstream(id).map((e) => e.downstreamId));
   }
 
   /** Everything objectId was derived from (transitively): the provenance trail. */
   public provenance(objectId: string): ImpactResult {
-    return this.walk(objectId, (id) => this.getUpstream(id).map((e) => e.upstreamId));
+    return this.walk(objectId, (id) => Array.from(this.edges.values()).filter((e) => e.downstreamId === id).map((e) => e.upstreamId));
   }
 
   private walk(start: string, next: (id: string) => string[]): ImpactResult {
@@ -105,7 +110,7 @@ export class LineageGraph {
     const queue: FieldRef[] = [{ objectId, field }];
     while (queue.length > 0) {
       const cur = queue.shift()!;
-      for (const edge of this.getDownstream(cur.objectId)) {
+      for (const edge of this.rawDownstream(cur.objectId)) {
         const targets: string[] = !edge.fieldLevel || edge.fieldLevel.length === 0
           ? ['*']
           : edge.fieldLevel.filter((m) => cur.field === '*' || m.upstreamField === cur.field).map((m) => m.downstreamField);
