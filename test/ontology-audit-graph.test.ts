@@ -188,3 +188,26 @@ test('provenance records paths back to each source, starting at the queried node
   assert.deepEqual(r.affectedObjectIds, ['b', 'a']);
   assert.deepEqual(r.paths, [['c', 'b'], ['c', 'b', 'a']]);
 });
+
+test('a failed file write does not advance the in-memory chain', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-fail-'));
+  try {
+    const blocker = join(dir, 'blocker');
+    writeFileSync(blocker, 'not a directory');
+    const log = new AuditLog({ file: join(blocker, 'sub', 'audit.jsonl') });
+    assert.throws(() => log.append(input(1)));
+    assert.equal(log.length, 0);
+    assert.equal(log.head(), GENESIS_HASH);
+    assert.ok(log.verify().valid);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('verifyChain rejects non-object entries and a forged hash', () => {
+  const log = new AuditLog();
+  const e = log.append(input(1));
+  assert.equal(verifyChain([null as never]).brokenAt, 1);
+  assert.equal(verifyChain([{ ...e, hash: 'x' }]).valid, false);
+  assert.equal(verifyChain([]).valid, true);
+});
