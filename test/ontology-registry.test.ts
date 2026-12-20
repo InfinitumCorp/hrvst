@@ -267,3 +267,9 @@ test("deprecating an object type needs a non-blank reason", () => {
   assert.throws(() => r.deprecateObjectType("Source", undefined as any), /needs a reason/);
   assert.equal(r.getObjectType("Source")!.deprecated, undefined);
 });
+
+test("the stored deprecation reason is trimmed", () => {
+  const r = registry();
+  r.deprecateObjectType("Source", "  superseded by Feed \n");
+  assert.equal(r.getObjectType("Source")!.deprecationReason, "superseded by Feed");
+});

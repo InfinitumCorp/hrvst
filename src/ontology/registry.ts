@@ -170,7 +170,7 @@ export class OntologyRegistry {
     if (typeof reason !== 'string' || !reason.trim()) throw new Error(`Deprecating object type '${name}' needs a reason`);
     // Deprecating twice must not overwrite the original reason or duplicate the history entry.
     if (def.deprecated) return;
-    this.objectTypes.set(name, { ...def, deprecated: true, deprecationReason: reason });
+    this.objectTypes.set(name, { ...def, deprecated: true, deprecationReason: reason.trim() });
     this.record('objectType', name, def.version, 'deprecated');
   }
 
