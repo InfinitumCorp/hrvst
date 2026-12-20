@@ -320,3 +320,19 @@ test("null options and malformed node references are refused or treated as empty
   assert.throws(() => q.paths({ type: "Owner", id: "o1" }, undefined as any), /must be \{ type, id \}/);
   assert.throws(() => q.neighbours("Owner", 5 as any), /string type and id/);
 });
+
+test("search: results are copies (mutating them leaves the store alone) and 'id' filters/sorts/selects work", () => {
+  const { s, q } = build();
+  const first = q.search("Record", { filters: [{ property: "id", op: "eq", value: "r4" }] }).items[0] as any;
+  first.properties.meta.a = 99;
+  first.properties.region = "hacked";
+  assert.deepEqual((s.getObject("Record", "r4") as any).properties.meta, { a: 1 });
+  assert.equal((s.getObject("Record", "r4") as any).properties.region, "spb");
+  assert.deepEqual((q.search("Record", { filters: [{ property: "id", op: "eq", value: "r4" }] }).items[0] as any).properties.meta, { a: 1 });
+
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "id", direction: "desc" } }).items), ["r4", "r3", "r2", "r1"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "in", value: ["r1", "r3", "zz"] }] }).items), ["r1", "r3"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "prefix", value: "r" }], select: ["id"], limit: 2 }).items), ["r1", "r2"]);
+  const sel = q.search("Record", { select: ["id"], limit: 1 }).items[0] as any;
+  assert.deepEqual(Object.keys(sel.properties), ["id"]);
+});
