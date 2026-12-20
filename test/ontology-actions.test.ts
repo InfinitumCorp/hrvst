@@ -467,3 +467,27 @@ test("the same datetime instant written in another ISO form is not a change", ()
   assert.equal(res.after!.cancelledAt, "2026-12-20T13:00:00.000Z");
   assert.equal(audit.entries().length, 0);
 });
+
+test("a datetime default applied on create is stored in canonical ISO form", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({
+    name: "Stamp",
+    version: 1,
+    primaryKey: "id",
+    properties: { id: { type: "string" }, at: { type: "datetime", defaultValue: "2026-12-20T15:00:00+03:00" } },
+  });
+  r.registerAction({
+    name: "makeStamp",
+    version: 1,
+    objectType: "Stamp",
+    kind: "create",
+    parameters: { id: { type: "string", required: true } },
+    edits: { id: { param: "id" } },
+    policies: [{ role: "admin" }],
+  });
+  const store = new OntologyStore(r, { now: fixedNow });
+  const ex = new ActionExecutor(r, store, new AuditLog({ now: fixedNow }));
+  const res = ex.execute("makeStamp", { id: "u", roles: ["admin"] }, { params: { id: "s1" } }, { dryRun: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.after!.at, "2026-12-20T12:00:00.000Z");
+});
