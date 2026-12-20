@@ -117,6 +117,7 @@ export class OntologyStore {
     if (!def) throw new Error(`Unknown object type '${type}'`);
     const inst = this.objects.get(type)?.get(id);
     if (!inst) throw new Error(`${type} '${id}' not found`);
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(`Invalid ${type}: Properties must be an object`);
     if (Object.hasOwn(patch, def.primaryKey) && String(patch[def.primaryKey]) !== id) {
       throw new Error(`${type}: primary key '${def.primaryKey}' cannot change`);
     }
@@ -163,8 +164,8 @@ export class OntologyStore {
   }
 
   /** Objects of a type, optionally only those whose properties equal `where`. Sorted by id. */
-  public listObjects(type: string, where: Record<string, unknown> = {}): ObjectInstance[] {
-    return this.matching(type, where).map(clone);
+  public listObjects(type: string, where: Record<string, unknown> | null = {}): ObjectInstance[] {
+    return this.matching(type, where ?? {}).map(clone);
   }
 
   private matching(type: string, where: Record<string, unknown>): ObjectInstance[] {
@@ -242,7 +243,8 @@ export class OntologyStore {
    * Computes a governed metric with its one canonical definition. With groupBy,
    * returns one row per distinct value (missing values group under null), sorted by group.
    */
-  public aggregate(metricName: string, options: AggregateOptions = {}): AggregateRow[] {
+  public aggregate(metricName: string, options: AggregateOptions | null = {}): AggregateRow[] {
+    options ??= {};
     const metric = this.registry.getMetric(metricName);
     if (!metric) throw new Error(`Unknown metric '${metricName}'`);
     const type = this.registry.getObjectType(metric.objectType)!;

@@ -323,3 +323,12 @@ test("restore: malformed entries, duplicates and bad link properties are refused
   target.restore(good);
   assert.equal(target.listObjects("Record").length, 5);
 });
+
+test("null patch, where and aggregate options are handled without TypeError", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  s.createObject("Record", { id: "r1", price: 5 });
+  assert.throws(() => s.updateObject("Record", "r1", null as any), /Properties must be an object/);
+  assert.throws(() => s.updateObject("Record", "r1", [] as any), /Properties must be an object/);
+  assert.equal(s.listObjects("Record", null).length, 1);
+  assert.equal(s.aggregate("revenue", null)[0].value, 5);
+});
