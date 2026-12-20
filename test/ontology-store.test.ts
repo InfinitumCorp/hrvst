@@ -80,6 +80,7 @@ test("objects: updates keep the primary key, re-validate and can clear optional 
   assert.throws(() => s.updateObject("Record", "r2", { id: null }), /cannot change/);
   assert.throws(() => s.updateObject("Record", "zz", { price: 1 }), /not found/);
   assert.deepEqual(s.listObjects("Record", { region: "msk" }).map((o) => o.id), ["r1", "r2"]);
+  assert.deepEqual(s.listObjects("Record", { constructor: Object }).map((o) => o.id), []);
 });
 
 test("deprecated object types refuse new objects", () => {

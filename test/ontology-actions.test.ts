@@ -95,6 +95,9 @@ test("evaluatePolicies: deny by default, deny wins, columns union", () => {
   const d = evaluatePolicies([{ role: "admin", columns: ["a"] }, { role: "admin", columns: ["b"] }], admin, {});
   assert.deepEqual([...d.columns!].sort(), ["a", "b"]);
   assert.equal(evaluatePolicies([{ role: "admin", columns: ["a"] }, { role: "admin" }], admin, {}).columns, null);
+  // An inherited Object.prototype name is not an actor attribute.
+  assert.equal(evaluatePolicies([{ attribute: "constructor" }], admin, {}).allowed, false);
+  assert.equal(evaluatePolicies([{ attribute: "constructor" }], { id: "a", attributes: { constructor: "x" } }, {}).allowed, true);
   // A throwing condition never grants.
   assert.equal(evaluatePolicies([{ condition: () => { throw new Error("boom"); } }], admin, {}).allowed, false);
 });
