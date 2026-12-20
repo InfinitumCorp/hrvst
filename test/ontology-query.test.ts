@@ -379,3 +379,9 @@ test("search: impossible calendar dates in datetime filters are rejected, not ro
     assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "gte", value }] }), /valid datetime/);
   }
 });
+
+test("search: 'ne' on datetimes compares instants across offsets and keeps objects without a value", () => {
+  const { q } = build();
+  // r2 is the same instant as the filter (written with +03:00), so it is excluded; r3/r4 have no capturedAt.
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "ne", value: "2026-12-05T00:00:00Z" }] }).items), ["r1", "r3", "r4"]);
+});
