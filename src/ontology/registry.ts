@@ -28,7 +28,9 @@ export function isDatetimeValue(v: unknown): boolean {
   if (typeof v !== 'string' || !ISO_RE.test(v) || Number.isNaN(parseDatetime(v))) return false;
   // Date.parse rolls impossible days (2026-02-31) forward; reject them instead of silently shifting the date.
   const [y, m, d] = v.slice(0, 10).split('-').map(Number);
-  return d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
+  if (d < 1 || d > new Date(Date.UTC(y, m, 0)).getUTCDate()) return false;
+  // Likewise T24:00 rolls to the next day.
+  return !v.startsWith('T24', 10);
 }
 
 export interface ValidateOptions {
