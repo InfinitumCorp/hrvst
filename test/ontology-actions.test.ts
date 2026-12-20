@@ -443,3 +443,17 @@ test("precondition and validation failures are audited as rejected with a reason
   assert.match(entries[0].reason!, /job must not be finished failed/);
   assert.equal(audit.verify().valid, true);
 });
+
+test("re-saving a json property with reordered keys is not a change", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Doc", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  r.registerAction({ name: "setMeta", version: 1, objectType: "Doc", parameters: { meta: { type: "json" } }, edits: { meta: { param: "meta" } }, policies: [{ role: "admin" }] });
+  const store = new OntologyStore(r, { now: fixedNow, newId });
+  store.createObject("Doc", { id: "d1", meta: { a: 1, b: { x: 1, y: 2 } } });
+  const ex = new ActionExecutor(r, store, new AuditLog({ now: fixedNow }));
+  const same = ex.execute("setMeta", { id: "u", roles: ["admin"] }, { objectId: "d1", params: { meta: { b: { y: 2, x: 1 }, a: 1 } } }, { dryRun: true });
+  assert.equal(same.ok, true);
+  assert.deepEqual(same.changedFields, []);
+  const diff = ex.execute("setMeta", { id: "u", roles: ["admin"] }, { objectId: "d1", params: { meta: { a: 2, b: { x: 1, y: 2 } } } }, { dryRun: true });
+  assert.deepEqual(diff.changedFields, ["meta"]);
+});

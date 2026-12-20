@@ -5,6 +5,7 @@
  */
 import type { OntologyRegistry } from './registry.ts';
 import type { OntologyStore } from './store.ts';
+import { canonicalJson } from './audit.ts';
 import type { AuditLog } from './audit.ts';
 import type { ActionTypeDefinition, AuditLogEntry, ObjectInstance, PolicyRule } from './types.ts';
 
@@ -82,7 +83,8 @@ function ownValue(o: Record<string, any> | undefined, k: string): unknown {
 }
 
 function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // Key order inside json values is not a change (and must not leak into the audit trail).
+  return a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
 }
 
 export class ActionExecutor {
