@@ -346,3 +346,9 @@ test("an upgrade that drops a metric's property named like an Object.prototype m
   r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "sum", property: "constructor" });
   assert.throws(() => r.registerObjectType({ name: "Job", version: 2, primaryKey: "id", properties: { id: { type: "string" } } }), /drops 'constructor', used by metric 'm'/);
 });
+
+test("a create action must set a primary key named like an Object.prototype member itself", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "constructor", properties: { constructor: { type: "string" }, n: { type: "string" } } });
+  assert.throws(() => r.registerAction({ name: "mk", version: 1, objectType: "Job", kind: "create", edits: { n: { value: "x" } } } as any), /must set primary key 'constructor'/);
+});

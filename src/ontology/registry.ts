@@ -149,7 +149,7 @@ export class OntologyRegistry {
         const dropped = used.find((u) => !ownProp(def.properties, u));
         if (dropped) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${dropped}', used by action '${act.name}'`);
         for (const [prop, src] of Object.entries(act.edits ?? {})) {
-          const par = 'param' in src ? act.parameters?.[src.param] : undefined;
+          const par = 'param' in src && act.parameters && Object.hasOwn(act.parameters, src.param) ? act.parameters[src.param] : undefined;
           if (par && par.type !== def.properties[prop].type) {
             throw new Error(`ObjectType '${def.name}' v${def.version} makes '${prop}' ${def.properties[prop].type}, but action '${act.name}' sets it from ${par.type} parameter '${src.param}'`);
           }
@@ -392,7 +392,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     }
   }
   if (kind === 'create' && !def.apply) {
-    const pk = def.edits?.[target.primaryKey];
+    const pk = def.edits && Object.hasOwn(def.edits, target.primaryKey) ? def.edits[target.primaryKey] : undefined;
     if (!pk) throw new Error(`${label}: a create action must set primary key '${target.primaryKey}'`);
   }
   if (def.apply !== undefined && typeof def.apply !== 'function') throw new Error(`${label}: apply must be a function`);
