@@ -315,3 +315,11 @@ test("a custom metric cannot name a property its object type lacks", () => {
   assert.throws(() => r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "custom", expression: "f", property: "ghost" }), /no property 'ghost'/);
   r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "custom", expression: "f", property: "id" });
 });
+
+test("a custom metric needs a non-blank string expression", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  for (const expression of ["  ", 42, {}] as any[]) {
+    assert.throws(() => r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "custom", expression }), /needs an expression/);
+  }
+});

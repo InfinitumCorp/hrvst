@@ -249,7 +249,7 @@ export class OntologyRegistry {
     }
     const type = this.liveType(`Metric '${def.name}'`, def.objectType);
     if (def.computation === 'custom') {
-      if (!def.expression) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
+      if (typeof def.expression !== 'string' || !def.expression.trim()) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
       if (def.property && !type.properties[def.property]) {
         throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       }
