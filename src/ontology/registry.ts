@@ -114,6 +114,9 @@ export class OntologyRegistry {
     const existing = this.objectTypes.get(def.name);
     const next: ObjectTypeDefinition = { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } };
     // An upgrade must not quietly revive a deprecated type; only a deliberate new type does that.
+    // Deprecation is only set through deprecateObjectType, so drop any flag the caller supplied.
+    delete next.deprecated;
+    delete next.deprecationReason;
     if (existing?.deprecated) {
       next.deprecated = true;
       next.deprecationReason = existing.deprecationReason;

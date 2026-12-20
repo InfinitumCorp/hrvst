@@ -273,3 +273,14 @@ test("the stored deprecation reason is trimmed", () => {
   r.deprecateObjectType("Source", "  superseded by Feed \n");
   assert.equal(r.getObjectType("Source")!.deprecationReason, "superseded by Feed");
 });
+
+test("registering cannot smuggle in a deprecated flag or revive a type by passing deprecated: false", () => {
+  const r = registry();
+  r.registerObjectType({ ...source, name: "Fresh", deprecated: true, deprecationReason: "x" });
+  assert.equal(r.getObjectType("Fresh")!.deprecated, undefined);
+  assert.equal(r.getObjectType("Fresh")!.deprecationReason, undefined);
+  r.deprecateObjectType("Source", "old");
+  r.registerObjectType({ ...source, version: 2, deprecated: false });
+  assert.equal(r.getObjectType("Source")!.deprecated, true);
+  assert.equal(r.getObjectType("Source")!.deprecationReason, "old");
+});
