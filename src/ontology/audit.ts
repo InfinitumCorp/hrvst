@@ -82,6 +82,9 @@ export class AuditLog {
     this.file = options.file;
     if (this.file && existsSync(this.file)) {
       let text = readFileSync(this.file, 'utf8');
+      // Windows editors may prepend a UTF-8 BOM; it is not part of the first entry.
+      const bom = text.startsWith('\uFEFF') ? Buffer.byteLength('\uFEFF') : 0;
+      if (bom) text = text.slice(1);
       // A crash mid-append leaves an unterminated fragment: that entry was never acknowledged,
       // so drop it (and only it) instead of bricking the log or gluing the next entry onto it.
       // Every complete entry is still chain-verified below.
@@ -100,7 +103,7 @@ export class AuditLog {
           appendFileSync(this.file, '\n');
           text += '\n';
         } else {
-          truncateSync(this.file, Buffer.byteLength(text.slice(0, cut)));
+          truncateSync(this.file, bom + Buffer.byteLength(text.slice(0, cut)));
           text = text.slice(0, cut);
         }
       }

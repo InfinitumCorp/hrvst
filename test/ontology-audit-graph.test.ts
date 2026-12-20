@@ -403,3 +403,23 @@ test('lineage timestamps must be strict ISO dates, not anything Date.parse toler
   g.addEdge(edge('f', 'b', 'c', { timestamp: '2026-01-01T10:00:00.123+03:00' }));
   assert.equal(g.listEdges().length, 2);
 });
+
+test('audit file with a UTF-8 BOM loads, and a torn tail after it is truncated at the right byte', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-bom-'));
+  try {
+    const src = join(dir, 'src.jsonl');
+    const seed = new AuditLog({ file: src });
+    seed.append(input(1));
+    const good = readFileSync(src, 'utf8');
+    const bom = join(dir, 'bom.jsonl');
+    writeFileSync(bom, '\uFEFF' + good + '{"torn":');
+    const log = new AuditLog({ file: bom });
+    assert.equal(log.length, 1);
+    assert.ok(log.verify().valid);
+    assert.equal(readFileSync(bom, 'utf8'), '\uFEFF' + good);
+    log.append(input(2));
+    assert.equal(new AuditLog({ file: bom }).length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
