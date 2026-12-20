@@ -376,3 +376,20 @@ test('audit file whose last complete entry lost its newline keeps that entry and
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an unterminated tail that parses as a non-object is dropped, but a forged object tail is rejected', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-tail-'));
+  try {
+    const file = join(dir, 'audit.jsonl');
+    new AuditLog({ file }).append(input(1));
+    const good = readFileSync(file, 'utf8');
+    writeFileSync(file, `${good}123`); // torn write that happens to be valid JSON, but not an entry
+    const log = new AuditLog({ file });
+    assert.equal(log.length, 1);
+    assert.equal(readFileSync(file, 'utf8'), good);
+    writeFileSync(file, `${good}{"seq":2}`); // a whole object that is not a valid chain link
+    assert.throws(() => new AuditLog({ file }), /failed verification at entry 2/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
