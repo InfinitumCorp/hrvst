@@ -360,7 +360,7 @@ function linkPropertyErrors(lt: LinkTypeDefinition, properties: Record<string, a
   const errors: string[] = [];
   for (const k of Object.keys(properties)) if (!Object.hasOwn(schema, k)) errors.push(`Unknown link property '${k}'`);
   for (const [k, def] of Object.entries(schema)) {
-    const v = properties[k];
+    const v = Object.hasOwn(properties, k) ? properties[k] : undefined;
     if (v === undefined || v === null) {
       if (def.required) errors.push(`Missing required link property '${k}'`);
       continue;

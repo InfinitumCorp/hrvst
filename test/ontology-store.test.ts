@@ -263,3 +263,12 @@ test("aggregate: groupBy a declared 'constructor' property groups missing values
     { group: null, value: 1, count: 1 },
   ]);
 });
+
+test("link property validation ignores inherited Object.prototype members", () => {
+  const r = registry();
+  r.registerLinkType({ name: "tagged", version: 1, sourceType: "Record", targetType: "Source", cardinality: "many-to-one", properties: { constructor: { type: "string", required: true } } });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Record", { id: "rt" });
+  s.createObject("Source", { id: "st" });
+  assert.throws(() => s.link("tagged", "rt", "st", {}), /Missing required link property 'constructor'/);
+});
