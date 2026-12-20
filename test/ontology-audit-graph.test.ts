@@ -241,3 +241,14 @@ test('addEdge rejects non-string ids and field names that would never match a lo
   assert.throws(() => g.addEdge({ ...base, fieldLevel: [{ upstreamField: {}, downstreamField: 'x' }] } as any), /field mappings/);
   assert.equal(g.listEdges().length, 0);
 });
+
+test('audit entries() treats a null filter as no filter and addEdge rejects non-string types', () => {
+  const log = new AuditLog();
+  log.append({ actor: 'a', actionName: 'x', objectType: 'T', objectId: '1' } as never);
+  assert.equal(log.entries(null).length, 1);
+  const g = new LineageGraph();
+  const base = { id: 'e1', upstreamId: 'a', downstreamId: 'b', upstreamType: 'T', downstreamType: 'T', transformation: 'copy', timestamp: '2026-01-01T00:00:00Z' };
+  assert.throws(() => g.addEdge({ ...base, upstreamType: 5 } as any), /missing upstreamType/);
+  assert.throws(() => g.addEdge({ ...base, transformation: {} } as any), /missing upstreamType/);
+  assert.equal(g.listEdges().length, 0);
+});

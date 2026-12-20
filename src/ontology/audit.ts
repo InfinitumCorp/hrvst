@@ -127,7 +127,8 @@ export class AuditLog {
   }
 
   /** Entries in order; each is frozen, and the returned array is a copy. */
-  public entries(filter: { objectType?: string; objectId?: string; actor?: string; actionName?: string } = {}): AuditLogEntry[] {
+  public entries(filter: { objectType?: string; objectId?: string; actor?: string; actionName?: string } | null = {}): AuditLogEntry[] {
+    filter ??= {}; // null means "no filter", like undefined
     return this.log.filter(
       (e) =>
         (!filter.objectType || e.objectType === filter.objectType) &&

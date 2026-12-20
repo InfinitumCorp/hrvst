@@ -21,7 +21,7 @@ export class LineageGraph {
     if (!edge || !ok(edge.id) || !ok(edge.upstreamId) || !ok(edge.downstreamId)) {
       throw new Error(`Invalid lineage edge: missing id, upstreamId, or downstreamId`);
     }
-    if (!edge.upstreamType || !edge.downstreamType || !edge.transformation) {
+    if (!ok(edge.upstreamType) || !ok(edge.downstreamType) || !ok(edge.transformation)) {
       throw new Error(`Invalid lineage edge '${edge.id}': missing upstreamType, downstreamType, or transformation`);
     }
     if (edge.upstreamId === edge.downstreamId) {
