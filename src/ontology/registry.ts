@@ -324,7 +324,7 @@ export class OntologyRegistry {
 
   /** Registrations, upgrades and deprecations in order (optionally for one definition). */
   public versionHistory(filter: { kind?: DefinitionKind; name?: string } = {}): VersionRecord[] {
-    return this.history.filter((h) => (!filter.kind || h.kind === filter.kind) && (!filter.name || h.name === filter.name)).map((h) => ({ ...h }));
+    return this.history.filter((h) => (filter.kind === undefined || h.kind === filter.kind) && (filter.name === undefined || h.name === filter.name)).map((h) => ({ ...h }));
   }
 
   /** Validates a write against an object type: types, required fields, and no undeclared properties. */

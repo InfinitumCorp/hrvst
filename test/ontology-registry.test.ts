@@ -366,3 +366,10 @@ test("datetimes: out-of-range clock fields and offsets are rejected", () => {
   for (const v of ["2026-13-01", "2026-01-01T10:60", "2026-01-01T23:59:60Z", "2026-01-01T10:00:00+24:00", "2026-01-01T10:00:00+05:60"]) assert.equal(ok(v), false, v);
   for (const v of ["2026-01-01T10:00:00+05:30", "2026-01-01T10:00:00.123456789Z"]) assert.equal(ok(v), true, v);
 });
+
+test("versionHistory filters match empty-string values instead of ignoring them", () => {
+  const r = registry();
+  assert.ok(r.versionHistory().length > 0);
+  assert.deepEqual(r.versionHistory({ name: "" }), []);
+  assert.deepEqual(r.versionHistory({ kind: "" as any }), []);
+});
