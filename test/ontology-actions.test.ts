@@ -491,3 +491,23 @@ test("a datetime default applied on create is stored in canonical ISO form", () 
   assert.equal(res.ok, true);
   assert.equal(res.after!.at, "2026-12-20T12:00:00.000Z");
 });
+
+test("evaluatePolicies: attribute rules need truthiness or exact equality, rules AND their criteria, deny reasons surface", () => {
+  const u = (attributes: Record<string, unknown>, roles: string[] = ["admin"]) => ({ id: "u", roles, attributes: attributes as any });
+  // bare attribute: any falsy value does not match
+  for (const v of [0, "", false, null]) assert.equal(evaluatePolicies([{ attribute: "a" }], u({ a: v }), {}).allowed, false);
+  assert.equal(evaluatePolicies([{ attribute: "a" }], u({ a: 1 }), {}).allowed, true);
+  // attributeEquals is strict: a falsy expected value can match, a coerced one cannot
+  assert.equal(evaluatePolicies([{ attribute: "a", attributeEquals: false }], u({ a: false }), {}).allowed, true);
+  assert.equal(evaluatePolicies([{ attribute: "a", attributeEquals: 0 }], u({ a: "0" }), {}).allowed, false);
+  assert.equal(evaluatePolicies([{ attribute: "a", attributeEquals: 0 }], u({}), {}).allowed, false);
+  // role, attribute and condition must all hold
+  const rule = { role: "admin", attribute: "team", attributeEquals: "ops", condition: (c: any) => c.object.open === true };
+  assert.equal(evaluatePolicies([rule], u({ team: "ops" }), { open: true }).allowed, true);
+  assert.equal(evaluatePolicies([rule], u({ team: "ops" }), { open: false }).allowed, false);
+  assert.equal(evaluatePolicies([rule], u({ team: "dev" }), { open: true }).allowed, false);
+  assert.equal(evaluatePolicies([rule], u({ team: "ops" }, ["viewer"]), { open: true }).allowed, false);
+  // deny reasons: custom description, else the default
+  assert.equal(evaluatePolicies([{ allowed: false, description: "frozen" }], u({}), {}).reason, "frozen");
+  assert.equal(evaluatePolicies([{ allowed: false }], u({}), {}).reason, "denied by policy");
+});
