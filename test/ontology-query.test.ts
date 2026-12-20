@@ -83,6 +83,14 @@ test("search: 'in' on datetimes matches instants across offsets", () => {
   assert.deepEqual(ids(hit.items), ["r2"]);
 });
 
+test("search: unparseable datetime filter values are rejected, not silently matched", () => {
+  const { q } = build();
+  for (const op of ["eq", "ne", "gt", "lte"] as const) {
+    assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op, value: "not a date" }] }), /valid datetime/);
+  }
+  assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["2026-12-05T00:00:00Z", "yesterday"] }] }), /valid datetime/);
+});
+
 test("search: sort, paging, select and total", () => {
   const { q } = build();
   const res = q.search("Record", { sort: { property: "price", direction: "desc" }, limit: 2 });
