@@ -82,8 +82,9 @@ function compare(a: unknown, b: unknown): number {
   if (a === undefined || a === null) return 1; // missing values sort last
   if (b === undefined || b === null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  const sa = typeof a === 'string' ? a : JSON.stringify(a);
-  const sb = typeof b === 'string' ? b : JSON.stringify(b);
+  // json values order by content, so key order never changes where an object sorts.
+  const sa = typeof a === 'string' ? a : canonicalJson(a);
+  const sb = typeof b === 'string' ? b : canonicalJson(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 

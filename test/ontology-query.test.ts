@@ -509,3 +509,15 @@ test("reachable/paths: direction and link-type filters, maxDepth 1 equals neighb
   assert.equal(back.length, 1);
   assert.equal(back[0][1].via!.direction, "in");
 });
+
+test("search: sorting json values ignores key order, so equal objects tie-break by id", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "R", version: 1, primaryKey: "id", properties: { id: { type: "string" }, m: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("R", { id: "a", m: { b: 2, a: 1 } });
+  s.createObject("R", { id: "b", m: { a: 1, b: 2 } });
+  s.createObject("R", { id: "c", m: { a: 0, b: 9 } });
+  const q = new OntologyQuery(r, s);
+  assert.deepEqual(ids(q.search("R", { sort: { property: "m" } }).items), ["c", "a", "b"]);
+  assert.deepEqual(ids(q.search("R", { sort: { property: "m", direction: "desc" } }).items), ["a", "b", "c"]);
+});
