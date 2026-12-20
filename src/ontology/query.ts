@@ -199,6 +199,7 @@ export class OntologyQuery {
 
   /** Filtered, sorted, paged search over one object type. All filters must match (AND). */
   public search(type: string, options: SearchOptions = {}): SearchResult {
+    options ??= {}; // null means "no options", like undefined
     const def = this.typeOrThrow(type);
     const filters = options.filters ?? [];
     if (!Array.isArray(filters)) throw new Error('filters must be an array');
@@ -252,6 +253,7 @@ export class OntologyQuery {
   }
 
   private checkTraverse(options: TraverseOptions): { linkTypes?: Set<string>; direction: Direction } {
+    options ??= {};
     const direction = options.direction ?? 'both';
     if (!['out', 'in', 'both'].includes(direction)) throw new Error('direction must be out, in or both');
     if (options.linkTypes !== undefined && !Array.isArray(options.linkTypes)) throw new Error('linkTypes must be an array of link type names');
@@ -277,6 +279,7 @@ export class OntologyQuery {
   }
 
   private requireObject(type: string, id: string): void {
+    if (typeof type !== 'string' || typeof id !== 'string') throw new Error('Object reference needs a string type and id');
     this.typeOrThrow(type);
     if (!this.store.getObject(type, id)) throw new Error(`${type} '${id}' not found`);
   }
@@ -293,7 +296,7 @@ export class OntologyQuery {
   public reachable(type: string, id: string, options: TraverseOptions = {}): (NodeRef & { depth: number })[] {
     this.requireObject(type, id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
     this.refresh();
     const seen = new Set([key(type, id)]);
     const result: (NodeRef & { depth: number })[] = [];
@@ -319,11 +322,12 @@ export class OntologyQuery {
    * links long, shortest first, capped at maxPaths.
    */
   public paths(from: NodeRef, to: NodeRef, options: PathOptions = {}): PathStep[][] {
+    if (!from || typeof from !== 'object' || !to || typeof to !== 'object') throw new Error('from and to must be { type, id } objects');
     this.requireObject(from.type, from.id);
     this.requireObject(to.type, to.id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
-    const maxPaths = boundedInt(options.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
+    const maxPaths = boundedInt(options?.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
     this.refresh();
     const target = key(to.type, to.id);
     const found: PathStep[][] = [];

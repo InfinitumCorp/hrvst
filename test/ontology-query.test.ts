@@ -309,3 +309,14 @@ test("paths: steps carry the link used and its direction, across object types", 
   assert.equal(back.length, 1);
   assert.deepEqual(back[0].slice(1).map((x) => x.via?.direction), ["in", "in"]);
 });
+
+test("null options and malformed node references are refused or treated as empty, never a TypeError", () => {
+  const { q } = build();
+  assert.equal(q.search("Record", null as any).total, 4);
+  assert.equal(q.neighbours("Owner", "o1", null as any).length, 2);
+  assert.ok(q.reachable("Owner", "o1", null as any).length > 0);
+  assert.ok(q.paths({ type: "Owner", id: "o1" }, { type: "Record", id: "r1" }, null as any).length > 0);
+  assert.throws(() => q.paths(null as any, { type: "Record", id: "r1" }), /must be \{ type, id \}/);
+  assert.throws(() => q.paths({ type: "Owner", id: "o1" }, undefined as any), /must be \{ type, id \}/);
+  assert.throws(() => q.neighbours("Owner", 5 as any), /string type and id/);
+});
