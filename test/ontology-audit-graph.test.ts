@@ -233,3 +233,11 @@ test('addEdge rejects a non-array fieldLevel instead of throwing a TypeError', (
   g.addEdge(edge('e', 'a', 'b', { fieldLevel: null as never }));
   assert.equal(g.listEdges().length, 1);
 });
+
+test('addEdge rejects non-string ids and field names that would never match a lookup', () => {
+  const g = new LineageGraph();
+  const base = { id: 'e1', upstreamId: 'a', downstreamId: 'b', upstreamType: 'T', downstreamType: 'T', transformation: 'copy', timestamp: '2026-01-01T00:00:00Z' };
+  assert.throws(() => g.addEdge({ ...base, upstreamId: 5 } as any), /Invalid lineage edge/);
+  assert.throws(() => g.addEdge({ ...base, fieldLevel: [{ upstreamField: {}, downstreamField: 'x' }] } as any), /field mappings/);
+  assert.equal(g.listEdges().length, 0);
+});

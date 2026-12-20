@@ -17,7 +17,8 @@ export class LineageGraph {
   private edges = new Map<string, LineageEdge>();
 
   public addEdge(edge: LineageEdge): void {
-    if (!edge || !edge.id || !edge.upstreamId || !edge.downstreamId) {
+    const ok = (v: unknown) => typeof v === 'string' && v !== '';
+    if (!edge || !ok(edge.id) || !ok(edge.upstreamId) || !ok(edge.downstreamId)) {
       throw new Error(`Invalid lineage edge: missing id, upstreamId, or downstreamId`);
     }
     if (!edge.upstreamType || !edge.downstreamType || !edge.transformation) {
@@ -37,7 +38,7 @@ export class LineageGraph {
       throw new Error(`Invalid lineage edge '${edge.id}': fieldLevel must be an array`);
     }
     for (const f of edge.fieldLevel ?? []) {
-      if (!f || !f.upstreamField || !f.downstreamField) {
+      if (!f || !ok(f.upstreamField) || !ok(f.downstreamField)) {
         throw new Error(`Invalid lineage edge '${edge.id}': field mappings need upstreamField and downstreamField`);
       }
     }
