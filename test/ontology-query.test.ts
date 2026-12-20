@@ -370,3 +370,10 @@ test("search: boolean, json and signed-zero properties filter and sort consisten
   assert.deepEqual(found([{ property: "n", op: "eq", value: -0 }]), ["a", "b"]);
   assert.deepEqual(found([{ property: "n", op: "in", value: [0] }]), ["a", "b"]);
 });
+
+test("search: impossible calendar dates in datetime filters are rejected, not rolled forward", () => {
+  const { q } = build();
+  for (const value of ["2026-02-31", "2026-12-05T24:00:00Z"]) {
+    assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "gte", value }] }), /valid datetime/);
+  }
+});
