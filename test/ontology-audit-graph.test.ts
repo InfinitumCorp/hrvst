@@ -303,3 +303,17 @@ test('an unserialisable entry is rejected without advancing the chain or touchin
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('impact/provenance of unknown or leaf nodes are empty, and a "*" query maps every field of mapped edges', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('e1', 'a', 'b', { fieldLevel: [{ upstreamField: 'x', downstreamField: 'y' }, { upstreamField: 'p', downstreamField: 'q' }] }));
+  for (const r of [g.impactAnalysis('nope'), g.impactAnalysis('b'), g.provenance('nope'), g.provenance('a')]) {
+    assert.deepEqual(r, { affectedObjectIds: [], totalAffected: 0, paths: [] });
+  }
+  assert.deepEqual(g.fieldImpact('a', '*'), [
+    { objectId: 'b', field: 'y' },
+    { objectId: 'b', field: 'q' },
+  ]);
+  assert.deepEqual(g.impactAnalysis('a').affectedObjectIds, ['b']);
+  assert.deepEqual(g.provenance('b').affectedObjectIds, ['a']);
+});
