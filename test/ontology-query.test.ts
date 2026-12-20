@@ -564,3 +564,26 @@ test("search: empty select keeps only the primary key, and a null sort direction
   assert.deepEqual(ids(asc.items), ["r3", "r1", "r2", "r4"]);
   assert.deepEqual(ids(q.search("Record", { sort: { property: "price" } }).items), ["r3", "r1", "r2", "r4"]);
 });
+
+test("paths: a dense layered graph stays bounded by the frontier cap and still returns capped, simple, shortest-first paths", () => {
+  const { r, s } = build();
+  const q = new OntologyQuery(r, s);
+  const layers = 5;
+  const width = 8;
+  const name = (l: number, i: number) => `d${l}_${i}`;
+  s.createObject("Record", { id: "start" });
+  s.createObject("Record", { id: "goal" });
+  for (let l = 1; l <= layers; l++) for (let i = 0; i < width; i++) s.createObject("Record", { id: name(l, i) });
+  for (let i = 0; i < width; i++) s.link("cites", "start", name(1, i));
+  for (let l = 1; l < layers; l++) for (let i = 0; i < width; i++) for (let j = 0; j < width; j++) s.link("cites", name(l, i), name(l + 1, j));
+  for (let i = 0; i < width; i++) s.link("cites", name(layers, i), "goal");
+  // width^5 = 32768 partial paths at depth 5 exceed MAX_FRONTIER; the search must still finish and respect maxPaths.
+  const found = q.paths({ type: "Record", id: "start" }, { type: "Record", id: "goal" }, { direction: "out", maxDepth: MAX_DEPTH, maxPaths: 10 });
+  assert.equal(found.length, 10);
+  for (const p of found) {
+    assert.equal(p.length, layers + 2);
+    assert.equal(new Set(p.map((st) => st.id)).size, p.length);
+    assert.equal(p[0].id, "start");
+    assert.equal(p[p.length - 1].id, "goal");
+  }
+});
