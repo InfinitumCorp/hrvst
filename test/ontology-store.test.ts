@@ -375,3 +375,24 @@ test("metrics: min/max work over very large result sets (no argument-spread stac
   assert.equal(s.aggregate("minPrice")[0].value, 0);
   assert.equal(s.aggregate("maxPrice")[0].value, 999);
 });
+
+test("restore: dangling link endpoints are refused and unknown top-level object fields are dropped", () => {
+  const { r, s } = seeded();
+  s.link("owns", "o1", "r1");
+  const target = new OntologyStore(r, { now: fixedNow, newId });
+  target.createObject("Owner", { id: "keep" });
+  for (const mutate of [
+    (x: any) => { x.links[0].targetId = "ghost"; },
+    (x: any) => { x.links[0].sourceId = "ghost"; },
+    (x: any) => { delete x.links[0].sourceId; },
+  ]) {
+    const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+    mutate(snap);
+    assert.throws(() => target.restore(snap), /points at a missing object/);
+  }
+  assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
+  const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+  snap.objects[0].extra = { evil: true };
+  target.restore(snap);
+  for (const o of target.snapshot().objects) assert.equal("extra" in (o as any), false);
+});
