@@ -336,3 +336,14 @@ test("search: results are copies (mutating them leaves the store alone) and 'id'
   const sel = q.search("Record", { select: ["id"], limit: 1 }).items[0] as any;
   assert.deepEqual(Object.keys(sel.properties), ["id"]);
 });
+
+test("search: equal sort keys tie-break by id in both directions, and eq-index narrowing still applies the other filters", () => {
+  const { q } = build();
+  // r1..r4 regions: msk, msk, spb, spb -> ties broken by ascending id regardless of direction.
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "region", direction: "asc" } }).items), ["r1", "r2", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "region", direction: "desc" } }).items), ["r3", "r4", "r1", "r2"]);
+  // eq uses the index; the remaining filters must still narrow the narrowed candidates.
+  const res = q.search("Record", { filters: [{ property: "region", op: "eq", value: "spb" }, { property: "price", op: "gte", value: 5 }] });
+  assert.deepEqual(ids(res.items), ["r3"]);
+  assert.equal(res.total, 1);
+});
