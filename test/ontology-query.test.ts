@@ -416,3 +416,13 @@ test("search: datetime gt/lt/lte compare instants across offsets, accept date-on
   assert.deepEqual(f("lte", "2026-12-05T00:00:00Z"), ["r1", "r2"]);
   assert.deepEqual(f("lt", "2026-12-02"), ["r1"]);
 });
+
+test("search: datetime gte is inclusive by instant across offsets, accepts date-only bounds, and skips missing values", () => {
+  const { q } = build();
+  const f = (value: string) => ids(q.search("Record", { filters: [{ property: "capturedAt", op: "gte", value }] }).items);
+  // r2 is 2026-12-05T00:00Z written as 03:00+03:00; r3/r4 have no capturedAt.
+  assert.deepEqual(f("2026-12-05T00:00:00Z"), ["r2"]);
+  assert.deepEqual(f("2026-12-05T03:00:00+03:00"), ["r2"]);
+  assert.deepEqual(f("2026-12-01"), ["r1", "r2"]);
+  assert.deepEqual(f("2026-12-05T00:00:01Z"), []);
+});
