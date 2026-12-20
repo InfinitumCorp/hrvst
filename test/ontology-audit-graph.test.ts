@@ -163,3 +163,28 @@ test('audit file recovers from a torn tail that is multibyte or the only content
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('lineage rejects missing required fields and returns copies from upstream/downstream lookups', () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge('', 'a', 'b')), /missing id/);
+  assert.throws(() => g.addEdge(edge('e', 'a', '')), /missing id/);
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { transformation: '' })), /missing upstreamType/);
+  assert.equal(g.listEdges().length, 0);
+  g.addEdge(edge('e', 'a', 'b'));
+  g.getDownstream('a')[0].transformation = 'mutated';
+  g.getUpstream('b')[0].transformation = 'mutated';
+  g.listEdges()[0].transformation = 'mutated';
+  assert.equal(g.getEdge('e')!.transformation, 'x');
+  assert.deepEqual(g.getUpstream('a'), []);
+  assert.deepEqual(g.getDownstream('b'), []);
+  assert.equal(g.getEdge('missing'), undefined);
+});
+
+test('provenance records paths back to each source, starting at the queried node', () => {
+  const g = new LineageGraph();
+  g.addEdge(edge('1', 'a', 'b'));
+  g.addEdge(edge('2', 'b', 'c'));
+  const r = g.provenance('c');
+  assert.deepEqual(r.affectedObjectIds, ['b', 'a']);
+  assert.deepEqual(r.paths, [['c', 'b'], ['c', 'b', 'a']]);
+});
