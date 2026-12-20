@@ -225,3 +225,11 @@ test('canonicalJson distinguishes Dates and other toJSON values', () => {
   assert.notEqual(canonicalJson({ a: new Date(0) }), canonicalJson({ a: new Date(1e12) }));
   assert.equal(canonicalJson({ a: new Date(0) }), '{"a":"1970-01-01T00:00:00.000Z"}');
 });
+
+test('addEdge rejects a non-array fieldLevel instead of throwing a TypeError', () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { fieldLevel: 'xy' as never })), /fieldLevel must be an array/);
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { fieldLevel: {} as never })), /fieldLevel must be an array/);
+  g.addEdge(edge('e', 'a', 'b', { fieldLevel: null as never }));
+  assert.equal(g.listEdges().length, 1);
+});
