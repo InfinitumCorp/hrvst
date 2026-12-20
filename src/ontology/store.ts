@@ -336,7 +336,7 @@ export class OntologyStore {
       if (!staging.objects.get(lt.sourceType)?.has(l.sourceId) || !staging.objects.get(lt.targetType)?.has(l.targetId)) {
         throw new Error(`Snapshot link '${l.id}' points at a missing object`);
       }
-      const errs = linkPropertyErrors(lt, l.properties ?? {});
+      const errs = linkPropertyErrors(lt, l.properties === undefined ? {} : l.properties); // null is malformed, not "absent"
       if (errs.length) throw new Error(`Snapshot link '${l.id}': ${errs.join('; ')}`);
       staging.checkCardinality(lt, l.sourceId, l.targetId);
       staging.links.set(l.id, clone(l));

@@ -321,6 +321,7 @@ test("restore: malformed entries, duplicates and bad link properties are refused
   attempt((x) => { x.links[0].linkType = "nope"; }, /unknown type 'nope'/);
   attempt((x) => { x.links[0].properties = { weight: "heavy" }; }, /Snapshot link/);
   attempt((x) => { x.links[0].properties = { bogus: 1 }; }, /Unknown link property/);
+  attempt((x) => { x.links[0].properties = null; }, /Link properties must be an object/);
   assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
   target.restore(good);
   assert.equal(target.listObjects("Record").length, 5);
