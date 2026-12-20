@@ -317,3 +317,23 @@ test('impact/provenance of unknown or leaf nodes are empty, and a "*" query maps
   assert.deepEqual(g.impactAnalysis('a').affectedObjectIds, ['b']);
   assert.deepEqual(g.provenance('b').affectedObjectIds, ['a']);
 });
+
+test('audit file with CRLF line endings and blank lines still loads, verifies and extends', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-crlf-'));
+  try {
+    const src = join(dir, 'src.jsonl');
+    const seed = new AuditLog({ file: src });
+    seed.append(input(1));
+    seed.append(input(2));
+    const crlf = join(dir, 'crlf.jsonl');
+    writeFileSync(crlf, readFileSync(src, 'utf8').replace(/\n/g, '\r\n\r\n'));
+    const log = new AuditLog({ file: crlf });
+    assert.equal(log.length, 2);
+    assert.ok(log.verify().valid);
+    log.append(input(3));
+    assert.equal(new AuditLog({ file: crlf }).length, 3);
+    assert.ok(new AuditLog({ file: crlf }).verify().valid);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
