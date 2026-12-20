@@ -465,3 +465,12 @@ test("link datetime properties accept strict ISO only, not host-dependent free t
   assert.throws(() => s.link("seen", "o1", "r1", { at: "March 5 2026" }), /must be datetime/);
   assert.ok(s.link("seen", "o1", "r1", { at: "2026-12-20T10:00:00Z" }));
 });
+
+test("restore: datetimes in a snapshot are stored in the canonical UTC form", () => {
+  const { s } = seeded();
+  const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+  snap.objects.find((o: any) => o.id === "r1").properties.capturedAt = "2026-12-01T03:00:00+03:00";
+  const target = new OntologyStore(registry(), { now: fixedNow, newId });
+  target.restore(snap);
+  assert.equal(target.getObject("Record", "r1")!.properties.capturedAt, "2026-12-01T00:00:00.000Z");
+});

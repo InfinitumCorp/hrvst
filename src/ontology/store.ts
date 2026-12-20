@@ -336,7 +336,7 @@ export class OntologyStore {
       if (String(o.properties[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
       const b = staging.bucket(o.type);
       if (b.has(o.id)) throw new Error(`Snapshot has duplicate ${o.type} '${o.id}'`);
-      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: o.properties, createdAt: o.createdAt, updatedAt: o.updatedAt }));
+      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: normalise(def.properties, o.properties, false), createdAt: o.createdAt, updatedAt: o.updatedAt }));
     }
     for (const l of snap.links) {
       const lt = l && this.registry.getLinkType(l.linkType);
@@ -350,7 +350,7 @@ export class OntologyStore {
       if (errs.length) throw new Error(`Snapshot link '${l.id}': ${errs.join('; ')}`);
       staging.checkCardinality(lt, l.sourceId, l.targetId);
       const restored: LinkInstance = { id: l.id, linkType: l.linkType, sourceId: l.sourceId, targetId: l.targetId, createdAt: l.createdAt };
-      if (l.properties !== undefined) restored.properties = l.properties; // drop any unknown top-level fields
+      if (l.properties !== undefined) restored.properties = normalise(lt.properties ?? {}, l.properties, false); // drop any unknown top-level fields
       staging.links.set(l.id, clone(restored));
     }
     this.objects = staging.objects;
