@@ -231,8 +231,9 @@ export class OntologyRegistry {
     if (!this.objectTypes.has(def.objectType)) {
       throw new Error(`Action '${def.name}' references unregistered object type '${def.objectType}'`);
     }
-    this.liveType(`Action '${def.name}'`, def.objectType);
+    const target = this.liveType(`Action '${def.name}'`, def.objectType);
     checkProperties(`Action '${def.name}'`, def.parameters ?? {});
+    checkActionShape(def, target);
     const upgrade = this.bump('action', 'Action', def.name, def.version, this.actions.get(def.name));
     this.actions.set(def.name, { ...def, parameters: { ...(def.parameters ?? {}) } });
     this.record('action', def.name, def.version, upgrade ? 'upgraded' : 'registered');
@@ -291,4 +292,56 @@ function checkValues(schema: Record<string, PropertyDefinition>, values: Record<
     if (err) errors.push(err.charAt(0).toUpperCase() + err.slice(1));
   }
   return { valid: errors.length === 0, errors };
+}
+
+const ACTION_KINDS = new Set(['update', 'create', 'delete']);
+
+/** Checks kind, edits, apply, pre-conditions and policies of an action against its object type. */
+function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinition): void {
+  const label = `Action '${def.name}'`;
+  const kind = def.kind ?? 'update';
+  if (!ACTION_KINDS.has(kind)) throw new Error(`${label}: unknown kind '${String(kind)}'`);
+  const params = def.parameters ?? {};
+  if (def.edits !== undefined) {
+    if (!def.edits || typeof def.edits !== 'object' || Array.isArray(def.edits)) throw new Error(`${label}: edits must be an object`);
+    if (kind === 'delete' && Object.keys(def.edits).length) throw new Error(`${label}: a delete action cannot edit properties`);
+    for (const [prop, src] of Object.entries(def.edits)) {
+      const pdef = target.properties[prop];
+      if (!pdef) throw new Error(`${label}: edits unknown property '${prop}' of '${target.name}'`);
+      if (kind === 'update' && prop === target.primaryKey) throw new Error(`${label}: cannot edit primary key '${prop}'`);
+      if (!src || typeof src !== 'object') throw new Error(`${label}: edit of '${prop}' needs a param or value`);
+      if ('param' in src) {
+        const par = params[src.param];
+        if (!par) throw new Error(`${label}: edit of '${prop}' uses undeclared parameter '${src.param}'`);
+        if (par.type !== pdef.type) throw new Error(`${label}: parameter '${src.param}' is ${par.type} but '${prop}' is ${pdef.type}`);
+      } else if ('value' in src) {
+        if (src.value === null) {
+          if (pdef.required) throw new Error(`${label}: cannot clear required property '${prop}'`);
+        } else {
+          const err = valueError(prop, pdef, src.value);
+          if (err) throw new Error(`${label}: fixed value of ${err}`);
+        }
+      } else {
+        throw new Error(`${label}: edit of '${prop}' needs a param or value`);
+      }
+    }
+  }
+  if (kind === 'create' && !def.apply) {
+    const pk = def.edits?.[target.primaryKey];
+    if (!pk) throw new Error(`${label}: a create action must set primary key '${target.primaryKey}'`);
+  }
+  if (def.apply !== undefined && typeof def.apply !== 'function') throw new Error(`${label}: apply must be a function`);
+  for (const [i, pc] of (def.preConditions ?? []).entries()) {
+    const ok = typeof pc === 'function' || (pc && typeof pc === 'object' && typeof pc.check === 'function' && typeof pc.description === 'string');
+    if (!ok) throw new Error(`${label}: pre-condition ${i + 1} must be a function or { description, check }`);
+  }
+  if (def.policies !== undefined && !Array.isArray(def.policies)) throw new Error(`${label}: policies must be an array`);
+  for (const [i, rule] of (def.policies ?? []).entries()) {
+    if (!rule || typeof rule !== 'object') throw new Error(`${label}: policy ${i + 1} must be an object`);
+    if (rule.condition !== undefined && typeof rule.condition !== 'function') throw new Error(`${label}: policy ${i + 1} condition must be a function`);
+    if (rule.attributeEquals !== undefined && !rule.attribute) throw new Error(`${label}: policy ${i + 1} attributeEquals needs an attribute`);
+    for (const c of rule.columns ?? []) {
+      if (!target.properties[c]) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
+    }
+  }
 }
