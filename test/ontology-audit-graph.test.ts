@@ -423,3 +423,21 @@ test('audit file with a UTF-8 BOM loads, and a torn tail after it is truncated a
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a rejected audit file is left byte-for-byte untouched (no torn-tail truncation before verification)', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-untouched-'));
+  try {
+    const file = join(dir, 'a.jsonl');
+    const seed = new AuditLog({ file });
+    seed.append(input(1));
+    seed.append(input(2));
+    const lines = readFileSync(file, 'utf8').split('\n');
+    lines[0] = lines[0].replace('"seq":1', '"seq":1,"x":1'); // tamper entry 1
+    const content = `${lines.join('\n')}{"torn":`;
+    writeFileSync(file, content);
+    assert.throws(() => new AuditLog({ file }), /failed verification/);
+    assert.equal(readFileSync(file, 'utf8'), content);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -88,6 +88,8 @@ export class AuditLog {
       // A crash mid-append leaves an unterminated fragment: that entry was never acknowledged,
       // so drop it (and only it) instead of bricking the log or gluing the next entry onto it.
       // Every complete entry is still chain-verified below.
+      // The repair is applied only after the chain verifies, so a rejected file is left untouched.
+      let repair: (() => void) | undefined;
       if (text && !text.endsWith('\n')) {
         const cut = text.lastIndexOf('\n') + 1;
         let complete = false;
@@ -100,10 +102,13 @@ export class AuditLog {
           complete = false;
         }
         if (complete) {
-          appendFileSync(this.file, '\n');
+          const file = this.file;
+          repair = () => appendFileSync(file, '\n');
           text += '\n';
         } else {
-          truncateSync(this.file, bom + Buffer.byteLength(text.slice(0, cut)));
+          const file = this.file;
+          const size = bom + Buffer.byteLength(text.slice(0, cut));
+          repair = () => truncateSync(file, size);
           text = text.slice(0, cut);
         }
       }
@@ -118,6 +123,7 @@ export class AuditLog {
       }
       const check = verifyChain(parsed);
       if (!check.valid) throw new Error(`Audit log ${this.file} failed verification at entry ${check.brokenAt}: ${check.error}`);
+      repair?.();
       this.log = parsed.map(deepFreeze);
     }
   }
