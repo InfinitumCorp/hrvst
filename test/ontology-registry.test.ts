@@ -357,5 +357,5 @@ test("datetimes: impossible calendar days are rejected, not rolled forward", () 
   const r = registry();
   const ok = (v: string) => r.validateObject("HarvestJob", { id: "j", status: "s", startedAt: v }).valid;
   for (const v of ["2026-02-31", "2026-04-31T10:00:00Z", "2025-02-29", "2026-03-00", "2026-01-01T24:00:00Z", "2026-01-01T24:00"]) assert.equal(ok(v), false, v);
-  for (const v of ["2026-02-28", "2024-02-29", "2026-12-31T23:59:59Z"]) assert.equal(ok(v), true, v);
+  for (const v of ["2026-02-28", "2024-02-29", "2026-12-31T23:59:59Z", "0000-02-29"]) assert.equal(ok(v), true, v);
 });
