@@ -316,6 +316,8 @@ test("restore: malformed entries, duplicates and bad link properties are refused
   attempt((x) => { x.objects.push(structuredClone(x.objects[0])); }, /duplicate/);
   attempt((x) => { x.objects = {}; }, /must be arrays/);
   attempt((x) => { x.links.push(structuredClone(x.links[0])); }, /missing or duplicate id/);
+  attempt((x) => { x.links[0].createdAt = 5; }, /createdAt must be an ISO timestamp/);
+  attempt((x) => { delete x.links[0].createdAt; }, /createdAt must be an ISO timestamp/);
   attempt((x) => { x.links[0].linkType = "nope"; }, /unknown type 'nope'/);
   attempt((x) => { x.links[0].properties = { weight: "heavy" }; }, /Snapshot link/);
   attempt((x) => { x.links[0].properties = { bogus: 1 }; }, /Unknown link property/);

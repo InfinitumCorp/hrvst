@@ -332,6 +332,7 @@ export class OntologyStore {
       const lt = l && this.registry.getLinkType(l.linkType);
       if (!lt) throw new Error(`Snapshot link of unknown type '${String(l?.linkType)}'`);
       if (typeof l.id !== 'string' || !l.id || staging.links.has(l.id)) throw new Error(`Snapshot link has a missing or duplicate id`);
+      if (typeof l.createdAt !== 'string' || Number.isNaN(Date.parse(l.createdAt))) throw new Error(`Snapshot link '${l.id}': createdAt must be an ISO timestamp`);
       if (!staging.objects.get(lt.sourceType)?.has(l.sourceId) || !staging.objects.get(lt.targetType)?.has(l.targetId)) {
         throw new Error(`Snapshot link '${l.id}' points at a missing object`);
       }
