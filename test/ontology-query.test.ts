@@ -482,3 +482,27 @@ test("search: 'in' on strings/numbers/id matches exactly, empty list matches not
     ["r1", "r2"],
   );
 });
+
+test("reachable/paths: direction and link-type filters, maxDepth 1 equals neighbours, reverse steps are labelled 'in'", () => {
+  const { s, q } = build();
+  // Following links forward only: o1 -> r1,r2 (owns) -> s1 (fromSource) / c1 (inCollection).
+  assert.deepEqual(
+    q.reachable("Owner", "o1", { direction: "out", maxDepth: 2 }).map((n) => `${n.id}@${n.depth}`),
+    ["r1@1", "r2@1", "s1@2", "c1@2"],
+  );
+  // Walking only backwards from s1 reaches nothing: nothing links *to* anything that points at s1's sources.
+  assert.deepEqual(q.reachable("Source", "s1", { direction: "out" }), []);
+  assert.deepEqual(q.reachable("Source", "s1", { direction: "in", linkTypes: ["fromSource"], maxDepth: 1 }).map((n) => n.id), ["r1", "r2"]);
+  // maxDepth 1 equals the neighbour set.
+  assert.deepEqual(
+    q.reachable("Record", "r1", { maxDepth: 1 }).map((n) => n.id).sort(),
+    q.neighbours("Record", "r1").map((n) => n.id).sort(),
+  );
+  s.link("cites", "r1", "r2");
+  // Reachable reports each object once.
+  assert.equal(q.reachable("Record", "r1", { maxDepth: 2 }).filter((n) => n.id === "r2").length, 1);
+  // Reverse direction labels the step 'in'.
+  const back = q.paths({ type: "Record", id: "r2" }, { type: "Record", id: "r1" }, { linkTypes: ["cites"], direction: "in", maxDepth: 1 });
+  assert.equal(back.length, 1);
+  assert.equal(back[0][1].via!.direction, "in");
+});
