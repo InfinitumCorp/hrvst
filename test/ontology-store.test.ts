@@ -198,7 +198,7 @@ test("persistence: save/load round-trips objects, links and metric results", () 
     s.link("cites", "r1", "r2");
     const file = join(dir, "nested", "ontology.json");
     s.save(file);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(readdirSync(join(dir, "nested")), ["ontology.json"]);
     const raw = JSON.parse(readFileSync(file, "utf8"));
     assert.equal(raw.format, STORE_FORMAT);

@@ -217,7 +217,7 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
     const first = setup(file);
     first.ex.execute("cancelJob", u1, { objectId: "j1", params: { reason: "a" } });
     first.ex.execute("purgeJob", u1, { objectId: "j1" });
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     const reopened = new AuditLog({ file, now: fixedNow, newId });
     assert.equal(reopened.length, 2);
     assert.equal(reopened.head(), first.audit.head());
