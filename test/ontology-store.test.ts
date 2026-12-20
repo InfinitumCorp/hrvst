@@ -590,3 +590,16 @@ test("aggregate: json groups that differ only in key order are one group", () =>
   assert.equal(rows.length, 1);
   assert.equal(rows[0].count, 2);
 });
+
+test("aggregate: min/max span extreme values and an empty match yields null (sum yields 0)", () => {
+  const { s } = seeded();
+  s.createObject("Record", { id: "e1", region: "ext", price: -1.7e308, sold: true });
+  s.createObject("Record", { id: "e2", region: "ext", price: 1.7e308, sold: true });
+  assert.equal(s.aggregate("minPrice", { where: { region: "ext" } })[0].value, -1.7e308);
+  assert.equal(s.aggregate("maxPrice", { where: { region: "ext" } })[0].value, 1.7e308);
+  const none = { where: { region: "nowhere" } };
+  assert.equal(s.aggregate("minPrice", none)[0].value, null);
+  assert.equal(s.aggregate("maxPrice", none)[0].value, null);
+  assert.equal(s.aggregate("avgPrice", none)[0].value, null);
+  assert.equal(s.aggregate("revenue", none)[0].value, 0);
+});
