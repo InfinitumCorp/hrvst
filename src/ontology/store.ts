@@ -276,7 +276,11 @@ export class OntologyStore {
       groups.get(key)!.items.push(o);
     }
     return Array.from(groups.entries())
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .sort(([a, ga], [b, gb]) => {
+        // Numeric groups order by value (9 before 10), everything else by canonical JSON text.
+        if (typeof ga.group === 'number' && typeof gb.group === 'number') return ga.group - gb.group;
+        return a < b ? -1 : a > b ? 1 : 0;
+      })
       .map(([, { group, items }]) => ({ group, value: this.compute(metric, items), count: items.length }));
   }
 

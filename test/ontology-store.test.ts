@@ -538,3 +538,10 @@ test("countObjects: an empty-string type matches nothing instead of counting eve
   assert.equal(s.countObjects(""), 0);
   assert.ok(s.countObjects() > 0);
 });
+
+test("aggregate: numeric groups sort by value, not as text", () => {
+  const { s } = seeded();
+  s.createObject("Record", { id: "r99", region: "x", price: 100, sold: true });
+  const groups = s.aggregate("recordCount", { groupBy: "price" }).map((r) => r.group);
+  assert.deepEqual(groups, [5, 10, 30, 100, null]);
+});
