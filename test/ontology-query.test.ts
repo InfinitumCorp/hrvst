@@ -452,3 +452,19 @@ test("search: contains/prefix with an empty needle match present strings only; p
   const nq = new OntologyQuery(r, s);
   assert.deepEqual(nq.search("Note", { filters: [{ property: "text", op: "contains", value: "ЯБЛОКИ" }] }).items.map((o) => o.id), ["n1"]);
 });
+
+test("search: string range filters compare by code unit and skip missing values; exists:false finds missing; range value types are checked", () => {
+  const { q } = build();
+  const f = (property: string, op: "gt" | "gte" | "lt" | "lte" | "exists", value?: unknown) =>
+    ids(q.search("Record", { filters: [{ property, op, value } as never] }).items);
+  // "Apple crate" < "Pear box" < "apple juice" (uppercase sorts before lowercase); r4 has no title.
+  assert.deepEqual(f("title", "gt", "Apple crate"), ["r2", "r3"]);
+  assert.deepEqual(f("title", "gte", "Apple crate"), ["r1", "r2", "r3"]);
+  assert.deepEqual(f("title", "lt", "Pear box"), ["r1"]);
+  assert.deepEqual(f("title", "lte", "Pear box"), ["r1", "r2"]);
+  assert.deepEqual(f("title", "exists", false), ["r4"]);
+  assert.deepEqual(f("title", "exists"), ["r1", "r2", "r3"]);
+  assert.throws(() => f("title", "gt", 5), /does not suit a string/);
+  assert.throws(() => f("price", "lt", "10"), /does not suit a number/);
+  assert.throws(() => f("title", "exists", "no"), /must be boolean/);
+});
