@@ -327,6 +327,17 @@ test("restore: malformed entries, duplicates and bad link properties are refused
   assert.equal(target.listObjects("Record").length, 5);
 });
 
+test("restore: unknown top-level fields on links are not carried into the store", () => {
+  const { r, s } = seeded();
+  s.link("fromSource", "r1", "s1", { weight: 2 });
+  const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+  snap.links[0].extra = { evil: true };
+  const target = new OntologyStore(r, { now: fixedNow, newId });
+  target.restore(snap);
+  assert.equal("extra" in (target.snapshot().links[0] as any), false);
+  assert.equal(target.snapshot().links[0].properties?.weight, 2);
+});
+
 test("null patch, where and aggregate options are handled without TypeError", () => {
   const s = new OntologyStore(registry(), { now: fixedNow, newId });
   s.createObject("Record", { id: "r1", price: 5 });

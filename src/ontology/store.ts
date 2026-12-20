@@ -339,7 +339,9 @@ export class OntologyStore {
       const errs = linkPropertyErrors(lt, l.properties === undefined ? {} : l.properties); // null is malformed, not "absent"
       if (errs.length) throw new Error(`Snapshot link '${l.id}': ${errs.join('; ')}`);
       staging.checkCardinality(lt, l.sourceId, l.targetId);
-      staging.links.set(l.id, clone(l));
+      const restored: LinkInstance = { id: l.id, linkType: l.linkType, sourceId: l.sourceId, targetId: l.targetId, createdAt: l.createdAt };
+      if (l.properties !== undefined) restored.properties = l.properties; // drop any unknown top-level fields
+      staging.links.set(l.id, clone(restored));
     }
     this.objects = staging.objects;
     this.links = staging.links;
