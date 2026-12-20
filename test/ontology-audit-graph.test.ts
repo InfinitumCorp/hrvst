@@ -494,3 +494,25 @@ test('a failed file write leaves the in-memory log unchanged and the next append
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('verifyChain flags a duplicated entry and a hash that is not a string', () => {
+  const log = new AuditLog();
+  const e1 = log.append(input(1));
+  const e2 = log.append(input(2));
+  const dup = verifyChain([e1, e2, e2]);
+  assert.equal(dup.valid, false);
+  assert.equal(dup.brokenAt, 3);
+  const bad = verifyChain([e1, { ...e2, hash: undefined } as unknown as typeof e2]);
+  assert.equal(bad.valid, false);
+  assert.equal(bad.brokenAt, 2);
+});
+
+test('object ids that look like Object.prototype members are ordinary nodes', () => {
+  const g = new LineageGraph();
+  const mk = (id: string, up: string, down: string): LineageEdge => ({ id, upstreamId: up, upstreamType: 'T', downstreamId: down, downstreamType: 'T', transformation: 'x', timestamp: '2026-01-01T00:00:00Z' });
+  g.addEdge(mk('__proto__', '__proto__x', 'constructor'));
+  g.addEdge(mk('toString', 'constructor', 'hasOwnProperty'));
+  assert.deepEqual(g.impactAnalysis('__proto__x').affectedObjectIds, ['constructor', 'hasOwnProperty']);
+  assert.equal(g.getEdge('__proto__')?.downstreamId, 'constructor');
+  assert.equal(g.getEdge('valueOf'), undefined);
+});
