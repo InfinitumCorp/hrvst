@@ -112,6 +112,7 @@ export class OntologyRegistry {
       throw new Error(`ObjectType '${def.name}': tags must be non-empty strings`);
     }
     const existing = this.objectTypes.get(def.name);
+    const next: ObjectTypeDefinition = { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } };
     const upgrade = this.bump('objectType', 'ObjectType', def.name, def.version, existing);
     if (existing) {
       // A new version may add properties but not drop one that links, metrics or actions still use.
@@ -138,9 +139,15 @@ export class OntologyRegistry {
         if ((act.kind ?? 'update') === 'update' && Object.hasOwn(act.edits ?? {}, def.primaryKey)) {
           throw new Error(`ObjectType '${def.name}' v${def.version} makes '${def.primaryKey}' the primary key, but action '${act.name}' edits it`);
         }
+        // Anything else the action no longer satisfies (fixed values, required props, create keys).
+        try {
+          checkActionShape(act, next);
+        } catch (e) {
+          throw new Error(`ObjectType '${def.name}' v${def.version} breaks action '${act.name}': ${(e as Error).message}`);
+        }
       }
     }
-    this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
+    this.objectTypes.set(def.name, next);
     this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 

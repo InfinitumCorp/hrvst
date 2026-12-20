@@ -226,3 +226,11 @@ test("a new object type version may not change a property type that a metric or 
   assert.throws(() => r.registerObjectType(retype("status", "number")), /makes 'status' number, but action 'SetStatus'/);
   assert.equal(r.getObjectType("HarvestJob")!.version, 1);
 });
+
+test("a new object type version may not invalidate an action's fixed edit value", () => {
+  const r = registry();
+  r.registerAction({ name: "Close", version: 1, objectType: "HarvestJob", edits: { status: { value: "closed" } } });
+  const retyped = { ...harvestJob, version: 2, properties: { ...harvestJob.properties, status: { type: "number" as const } } };
+  assert.throws(() => r.registerObjectType(retyped), /breaks action 'Close'/);
+  assert.equal(r.getObjectType("HarvestJob")!.version, 1);
+});
