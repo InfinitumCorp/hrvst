@@ -284,3 +284,22 @@ test("search: datetimes stored from Date objects filter and sort like ISO string
   assert.deepEqual(idsOf(q.search("R", { filters: [{ property: "at", op: "eq", value: "2026-01-01T03:00:00+03:00" }] })), ["a"]);
   assert.deepEqual(idsOf(q.search("R", { sort: { property: "at", direction: "desc" } })), ["b", "a"]);
 });
+
+test("paths: steps carry the link used and its direction, across object types", () => {
+  const { q } = build();
+  const from = { type: "Owner", id: "o1" };
+  const to = { type: "Source", id: "s1" };
+  const out = q.paths(from, to, { direction: "out", maxDepth: 2 });
+  assert.equal(out.length, 2); // o1 -> r1 -> s1 and o1 -> r2 -> s1
+  for (const path of out) {
+    assert.deepEqual(path.map((x) => x.type), ["Owner", "Record", "Source"]);
+    assert.equal(path[0].via, undefined);
+    assert.deepEqual(path.slice(1).map((x) => [x.via?.linkType, x.via?.direction]), [["owns", "out"], ["fromSource", "out"]]);
+  }
+  // Walking only against link direction cannot get from the owner to the source.
+  assert.deepEqual(q.paths(from, to, { direction: "in", maxDepth: 2 }), []);
+  // The reverse walk follows links backwards and says so.
+  const back = q.paths(to, from, { direction: "in", maxDepth: 2, maxPaths: 1 });
+  assert.equal(back.length, 1);
+  assert.deepEqual(back[0].slice(1).map((x) => x.via?.direction), ["in", "in"]);
+});
