@@ -331,25 +331,25 @@ export class OntologyStore {
       if (!check.valid) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${check.errors.join('; ')}`);
       if (!Number.isInteger(o.version) || o.version < 1) throw new Error(`Snapshot ${o.type} '${String(o.id)}': version must be a positive integer`);
       for (const k of ['createdAt', 'updatedAt'] as const) {
-        if (typeof o[k] !== 'string' || Number.isNaN(Date.parse(o[k]))) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${k} must be an ISO timestamp`);
+        if (typeof o[k] !== 'string' || Number.isNaN(parseDatetime(o[k]))) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${k} must be an ISO timestamp`);
       }
       if (String(o.properties[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
       const b = staging.bucket(o.type);
       if (b.has(o.id)) throw new Error(`Snapshot has duplicate ${o.type} '${o.id}'`);
-      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: normalise(def.properties, o.properties, false), createdAt: o.createdAt, updatedAt: o.updatedAt }));
+      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: normalise(def.properties, o.properties, false), createdAt: canonicalDatetime(o.createdAt), updatedAt: canonicalDatetime(o.updatedAt) }));
     }
     for (const l of snap.links) {
       const lt = l && this.registry.getLinkType(l.linkType);
       if (!lt) throw new Error(`Snapshot link of unknown type '${String(l?.linkType)}'`);
       if (typeof l.id !== 'string' || !l.id || staging.links.has(l.id)) throw new Error(`Snapshot link has a missing or duplicate id`);
-      if (typeof l.createdAt !== 'string' || Number.isNaN(Date.parse(l.createdAt))) throw new Error(`Snapshot link '${l.id}': createdAt must be an ISO timestamp`);
+      if (typeof l.createdAt !== 'string' || Number.isNaN(parseDatetime(l.createdAt))) throw new Error(`Snapshot link '${l.id}': createdAt must be an ISO timestamp`);
       if (!staging.objects.get(lt.sourceType)?.has(l.sourceId) || !staging.objects.get(lt.targetType)?.has(l.targetId)) {
         throw new Error(`Snapshot link '${l.id}' points at a missing object`);
       }
       const errs = linkPropertyErrors(lt, l.properties === undefined ? {} : l.properties); // null is malformed, not "absent"
       if (errs.length) throw new Error(`Snapshot link '${l.id}': ${errs.join('; ')}`);
       staging.checkCardinality(lt, l.sourceId, l.targetId);
-      const restored: LinkInstance = { id: l.id, linkType: l.linkType, sourceId: l.sourceId, targetId: l.targetId, createdAt: l.createdAt };
+      const restored: LinkInstance = { id: l.id, linkType: l.linkType, sourceId: l.sourceId, targetId: l.targetId, createdAt: canonicalDatetime(l.createdAt) };
       if (l.properties !== undefined) restored.properties = normalise(lt.properties ?? {}, l.properties, false); // drop any unknown top-level fields
       staging.links.set(l.id, clone(restored));
     }

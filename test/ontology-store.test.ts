@@ -474,3 +474,16 @@ test("restore: datetimes in a snapshot are stored in the canonical UTC form", ()
   target.restore(snap);
   assert.equal(target.getObject("Record", "r1")!.properties.capturedAt, "2026-12-01T00:00:00.000Z");
 });
+
+test("restore: object and link timestamps are stored canonically (offset-less read as UTC)", () => {
+  const { s } = seeded();
+  const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+  const o = snap.objects.find((x: any) => x.id === "r1");
+  o.createdAt = "2026-12-01T03:00:00+03:00";
+  o.updatedAt = "2026-12-01T10:00";
+  const target = new OntologyStore(registry(), { now: fixedNow, newId });
+  target.restore(snap);
+  const got = target.getObject("Record", "r1")!;
+  assert.equal(got.createdAt, "2026-12-01T00:00:00.000Z");
+  assert.equal(got.updatedAt, "2026-12-01T10:00:00.000Z");
+});
