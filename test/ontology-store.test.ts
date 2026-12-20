@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { OntologyRegistry } from "../src/ontology/registry.ts";
+import { OntologyStore, STORE_FORMAT } from "../src/ontology/store.ts";
+
+const fixedNow = () => new Date("2026-12-20T12:00:00.000Z");
+let seq = 0;
+const newId = () => `l${String(++seq).padStart(4, "0")}`;
+
+function registry() {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Owner", version: 1, primaryKey: "id", properties: { id: { type: "string" }, name: { type: "string" } } });
+  r.registerObjectType({ name: "Source", version: 1, primaryKey: "id", properties: { id: { type: "string" }, kind: { type: "string", defaultValue: "web" } } });
+  r.registerObjectType({
+    name: "Record",
+    version: 1,
+    primaryKey: "id",
+    properties: {
+      id: { type: "string" },
+      region: { type: "string" },
+      price: { type: "number" },
+      capturedAt: { type: "datetime" },
+      sold: { type: "boolean" },
+    },
+  });
+  r.registerObjectType({ name: "Profile", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.registerLinkType({ name: "owns", version: 1, sourceType: "Owner", targetType: "Record", cardinality: "one-to-many" });
+  r.registerLinkType({ name: "fromSource", version: 1, sourceType: "Record", targetType: "Source", cardinality: "many-to-one", properties: { weight: { type: "number" } } });
+  r.registerLinkType({ name: "hasProfile", version: 1, sourceType: "Owner", targetType: "Profile", cardinality: "one-to-one" });
+  r.registerLinkType({ name: "cites", version: 1, sourceType: "Record", targetType: "Record", cardinality: "many-to-many" });
+  r.registerMetric({ name: "recordCount", version: 1, objectType: "Record", computation: "count" });
+  r.registerMetric({ name: "pricedRecords", version: 1, objectType: "Record", computation: "count", property: "price" });
+  r.registerMetric({ name: "revenue", version: 1, objectType: "Record", computation: "sum", property: "price" });
+  r.registerMetric({ name: "avgPrice", version: 1, objectType: "Record", computation: "avg", property: "price" });
+  r.registerMetric({ name: "minPrice", version: 1, objectType: "Record", computation: "min", property: "price" });
+  r.registerMetric({ name: "maxPrice", version: 1, objectType: "Record", computation: "max", property: "price" });
+  r.registerMetric({ name: "sellThrough", version: 1, objectType: "Record", computation: "custom", expression: "sellThrough" });
+  return r;
+}
+
+function seeded() {
+  const r = registry();
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Owner", { id: "o1", name: "Ann" });
+  s.createObject("Owner", { id: "o2", name: "Bo" });
+  s.createObject("Source", { id: "s1" });
+  s.createObject("Record", { id: "r1", region: "msk", price: 10, sold: true, capturedAt: new Date("2026-12-01T00:00:00Z") });
+  s.createObject("Record", { id: "r2", region: "msk", price: 30, sold: false });
+  s.createObject("Record", { id: "r3", region: "spb", price: 5, sold: true });
+  s.createObject("Record", { id: "r4", region: "spb" });
+  s.createObject("Record", { id: "r5" });
+  return { r, s };
+}
+
+test("objects: writes are validated, defaults filled, dates stored as ISO, duplicates refused", () => {
+  const { s } = seeded();
+  assert.equal(s.getObject("Source", "s1")!.properties.kind, "web");
+  assert.equal(s.getObject("Record", "r1")!.properties.capturedAt, "2026-12-01T00:00:00.000Z");
+  assert.throws(() => s.createObject("Record", { id: "r1" }), /already exists/);
+  assert.throws(() => s.createObject("Record", { id: "r9", price: "12" }), /must be a finite number/);
+  assert.throws(() => s.createObject("Record", { id: "r9", colour: "red" }), /Unknown property 'colour'/);
+  assert.throws(() => s.createObject("Nope", { id: "x" }), /Unknown object type/);
+  assert.equal(s.countObjects("Record"), 5);
+  // Returned objects are copies: changing them does not change the store.
+  const copy = s.getObject("Owner", "o1")!;
+  copy.properties.name = "Mallory";
+  assert.equal(s.getObject("Owner", "o1")!.properties.name, "Ann");
+});
+
+test("objects: updates keep the primary key, re-validate and can clear optional properties", () => {
+  const { s } = seeded();
+  const u = s.updateObject("Record", "r2", { price: 40, sold: null });
+  assert.equal(u.properties.price, 40);
+  assert.equal("sold" in u.properties, false);
+  assert.throws(() => s.updateObject("Record", "r2", { id: "r99" }), /cannot change/);
+  assert.throws(() => s.updateObject("Record", "r2", { price: Number.NaN }), /finite number/);
+  assert.throws(() => s.updateObject("Record", "r2", { id: null }), /cannot change/);
+  assert.throws(() => s.updateObject("Record", "zz", { price: 1 }), /not found/);
+  assert.deepEqual(s.listObjects("Record", { region: "msk" }).map((o) => o.id), ["r1", "r2"]);
+});
+
+test("deprecated object types refuse new objects", () => {
+  const { r, s } = seeded();
+  r.deprecateObjectType("Profile", "merged into Owner");
+  assert.throws(() => s.createObject("Profile", { id: "p1" }), /deprecated: merged into Owner/);
+});
+
+test("links: endpoints must exist and match the link type, link properties are typed", () => {
+  const { s } = seeded();
+  assert.throws(() => s.link("owns", "o1", "nope"), /target Record 'nope' not found/);
+  assert.throws(() => s.link("owns", "r1", "o1"), /source Owner 'r1' not found/);
+  assert.throws(() => s.link("missing", "o1", "r1"), /Unknown link type/);
+  assert.throws(() => s.link("fromSource", "r1", "s1", { weight: "high" }), /must be number/);
+  assert.throws(() => s.link("fromSource", "r1", "s1", { extra: 1 }), /Unknown link property/);
+  const l = s.link("fromSource", "r1", "s1", { weight: 0.5 });
+  assert.deepEqual(s.listLinks({ sourceId: "r1" }).map((x) => x.id), [l.id]);
+});
+
+test("links: cardinality is enforced for each kind", () => {
+  const { s } = seeded();
+  // one-to-many: an owner owns many records, a record has one owner.
+  s.link("owns", "o1", "r1");
+  s.link("owns", "o1", "r2");
+  assert.throws(() => s.link("owns", "o2", "r1"), /one-to-many: Record 'r1' already has a Owner/);
+  assert.throws(() => s.link("owns", "o1", "r1"), /already linked/);
+  // many-to-one: a record has one source, a source has many records.
+  s.link("fromSource", "r1", "s1");
+  s.link("fromSource", "r2", "s1");
+  s.createObject("Source", { id: "s2" });
+  assert.throws(() => s.link("fromSource", "r1", "s2"), /many-to-one: Record 'r1' already has a Source/);
+  // one-to-one.
+  s.createObject("Profile", { id: "p1" });
+  s.createObject("Profile", { id: "p2" });
+  s.link("hasProfile", "o1", "p1");
+  assert.throws(() => s.link("hasProfile", "o1", "p2"), /one-to-one/);
+  assert.throws(() => s.link("hasProfile", "o2", "p1"), /one-to-one/);
+  // many-to-many: only the exact same pair is refused.
+  s.link("cites", "r1", "r2");
+  s.link("cites", "r1", "r3");
+  s.link("cites", "r2", "r3");
+  assert.throws(() => s.link("cites", "r1", "r2"), /already linked/);
+  // Unlinking frees the slot.
+  const [owns] = s.listLinks({ linkType: "owns", targetId: "r1" });
+  assert.equal(s.unlink(owns.id), true);
+  s.link("owns", "o2", "r1");
+});
+
+test("deleting an object removes its links", () => {
+  const { s } = seeded();
+  s.link("owns", "o1", "r1");
+  s.link("fromSource", "r1", "s1");
+  s.link("owns", "o1", "r2");
+  assert.equal(s.deleteObject("Record", "r1"), 2);
+  assert.deepEqual(s.listLinks().map((l) => l.targetId), ["r2"]);
+  assert.throws(() => s.deleteObject("Record", "r1"), /not found/);
+});
+
+test("metrics: canonical sum/avg/min/max/count over the governed property", () => {
+  const { s } = seeded();
+  const one = (m: string, o = {}) => s.aggregate(m, o)[0];
+  assert.deepEqual(one("recordCount"), { group: null, value: 5, count: 5 });
+  assert.equal(one("pricedRecords").value, 3);
+  assert.equal(one("revenue").value, 45);
+  assert.equal(one("avgPrice").value, 15);
+  assert.equal(one("minPrice").value, 5);
+  assert.equal(one("maxPrice").value, 30);
+  assert.equal(one("revenue", { where: { sold: true } }).value, 15);
+  // No values: sum is 0, the rest are null.
+  assert.equal(one("revenue", { where: { region: "none" } }).value, 0);
+  assert.equal(one("avgPrice", { where: { region: "none" } }).value, null);
+  assert.throws(() => s.aggregate("nope"), /Unknown metric/);
+  assert.throws(() => s.aggregate("revenue", { where: { colour: "x" } }), /no property 'colour'/);
+});
+
+test("metrics: group-by returns one sorted row per value, missing values under null", () => {
+  const { s } = seeded();
+  assert.deepEqual(s.aggregate("revenue", { groupBy: "region" }), [
+    { group: "msk", value: 40, count: 2 },
+    { group: "spb", value: 5, count: 2 },
+    { group: null, value: 0, count: 1 },
+  ]);
+  assert.deepEqual(s.aggregate("avgPrice", { groupBy: "sold", where: { region: "msk" } }), [
+    { group: false, value: 30, count: 1 },
+    { group: true, value: 10, count: 1 },
+  ]);
+  assert.throws(() => s.aggregate("revenue", { groupBy: "colour" }), /unknown property 'colour'/);
+});
+
+test("metrics: custom computations need a registered implementation returning a number", () => {
+  const { s } = seeded();
+  assert.throws(() => s.aggregate("sellThrough"), /no implementation/);
+  s.registerCustomComputation("sellThrough", (rows) => (rows.length ? rows.filter((r) => r.properties.sold === true).length / rows.length : null));
+  assert.equal(s.aggregate("sellThrough")[0].value, 0.4);
+  s.registerCustomComputation("sellThrough", () => Number.NaN);
+  assert.throws(() => s.aggregate("sellThrough"), /non-number/);
+});
+
+test("persistence: save/load round-trips objects, links and metric results", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-ontology-"));
+  try {
+    const { r, s } = seeded();
+    s.link("owns", "o1", "r1");
+    s.link("fromSource", "r1", "s1", { weight: 2 });
+    s.link("cites", "r1", "r2");
+    const file = join(dir, "nested", "ontology.json");
+    s.save(file);
+    assert.equal(statSync(file).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(join(dir, "nested")), ["ontology.json"]);
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(raw.format, STORE_FORMAT);
+
+    const back = new OntologyStore(r, { now: fixedNow, newId });
+    assert.equal(back.load(file), true);
+    assert.deepEqual(back.snapshot(), s.snapshot());
+    assert.deepEqual(back.aggregate("revenue", { groupBy: "region" }), s.aggregate("revenue", { groupBy: "region" }));
+    // Cardinality still holds after a reload.
+    assert.throws(() => back.link("owns", "o2", "r1"), /one-to-many/);
+    assert.equal(new OntologyStore(r).load(join(dir, "missing.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("persistence: a bad or tampered file is refused and the store is left unchanged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-ontology-"));
+  try {
+    const { r, s } = seeded();
+    s.link("owns", "o1", "r1");
+    const file = join(dir, "o.json");
+    s.save(file);
+    const good = JSON.parse(readFileSync(file, "utf8"));
+
+    const target = new OntologyStore(r, { now: fixedNow, newId });
+    target.createObject("Owner", { id: "keep" });
+    const tryLoad = (snap: unknown) => {
+      writeFileSync(file, typeof snap === "string" ? snap : JSON.stringify(snap));
+      return () => target.load(file);
+    };
+    assert.throws(tryLoad("{not json"), /not valid JSON/);
+    assert.throws(tryLoad({ ...good, format: "other" }), /Not an ontology store/);
+    assert.throws(tryLoad({ ...good, formatVersion: 99 }), /Unsupported/);
+    const badPrice = structuredClone(good);
+    badPrice.objects.find((o: any) => o.id === "r2").properties.price = "free";
+    assert.throws(tryLoad(badPrice), /finite number/);
+    const badId = structuredClone(good);
+    badId.objects.find((o: any) => o.id === "r2").id = "r9";
+    assert.throws(tryLoad(badId), /id does not match/);
+    const dangling = structuredClone(good);
+    dangling.links[0].targetId = "ghost";
+    assert.throws(tryLoad(dangling), /missing object/);
+    const overCard = structuredClone(good);
+    overCard.links.push({ ...overCard.links[0], id: "dup", sourceId: "o2" });
+    assert.throws(tryLoad(overCard), /one-to-many/);
+    assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
+    assert.equal(existsSync(file + `.${process.pid}.tmp`), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
