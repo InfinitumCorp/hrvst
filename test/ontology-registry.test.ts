@@ -308,3 +308,10 @@ test("registered link types and actions are isolated from later mutation of the 
   assert.equal(r.getAction("setStatus")!.parameters.s.type, "string");
   assert.deepEqual(r.getAction("setStatus")!.edits, { status: { param: "s" } });
 });
+
+test("a custom metric cannot name a property its object type lacks", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  assert.throws(() => r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "custom", expression: "f", property: "ghost" }), /no property 'ghost'/);
+  r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "custom", expression: "f", property: "id" });
+});
