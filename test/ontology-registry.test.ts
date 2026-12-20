@@ -260,3 +260,10 @@ test("deprecating an already deprecated object type keeps the original reason an
   assert.equal(r.getObjectType("Source")!.deprecationReason, "first");
   assert.equal(r.versionHistory({ name: "Source" }).filter((h) => h.change === "deprecated").length, 1);
 });
+
+test("deprecating an object type needs a non-blank reason", () => {
+  const r = registry();
+  assert.throws(() => r.deprecateObjectType("Source", "  "), /needs a reason/);
+  assert.throws(() => r.deprecateObjectType("Source", undefined as any), /needs a reason/);
+  assert.equal(r.getObjectType("Source")!.deprecated, undefined);
+});
