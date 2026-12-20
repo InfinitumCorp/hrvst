@@ -394,3 +394,9 @@ test("a null request or options is treated as empty instead of throwing", () => 
   assert.equal(audit.entries().length, 1);
   assert.equal(ex.plan("cancelJob", u1, null as any).status, "invalid");
 });
+
+test("evaluatePolicies: a string roles value does not match by substring", () => {
+  const policies = [{ role: "admin", allowed: true }];
+  assert.equal(evaluatePolicies(policies, { id: "u", roles: "superadmin" as any }, {}).allowed, false);
+  assert.equal(evaluatePolicies(policies, { id: "u", roles: ["admin"] }, {}).allowed, true);
+});

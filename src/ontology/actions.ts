@@ -45,7 +45,8 @@ export interface PolicyDecision {
 }
 
 function ruleMatches(rule: PolicyRule, actor: Actor, object: unknown): boolean {
-  if (rule.role !== undefined && !(actor.roles ?? []).includes(rule.role)) return false;
+  // roles must be a real array: String.prototype.includes would match substrings ('superadmin' ⊇ 'admin')
+  if (rule.role !== undefined && !(Array.isArray(actor.roles) && actor.roles.includes(rule.role))) return false;
   if (rule.attribute !== undefined) {
     const v = Object.hasOwn(actor.attributes ?? {}, rule.attribute) ? actor.attributes![rule.attribute] : undefined;
     if (rule.attributeEquals !== undefined ? v !== rule.attributeEquals : !v) return false;
