@@ -569,3 +569,12 @@ test("aggregate: sum whose intermediate total overflows but whose final total is
   s.createObject("Record", { id: "c3", region: "cancel", price: -1.7e308, sold: true });
   assert.equal(s.aggregate("revenue", { where: { region: "cancel" } })[0].value, 1.7e308);
 });
+
+test("aggregate: numeric groups of extreme magnitude and negative values still sort by value", () => {
+  const { s } = seeded();
+  s.createObject("Record", { id: "x1", region: "x", price: -1.7e308, sold: true });
+  s.createObject("Record", { id: "x2", region: "x", price: 1.7e308, sold: true });
+  s.createObject("Record", { id: "x3", region: "x", price: -3, sold: true });
+  const groups = s.aggregate("recordCount", { groupBy: "price" }).map((r) => r.group);
+  assert.deepEqual(groups, [-1.7e308, -3, 5, 10, 30, 1.7e308, null]);
+});
