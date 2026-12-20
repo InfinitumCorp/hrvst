@@ -25,7 +25,10 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}
 /** True for a valid Date or a strict ISO 8601 string (same rule as object datetime properties). */
 export function isDatetimeValue(v: unknown): boolean {
   if (v instanceof Date) return !Number.isNaN(v.getTime());
-  return typeof v === 'string' && ISO_RE.test(v) && !Number.isNaN(parseDatetime(v));
+  if (typeof v !== 'string' || !ISO_RE.test(v) || Number.isNaN(parseDatetime(v))) return false;
+  // Date.parse rolls impossible days (2026-02-31) forward; reject them instead of silently shifting the date.
+  const [y, m, d] = v.slice(0, 10).split('-').map(Number);
+  return d >= 1 && d <= new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 
 export interface ValidateOptions {

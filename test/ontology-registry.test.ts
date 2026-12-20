@@ -352,3 +352,10 @@ test("a create action must set a primary key named like an Object.prototype memb
   r.registerObjectType({ name: "Job", version: 1, primaryKey: "constructor", properties: { constructor: { type: "string" }, n: { type: "string" } } });
   assert.throws(() => r.registerAction({ name: "mk", version: 1, objectType: "Job", kind: "create", edits: { n: { value: "x" } } } as any), /must set primary key 'constructor'/);
 });
+
+test("datetimes: impossible calendar days are rejected, not rolled forward", () => {
+  const r = registry();
+  const ok = (v: string) => r.validateObject("HarvestJob", { id: "j", status: "s", startedAt: v }).valid;
+  for (const v of ["2026-02-31", "2026-04-31T10:00:00Z", "2025-02-29", "2026-03-00"]) assert.equal(ok(v), false, v);
+  for (const v of ["2026-02-28", "2024-02-29", "2026-12-31T23:59:59Z"]) assert.equal(ok(v), true, v);
+});
