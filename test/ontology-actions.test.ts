@@ -313,3 +313,37 @@ test("update detects changes to a property named like an Object.prototype member
   assert.deepEqual(c.changedFields, ["constructor"]);
   assert.equal(store.getObject("Odd2", "o1")?.properties.constructor, "x");
 });
+
+test("apply hook misuse, throwing pre-conditions and column-restricted deletes are rejected and audited", () => {
+  const { r, store, audit, ex } = setup();
+  const common = { version: 1, objectType: "HarvestJob", parameters: {}, policies: [{ role: "admin" }] };
+  r.registerAction({ ...common, name: "applyNull", apply: () => null as any });
+  r.registerAction({ ...common, name: "applyArray", apply: () => [] as any });
+  r.registerAction({ ...common, name: "applyUnknown", apply: () => ({ ghost: 1 }) });
+  r.registerAction({ ...common, name: "applyPk", apply: () => ({ id: "other" }) });
+  r.registerAction({ ...common, name: "throwingPre", edits: { note: { value: "x" } }, preConditions: [() => { throw new Error("boom"); }] });
+  r.registerAction({ ...common, name: "falsyPre", edits: { note: { value: "x" } }, preConditions: [(() => 1) as any] });
+  r.registerAction({ ...common, name: "colDelete", kind: "delete", policies: [{ role: "admin", columns: ["note"] }] });
+
+  for (const name of ["applyNull", "applyArray"]) {
+    const res = ex.execute(name, admin, { objectId: "j1" });
+    assert.equal(res.status, "invalid");
+    assert.match(res.errors[0], /apply must return an object/);
+  }
+  assert.match(ex.execute("applyUnknown", admin, { objectId: "j1" }).errors[0], /unknown property 'ghost'/);
+  assert.match(ex.execute("applyPk", admin, { objectId: "j1" }).errors[0], /cannot change primary key/);
+  const thrown = ex.execute("throwingPre", admin, { objectId: "j1" });
+  assert.equal(thrown.status, "precondition_failed");
+  assert.match(thrown.errors[0], /threw: boom/);
+  // Only a strict `true` satisfies a pre-condition.
+  assert.equal(ex.execute("falsyPre", admin, { objectId: "j1" }).status, "precondition_failed");
+  const del = ex.execute("colDelete", admin, { objectId: "j1" });
+  assert.equal(del.status, "denied");
+  assert.match(del.errors[0], /cannot delete/);
+
+  assert.ok(store.getObject("HarvestJob", "j1"));
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.note, undefined);
+  assert.equal(audit.length, 7);
+  assert.ok(audit.entries().every((e) => e.outcome !== "applied"));
+  assert.equal(audit.verify().valid, true);
+});
