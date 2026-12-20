@@ -302,6 +302,10 @@ export class OntologyStore {
       if (!def) throw new Error(`Snapshot object of unknown type '${String(o?.type)}'`);
       const check = this.registry.validateObject(o.type, o.properties);
       if (!check.valid) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${check.errors.join('; ')}`);
+      if (!Number.isInteger(o.version) || o.version < 1) throw new Error(`Snapshot ${o.type} '${String(o.id)}': version must be a positive integer`);
+      for (const k of ['createdAt', 'updatedAt'] as const) {
+        if (typeof o[k] !== 'string' || Number.isNaN(Date.parse(o[k]))) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${k} must be an ISO timestamp`);
+      }
       if (String(o.properties[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
       const b = staging.bucket(o.type);
       if (b.has(o.id)) throw new Error(`Snapshot has duplicate ${o.type} '${o.id}'`);

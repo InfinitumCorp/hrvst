@@ -228,6 +228,12 @@ test("persistence: a bad or tampered file is refused and the store is left uncha
     const badId = structuredClone(good);
     badId.objects.find((o: any) => o.id === "r2").id = "r9";
     assert.throws(tryLoad(badId), /id does not match/);
+    const badVersion = structuredClone(good);
+    badVersion.objects[0].version = "x";
+    assert.throws(tryLoad(badVersion), /version must be/);
+    const badStamp = structuredClone(good);
+    delete badStamp.objects[0].createdAt;
+    assert.throws(tryLoad(badStamp), /createdAt must be/);
     const dangling = structuredClone(good);
     dangling.links[0].targetId = "ghost";
     assert.throws(tryLoad(dangling), /missing object/);
