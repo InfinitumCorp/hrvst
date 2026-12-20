@@ -135,10 +135,10 @@ export class OntologyRegistry {
       }
       // A new version may add properties but not drop one that links, metrics or actions still use.
       for (const m of this.metrics.values()) {
-        if (m.objectType === def.name && m.property && !def.properties[m.property]) {
+        if (m.objectType === def.name && m.property && !ownProp(def.properties, m.property)) {
           throw new Error(`ObjectType '${def.name}' v${def.version} drops '${m.property}', used by metric '${m.name}'`);
         }
-        const np = m.property ? def.properties[m.property] : undefined;
+        const np = m.property ? ownProp(def.properties, m.property) : undefined;
         if (np && m.objectType === def.name && m.computation !== 'count' && m.computation !== 'custom' && np.type !== 'number') {
           throw new Error(`ObjectType '${def.name}' v${def.version} makes '${m.property}' ${np.type}, but metric '${m.name}' needs a number`);
         }
@@ -146,7 +146,7 @@ export class OntologyRegistry {
       for (const act of this.actions.values()) {
         if (act.objectType !== def.name) continue;
         const used = [...Object.keys(act.edits ?? {}), ...(act.policies ?? []).flatMap((p) => p.columns ?? [])];
-        const dropped = used.find((u) => !def.properties[u]);
+        const dropped = used.find((u) => !ownProp(def.properties, u));
         if (dropped) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${dropped}', used by action '${act.name}'`);
         for (const [prop, src] of Object.entries(act.edits ?? {})) {
           const par = 'param' in src ? act.parameters?.[src.param] : undefined;
