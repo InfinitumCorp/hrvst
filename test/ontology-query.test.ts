@@ -211,3 +211,9 @@ test("filters and sorts read own properties only for declared 'constructor'/'toS
   assert.deepEqual(q.search("Odd", { filters: [{ property: "constructor", op: "exists" }] }).items.map((o) => o.id), ["b"]);
   assert.deepEqual(q.search("Odd", { sort: { property: "constructor", direction: "asc" } }).items.map((o) => o.id), ["b", "a"]);
 });
+
+test("eq filter with an undefined value matches missing properties, same as without the index", () => {
+  const { q } = build() as any;
+  const ids = q.search("Record", { filters: [{ property: "price", op: "eq", value: undefined }] }).items.map((o: any) => o.id);
+  assert.deepEqual(ids, ["r4"]);
+});
