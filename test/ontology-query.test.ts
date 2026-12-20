@@ -521,3 +521,23 @@ test("search: sorting json values ignores key order, so equal objects tie-break 
   assert.deepEqual(ids(q.search("R", { sort: { property: "m" } }).items), ["c", "a", "b"]);
   assert.deepEqual(ids(q.search("R", { sort: { property: "m", direction: "desc" } }).items), ["a", "b", "c"]);
 });
+
+test("search: scalar json values match eq/ne/in by type and survive falsy values", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "R", version: 1, primaryKey: "id", properties: { id: { type: "string" }, m: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("R", { id: "a", m: 0 });
+  s.createObject("R", { id: "b", m: "0" });
+  s.createObject("R", { id: "c", m: false });
+  s.createObject("R", { id: "d", m: "" });
+  s.createObject("R", { id: "e", m: [0] });
+  const q = new OntologyQuery(r, s);
+  const find = (op: string, value: unknown) => ids(q.search("R", { filters: [{ property: "m", op, value } as any] }).items);
+  assert.deepEqual(find("eq", 0), ["a"]);
+  assert.deepEqual(find("eq", "0"), ["b"]);
+  assert.deepEqual(find("eq", false), ["c"]);
+  assert.deepEqual(find("eq", ""), ["d"]);
+  assert.deepEqual(find("eq", [0]), ["e"]);
+  assert.deepEqual(find("in", [0, false]), ["a", "c"]);
+  assert.deepEqual(find("ne", 0), ["b", "c", "d", "e"]);
+});
