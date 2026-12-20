@@ -73,6 +73,12 @@ function clone<T>(v: T): T {
   return structuredClone(v);
 }
 
+/** Finite values only: Infinity would serialise as JSON null and read as "no data". */
+function finiteOrThrow(metric: MetricDefinition, v: number): number {
+  if (!Number.isFinite(v)) throw new Error(`Metric '${metric.name}': ${metric.computation} overflowed the number range`);
+  return v;
+}
+
 export class OntologyStore {
   private objects = new Map<string, Map<string, ObjectInstance>>();
   private links = new Map<string, LinkInstance>();
@@ -301,9 +307,10 @@ export class OntologyStore {
     if (values.length === 0) return metric.computation === 'sum' ? 0 : null;
     switch (metric.computation) {
       case 'sum':
-        return values.reduce((a, b) => a + b, 0);
+        return finiteOrThrow(metric, values.reduce((a, b) => a + b, 0));
       case 'avg':
-        return values.reduce((a, b) => a + b, 0) / values.length;
+        // Divide first so many large finite values cannot overflow the running total.
+        return finiteOrThrow(metric, values.reduce((a, b) => a + b / values.length, 0));
       case 'min':
         return values.reduce((a, b) => (b < a ? b : a)); // not Math.min(...values): spreading a huge array overflows the stack
       case 'max':

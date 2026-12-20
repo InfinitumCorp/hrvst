@@ -545,3 +545,10 @@ test("aggregate: numeric groups sort by value, not as text", () => {
   const groups = s.aggregate("recordCount", { groupBy: "price" }).map((r) => r.group);
   assert.deepEqual(groups, [5, 10, 30, 100, null]);
 });
+
+test("aggregate: sum overflowing the number range throws instead of returning Infinity", () => {
+  const { s } = seeded();
+  s.createObject("Record", { id: "big1", region: "x", price: 1.7e308, sold: true });
+  s.createObject("Record", { id: "big2", region: "x", price: 1.7e308, sold: true });
+  assert.throws(() => s.aggregate("revenue", { where: { region: "x" } }), /overflowed/);
+});
