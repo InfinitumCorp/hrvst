@@ -385,3 +385,17 @@ test("search: 'ne' on datetimes compares instants across offsets and keeps objec
   // r2 is the same instant as the filter (written with +03:00), so it is excluded; r3/r4 have no capturedAt.
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "ne", value: "2026-12-05T00:00:00Z" }] }).items), ["r1", "r3", "r4"]);
 });
+
+test("search: stored datetimes with mixed offsets and date-only values sort by instant, ties by id, and eq-match across forms", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "R", version: 1, primaryKey: "id", properties: { id: { type: "string" }, at: { type: "datetime" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("R", { id: "c", at: "2026-01-01" });
+  s.createObject("R", { id: "b", at: "2026-01-01T00:00:00Z" });
+  s.createObject("R", { id: "a", at: "2026-01-01T00:00:00+03:00" });
+  const q = new OntologyQuery(r, s);
+  const idsOf = (res: { items: { id: string }[] }) => res.items.map((i) => i.id);
+  assert.deepEqual(idsOf(q.search("R", { sort: { property: "at" } })), ["a", "b", "c"]);
+  assert.deepEqual(idsOf(q.search("R", { sort: { property: "at", direction: "desc" } })), ["b", "c", "a"]);
+  assert.deepEqual(idsOf(q.search("R", { filters: [{ property: "at", op: "eq", value: "2026-01-01T03:00:00+03:00" }] })), ["b", "c"]);
+});
