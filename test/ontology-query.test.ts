@@ -426,3 +426,12 @@ test("search: datetime gte is inclusive by instant across offsets, accepts date-
   assert.deepEqual(f("2026-12-01"), ["r1", "r2"]);
   assert.deepEqual(f("2026-12-05T00:00:01Z"), []);
 });
+
+test("search: non-finite numeric range bounds are refused", () => {
+  const { q } = build();
+  for (const op of ["gt", "gte", "lt", "lte"] as const) {
+    for (const value of [NaN, Infinity, -Infinity]) {
+      assert.throws(() => q.search("Record", { filters: [{ property: "price", op, value }] }), /does not suit a number/);
+    }
+  }
+});
