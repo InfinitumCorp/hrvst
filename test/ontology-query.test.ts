@@ -468,3 +468,17 @@ test("search: string range filters compare by code unit and skip missing values;
   assert.throws(() => f("price", "lt", "10"), /does not suit a number/);
   assert.throws(() => f("title", "exists", "no"), /must be boolean/);
 });
+
+test("search: 'in' on strings/numbers/id matches exactly, empty list matches nothing, and filters combine with AND", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "in", value: ["spb", "nowhere"] }] }).items), ["r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "in", value: [10, 5] }] }).items), ["r1", "r3"]);
+  // No type coercion: the string "10" is not the number 10.
+  assert.equal(q.search("Record", { filters: [{ property: "price", op: "in", value: ["10"] }] }).total, 0);
+  assert.equal(q.search("Record", { filters: [{ property: "region", op: "in", value: [] }] }).total, 0);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "in", value: ["r2", "r4", "zzz"] }] }).items), ["r2", "r4"]);
+  assert.deepEqual(
+    ids(q.search("Record", { filters: [{ property: "region", op: "in", value: ["msk", "spb"] }, { property: "price", op: "gte", value: 10 }] }).items),
+    ["r1", "r2"],
+  );
+});
