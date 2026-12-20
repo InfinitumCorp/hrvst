@@ -276,3 +276,40 @@ test("create applies defaults for properties named like Object.prototype members
   assert.equal(res.status, "applied");
   assert.equal(store.getObject("Odd", "o1")?.properties.toString, "dflt");
 });
+
+test("update detects changes to a property named like an Object.prototype member", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({
+    name: "Odd2",
+    version: 1,
+    primaryKey: "id",
+    properties: { id: { type: "string" }, constructor: { type: "string" }, tag: { type: "string" } },
+  });
+  r.registerAction({
+    name: "touchTag",
+    version: 1,
+    objectType: "Odd2",
+    parameters: { tag: { type: "string", required: true } },
+    edits: { tag: { param: "tag" } },
+    policies: [{ role: "admin" }],
+  });
+  r.registerAction({
+    name: "setCtor",
+    version: 1,
+    objectType: "Odd2",
+    parameters: { v: { type: "string", required: true } },
+    edits: { constructor: { param: "v" } },
+    policies: [{ role: "admin" }],
+  });
+  const store = new OntologyStore(r, { now: fixedNow, newId });
+  store.createObject("Odd2", { id: "o1", tag: "a" });
+  const ex = new ActionExecutor(r, store, new AuditLog({ now: fixedNow, newId }));
+  // An unrelated edit must not report the inherited 'constructor' as changed.
+  const t = ex.execute("touchTag", admin, { objectId: "o1", params: { tag: "b" } }, { dryRun: true });
+  assert.deepEqual(t.changedFields, ["tag"]);
+  // A real edit of the declared 'constructor' property is detected and applied.
+  const c = ex.execute("setCtor", admin, { objectId: "o1", params: { v: "x" } });
+  assert.equal(c.status, "applied");
+  assert.deepEqual(c.changedFields, ["constructor"]);
+  assert.equal(store.getObject("Odd2", "o1")?.properties.constructor, "x");
+});
