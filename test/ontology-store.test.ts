@@ -299,3 +299,27 @@ test("createObject applies the default of a declared 'constructor' property", ()
   const o = s.createObject("Job", { id: "a" });
   assert.equal(Object.hasOwn(o.properties, "constructor") ? o.properties.constructor : undefined, "dflt");
 });
+
+test("restore: malformed entries, duplicates and bad link properties are refused atomically", () => {
+  const { r, s } = seeded();
+  s.link("fromSource", "r1", "s1", { weight: 2 });
+  const good = JSON.parse(JSON.stringify(s.snapshot()));
+  const target = new OntologyStore(r, { now: fixedNow, newId });
+  target.createObject("Owner", { id: "keep" });
+  const attempt = (mutate: (snap: any) => void, pattern: RegExp) => {
+    const snap = structuredClone(good);
+    mutate(snap);
+    assert.throws(() => target.restore(snap), pattern);
+  };
+  attempt((x) => { x.objects.push(null); }, /unknown type/);
+  attempt((x) => { x.objects[0].type = "Nope"; }, /unknown type 'Nope'/);
+  attempt((x) => { x.objects.push(structuredClone(x.objects[0])); }, /duplicate/);
+  attempt((x) => { x.objects = {}; }, /must be arrays/);
+  attempt((x) => { x.links.push(structuredClone(x.links[0])); }, /missing or duplicate id/);
+  attempt((x) => { x.links[0].linkType = "nope"; }, /unknown type 'nope'/);
+  attempt((x) => { x.links[0].properties = { weight: "heavy" }; }, /Snapshot link/);
+  attempt((x) => { x.links[0].properties = { bogus: 1 }; }, /Unknown link property/);
+  assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
+  target.restore(good);
+  assert.equal(target.listObjects("Record").length, 5);
+});
