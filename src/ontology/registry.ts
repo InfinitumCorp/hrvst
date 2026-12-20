@@ -1,25 +1,143 @@
-import {
+import type {
   ObjectTypeDefinition,
   LinkTypeDefinition,
   MetricDefinition,
   ActionTypeDefinition,
+  PropertyDefinition,
+  PropertyType,
+  DefinitionKind,
+  VersionRecord,
 } from './types.ts';
+
+const PROPERTY_TYPES: ReadonlySet<PropertyType> = new Set(['string', 'number', 'boolean', 'datetime', 'json']);
+const CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many-to-many']);
+const COMPUTATIONS = new Set(['sum', 'avg', 'count', 'min', 'max', 'custom']);
+/** Names are identifiers so they can be used in routes, tool names and persisted keys. */
+const NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** ISO 8601 date or date-time (the form JSON persistence writes). */
+const ISO_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+export interface ValidateOptions {
+  /** Allow a partial write: missing required properties are not reported (for updates). */
+  partial?: boolean;
+}
+
+function checkName(kind: string, name: unknown): asserts name is string {
+  if (typeof name !== 'string' || !NAME_RE.test(name)) {
+    throw new Error(`Invalid ${kind} name '${String(name)}': use letters, digits and _ (start with a letter, max 64)`);
+  }
+}
+
+function checkVersion(kind: string, name: string, version: unknown): asserts version is number {
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) {
+    throw new Error(`${kind} '${name}' version must be a positive integer`);
+  }
+}
+
+function checkProperties(owner: string, props: unknown): asserts props is Record<string, PropertyDefinition> {
+  if (!props || typeof props !== 'object' || Array.isArray(props)) {
+    throw new Error(`${owner}: properties must be an object`);
+  }
+  for (const [name, def] of Object.entries(props as Record<string, PropertyDefinition>)) {
+    checkName(`${owner} property`, name);
+    if (!def || !PROPERTY_TYPES.has(def.type)) {
+      throw new Error(`${owner}: property '${name}' has unknown type '${String(def?.type)}'`);
+    }
+    if (def.defaultValue !== undefined) {
+      const err = valueError(name, def, def.defaultValue);
+      if (err) throw new Error(`${owner}: default of ${err}`);
+    }
+  }
+}
+
+/** Returns an error message when value does not fit def, otherwise undefined. */
+function valueError(name: string, def: PropertyDefinition, val: unknown): string | undefined {
+  switch (def.type) {
+    case 'string':
+      return typeof val === 'string' ? undefined : `property '${name}' must be string, got ${typeof val}`;
+    case 'number':
+      return typeof val === 'number' && Number.isFinite(val) ? undefined : `property '${name}' must be a finite number`;
+    case 'boolean':
+      return typeof val === 'boolean' ? undefined : `property '${name}' must be boolean, got ${typeof val}`;
+    case 'datetime':
+      if (val instanceof Date) return Number.isNaN(val.getTime()) ? `property '${name}' is an invalid date` : undefined;
+      if (typeof val === 'string' && ISO_RE.test(val) && !Number.isNaN(Date.parse(val))) return undefined;
+      return `property '${name}' must be a Date or ISO 8601 string`;
+    case 'json':
+      try {
+        return JSON.stringify(val) === undefined ? `property '${name}' must be JSON-serialisable` : undefined;
+      } catch {
+        return `property '${name}' must be JSON-serialisable`;
+      }
+  }
+}
 
 export class OntologyRegistry {
   private objectTypes = new Map<string, ObjectTypeDefinition>();
   private linkTypes = new Map<string, LinkTypeDefinition>();
   private metrics = new Map<string, MetricDefinition>();
   private actions = new Map<string, ActionTypeDefinition>();
+  private history: VersionRecord[] = [];
+  private now: () => Date;
+
+  constructor(options: { now?: () => Date } = {}) {
+    this.now = options.now ?? (() => new Date());
+  }
+
+  private record(kind: DefinitionKind, name: string, version: number, change: VersionRecord['change']): void {
+    this.history.push({ kind, name, version, change, at: this.now().toISOString() });
+  }
+
+  /** Rejects a re-registration that does not bump the version; returns whether it is an upgrade. */
+  private bump(kind: DefinitionKind, label: string, name: string, version: number, existing?: { version: number }): boolean {
+    if (existing && version <= existing.version) {
+      throw new Error(`${label} '${name}' version ${version} must be greater than existing version ${existing.version}`);
+    }
+    return !!existing;
+  }
 
   public registerObjectType(def: ObjectTypeDefinition): void {
-    if (!def.name || !def.primaryKey || !def.properties) {
+    if (!def || !def.name || !def.primaryKey || !def.properties) {
       throw new Error(`Invalid ObjectType definition: missing name, primaryKey, or properties`);
     }
-    const existing = this.objectTypes.get(def.name);
-    if (existing && def.version <= existing.version) {
-      throw new Error(`ObjectType '${def.name}' version ${def.version} must be greater than existing version ${existing.version}`);
+    checkName('ObjectType', def.name);
+    checkVersion('ObjectType', def.name, def.version);
+    checkProperties(`ObjectType '${def.name}'`, def.properties);
+    const pk = def.properties[def.primaryKey];
+    if (!pk) throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' is not a property`);
+    if (pk.type !== 'string' && pk.type !== 'number') {
+      throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' must be string or number`);
     }
-    this.objectTypes.set(def.name, { ...def });
+    if (def.tags && (!Array.isArray(def.tags) || def.tags.some((t) => typeof t !== 'string' || !t))) {
+      throw new Error(`ObjectType '${def.name}': tags must be non-empty strings`);
+    }
+    const existing = this.objectTypes.get(def.name);
+    const upgrade = this.bump('objectType', 'ObjectType', def.name, def.version, existing);
+    if (existing) {
+      // A new version may add properties but not drop one that links, metrics or actions still use.
+      for (const m of this.metrics.values()) {
+        if (m.objectType === def.name && m.property && !def.properties[m.property]) {
+          throw new Error(`ObjectType '${def.name}' v${def.version} drops '${m.property}', used by metric '${m.name}'`);
+        }
+      }
+    }
+    this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
+    this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
+  }
+
+  /** Marks an object type deprecated: it stays readable, but no new links, metrics or actions may target it. */
+  public deprecateObjectType(name: string, reason: string): void {
+    const def = this.objectTypes.get(name);
+    if (!def) throw new Error(`Unknown object type '${name}'`);
+    this.objectTypes.set(name, { ...def, deprecated: true, deprecationReason: reason });
+    this.record('objectType', name, def.version, 'deprecated');
+  }
+
+  private liveType(owner: string, typeName: string): ObjectTypeDefinition {
+    const t = this.objectTypes.get(typeName);
+    if (!t) throw new Error(`${owner} references unregistered object type '${typeName}'`);
+    if (t.deprecated) throw new Error(`${owner} references deprecated object type '${typeName}'`);
+    return t;
   }
 
   public getObjectType(name: string): ObjectTypeDefinition | undefined {
@@ -31,17 +149,27 @@ export class OntologyRegistry {
   }
 
   public registerLinkType(def: LinkTypeDefinition): void {
-    if (!def.name || !def.sourceType || !def.targetType || !def.cardinality) {
+    if (!def || !def.name || !def.sourceType || !def.targetType || !def.cardinality) {
       throw new Error(`Invalid LinkType definition: missing required fields`);
+    }
+    checkName('LinkType', def.name);
+    checkVersion('LinkType', def.name, def.version);
+    if (!CARDINALITIES.has(def.cardinality)) {
+      throw new Error(`LinkType '${def.name}': unknown cardinality '${def.cardinality}'`);
     }
     if (!this.objectTypes.has(def.sourceType) || !this.objectTypes.has(def.targetType)) {
       throw new Error(`LinkType '${def.name}' references unregistered source or target object types`);
     }
+    this.liveType(`LinkType '${def.name}'`, def.sourceType);
+    this.liveType(`LinkType '${def.name}'`, def.targetType);
+    if (def.properties) checkProperties(`LinkType '${def.name}'`, def.properties);
     const existing = this.linkTypes.get(def.name);
-    if (existing && def.version <= existing.version) {
-      throw new Error(`LinkType '${def.name}' version must exceed existing version`);
+    if (existing && (existing.sourceType !== def.sourceType || existing.targetType !== def.targetType)) {
+      throw new Error(`LinkType '${def.name}' cannot change its source or target type; register a new link type`);
     }
+    const upgrade = this.bump('linkType', 'LinkType', def.name, def.version, existing);
     this.linkTypes.set(def.name, { ...def });
+    this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getLinkType(name: string): LinkTypeDefinition | undefined {
@@ -52,14 +180,38 @@ export class OntologyRegistry {
     return Array.from(this.linkTypes.values());
   }
 
+  /** Link types that start or end at the given object type. */
+  public linkTypesFor(typeName: string): LinkTypeDefinition[] {
+    return this.listLinkTypes().filter((l) => l.sourceType === typeName || l.targetType === typeName);
+  }
+
   public registerMetric(def: MetricDefinition): void {
-    if (!def.name || !def.objectType || !def.computation) {
+    if (!def || !def.name || !def.objectType || !def.computation) {
       throw new Error(`Invalid Metric definition: missing required fields`);
+    }
+    checkName('Metric', def.name);
+    checkVersion('Metric', def.name, def.version);
+    if (!COMPUTATIONS.has(def.computation)) {
+      throw new Error(`Metric '${def.name}': unknown computation '${def.computation}'`);
     }
     if (!this.objectTypes.has(def.objectType)) {
       throw new Error(`Metric '${def.name}' references unregistered object type '${def.objectType}'`);
     }
+    const type = this.liveType(`Metric '${def.name}'`, def.objectType);
+    if (def.computation === 'custom') {
+      if (!def.expression) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
+    } else if (def.computation !== 'count') {
+      if (!def.property) throw new Error(`Metric '${def.name}': ${def.computation} needs a property`);
+      const prop = type.properties[def.property];
+      if (!prop) throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
+      if (prop.type !== 'number') throw new Error(`Metric '${def.name}': ${def.computation} needs a number property, '${def.property}' is ${prop.type}`);
+    } else if (def.property && !type.properties[def.property]) {
+      throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
+    }
+    // One canonical computation per metric name: changing it needs a version bump.
+    const upgrade = this.bump('metric', 'Metric', def.name, def.version, this.metrics.get(def.name));
     this.metrics.set(def.name, { ...def });
+    this.record('metric', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getMetric(name: string): MetricDefinition | undefined {
@@ -71,13 +223,19 @@ export class OntologyRegistry {
   }
 
   public registerAction(def: ActionTypeDefinition): void {
-    if (!def.name || !def.objectType) {
+    if (!def || !def.name || !def.objectType) {
       throw new Error(`Invalid Action definition: missing required fields`);
     }
+    checkName('Action', def.name);
+    checkVersion('Action', def.name, def.version);
     if (!this.objectTypes.has(def.objectType)) {
       throw new Error(`Action '${def.name}' references unregistered object type '${def.objectType}'`);
     }
-    this.actions.set(def.name, { ...def });
+    this.liveType(`Action '${def.name}'`, def.objectType);
+    checkProperties(`Action '${def.name}'`, def.parameters ?? {});
+    const upgrade = this.bump('action', 'Action', def.name, def.version, this.actions.get(def.name));
+    this.actions.set(def.name, { ...def, parameters: { ...(def.parameters ?? {}) } });
+    this.record('action', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getAction(name: string): ActionTypeDefinition | undefined {
@@ -88,31 +246,49 @@ export class OntologyRegistry {
     return Array.from(this.actions.values());
   }
 
-  public validateObject(typeName: string, properties: Record<string, any>): { valid: boolean; errors: string[] } {
+  /** Registrations, upgrades and deprecations in order (optionally for one definition). */
+  public versionHistory(filter: { kind?: DefinitionKind; name?: string } = {}): VersionRecord[] {
+    return this.history.filter((h) => (!filter.kind || h.kind === filter.kind) && (!filter.name || h.name === filter.name)).map((h) => ({ ...h }));
+  }
+
+  /** Validates a write against an object type: types, required fields, and no undeclared properties. */
+  public validateObject(typeName: string, properties: Record<string, any>, options: ValidateOptions = {}): { valid: boolean; errors: string[] } {
     const typeDef = this.objectTypes.get(typeName);
     if (!typeDef) {
       return { valid: false, errors: [`Unknown object type '${typeName}'`] };
     }
-    const errors: string[] = [];
-    for (const [propName, propDef] of Object.entries(typeDef.properties)) {
-      const val = properties[propName];
-      if (val === undefined || val === null) {
-        if (propDef.required) {
-          errors.push(`Missing required property '${propName}'`);
-        }
-        continue;
-      }
-      const actualType = typeof val;
-      if (propDef.type === 'string' && actualType !== 'string') {
-        errors.push(`Property '${propName}' must be string, got ${actualType}`);
-      } else if (propDef.type === 'number' && actualType !== 'number') {
-        errors.push(`Property '${propName}' must be number, got ${actualType}`);
-      } else if (propDef.type === 'boolean' && actualType !== 'boolean') {
-        errors.push(`Property '${propName}' must be boolean, got ${actualType}`);
-      } else if (propDef.type === 'datetime' && !(val instanceof Date) && typeof val !== 'string') {
-        errors.push(`Property '${propName}' must be datetime or ISO string`);
-      }
+    if (!properties || typeof properties !== 'object' || Array.isArray(properties)) {
+      return { valid: false, errors: ['Properties must be an object'] };
     }
-    return { valid: errors.length === 0, errors };
+    return checkValues(typeDef.properties, properties, options);
   }
+
+  /** Validates action parameters against the action's declared parameter types. */
+  public validateParameters(actionName: string, params: Record<string, any>): { valid: boolean; errors: string[] } {
+    const action = this.actions.get(actionName);
+    if (!action) return { valid: false, errors: [`Unknown action '${actionName}'`] };
+    if (!params || typeof params !== 'object' || Array.isArray(params)) {
+      return { valid: false, errors: ['Parameters must be an object'] };
+    }
+    return checkValues(action.parameters, params, {});
+  }
+}
+
+function checkValues(schema: Record<string, PropertyDefinition>, values: Record<string, any>, options: ValidateOptions): { valid: boolean; errors: string[] } {
+  const errors: string[] = [];
+  for (const key of Object.keys(values)) {
+    if (!Object.hasOwn(schema, key)) errors.push(`Unknown property '${key}'`);
+  }
+  for (const [propName, propDef] of Object.entries(schema)) {
+    const val = values[propName];
+    if (val === undefined || val === null) {
+      if (propDef.required && !options.partial && propDef.defaultValue === undefined) {
+        errors.push(`Missing required property '${propName}'`);
+      }
+      continue;
+    }
+    const err = valueError(propName, propDef, val);
+    if (err) errors.push(err.charAt(0).toUpperCase() + err.slice(1));
+  }
+  return { valid: errors.length === 0, errors };
 }

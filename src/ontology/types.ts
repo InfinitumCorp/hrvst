@@ -13,7 +13,9 @@ export interface ObjectTypeDefinition {
   primaryKey: string;
   properties: Record<string, PropertyDefinition>;
   metadata?: Record<string, string>;
+  tags?: string[];
   deprecated?: boolean;
+  deprecationReason?: string;
 }
 
 export interface LinkTypeDefinition {
@@ -34,6 +36,17 @@ export interface MetricDefinition {
   property?: string;
   expression?: string; // description of formula or custom function key
   description?: string;
+}
+
+export type DefinitionKind = 'objectType' | 'linkType' | 'metric' | 'action';
+
+/** One registration or deprecation of a definition, kept in order. */
+export interface VersionRecord {
+  kind: DefinitionKind;
+  name: string;
+  version: number;
+  change: 'registered' | 'upgraded' | 'deprecated';
+  at: string;
 }
 
 export interface PolicyRule {
