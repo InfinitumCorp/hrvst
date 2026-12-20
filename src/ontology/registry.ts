@@ -119,12 +119,22 @@ export class OntologyRegistry {
         if (m.objectType === def.name && m.property && !def.properties[m.property]) {
           throw new Error(`ObjectType '${def.name}' v${def.version} drops '${m.property}', used by metric '${m.name}'`);
         }
+        const np = m.property ? def.properties[m.property] : undefined;
+        if (np && m.objectType === def.name && m.computation !== 'count' && m.computation !== 'custom' && np.type !== 'number') {
+          throw new Error(`ObjectType '${def.name}' v${def.version} makes '${m.property}' ${np.type}, but metric '${m.name}' needs a number`);
+        }
       }
       for (const act of this.actions.values()) {
         if (act.objectType !== def.name) continue;
         const used = [...Object.keys(act.edits ?? {}), ...(act.policies ?? []).flatMap((p) => p.columns ?? [])];
         const dropped = used.find((u) => !def.properties[u]);
         if (dropped) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${dropped}', used by action '${act.name}'`);
+        for (const [prop, src] of Object.entries(act.edits ?? {})) {
+          const par = 'param' in src ? act.parameters?.[src.param] : undefined;
+          if (par && par.type !== def.properties[prop].type) {
+            throw new Error(`ObjectType '${def.name}' v${def.version} makes '${prop}' ${def.properties[prop].type}, but action '${act.name}' sets it from ${par.type} parameter '${src.param}'`);
+          }
+        }
         if ((act.kind ?? 'update') === 'update' && Object.hasOwn(act.edits ?? {}, def.primaryKey)) {
           throw new Error(`ObjectType '${def.name}' v${def.version} makes '${def.primaryKey}' the primary key, but action '${act.name}' edits it`);
         }

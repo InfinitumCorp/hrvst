@@ -213,3 +213,16 @@ test("a new object type version may not drop a property an action edits or a pol
   r.registerObjectType({ ...harvestJob, version: 2, properties: { ...harvestJob.properties, extra: { type: "string" } } });
   assert.equal(r.getObjectType("HarvestJob")!.version, 2);
 });
+
+test("a new object type version may not change a property type that a metric or action depends on", () => {
+  const r = registry();
+  r.registerMetric({ name: "total", version: 1, objectType: "HarvestJob", computation: "sum", property: "records" });
+  r.registerAction({
+    name: "SetStatus", version: 1, objectType: "HarvestJob", parameters: { status: { type: "string" } },
+    edits: { status: { param: "status" } },
+  });
+  const retype = (prop: string, type: any) => ({ ...harvestJob, version: 2, properties: { ...harvestJob.properties, [prop]: { type } } });
+  assert.throws(() => r.registerObjectType(retype("records", "string")), /makes 'records' string, but metric 'total' needs a number/);
+  assert.throws(() => r.registerObjectType(retype("status", "number")), /makes 'status' number, but action 'SetStatus'/);
+  assert.equal(r.getObjectType("HarvestJob")!.version, 1);
+});
