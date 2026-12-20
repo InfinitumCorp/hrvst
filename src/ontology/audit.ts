@@ -104,9 +104,9 @@ export class AuditLog {
           text = text.slice(0, cut);
         }
       }
-      const lines = text.split('\n').filter((l) => l.trim());
       const parsed: AuditLogEntry[] = [];
-      for (const [i, line] of lines.entries()) {
+      for (const [i, line] of text.split('\n').entries()) {
+        if (!line.trim()) continue; // blank lines are skipped but still counted, so errors name the real file line
         try {
           parsed.push(JSON.parse(line));
         } catch {

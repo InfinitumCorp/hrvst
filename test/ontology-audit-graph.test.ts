@@ -58,6 +58,8 @@ test('audit file persists, reloads, drops a torn tail and rejects tampering', ()
     assert.throws(() => new AuditLog({ file }), /failed verification at entry 1/);
     writeFileSync(file, 'not json\n');
     assert.throws(() => new AuditLog({ file }), /not valid JSON/);
+    writeFileSync(file, '\n\nnot json\n');
+    assert.throws(() => new AuditLog({ file }), /line 3 is not valid JSON/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
