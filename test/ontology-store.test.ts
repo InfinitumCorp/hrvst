@@ -603,3 +603,15 @@ test("aggregate: min/max span extreme values and an empty match yields null (sum
   assert.equal(s.aggregate("avgPrice", none)[0].value, null);
   assert.equal(s.aggregate("revenue", none)[0].value, 0);
 });
+
+test("where matches json values structurally, regardless of key order", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Tagged", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  r.registerMetric({ name: "taggedCount", version: 1, objectType: "Tagged", computation: "count" });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Tagged", { id: "t1", meta: { a: 1, b: 2 } });
+  s.createObject("Tagged", { id: "t2", meta: { a: 2 } });
+  assert.equal(s.aggregate("taggedCount", { where: { meta: { b: 2, a: 1 } } })[0].count, 1);
+  assert.equal(s.listObjects("Tagged", { meta: { a: 2 } }).length, 1);
+  assert.equal(s.listObjects("Tagged", { meta: { a: 3 } }).length, 0);
+});

@@ -80,6 +80,13 @@ function finiteOrThrow(metric: MetricDefinition, v: number): number {
   return v;
 }
 
+/** Strict equality, except json objects/arrays compare structurally (key order is irrelevant). */
+function matches(actual: unknown, wanted: unknown): boolean {
+  if (actual === wanted) return true;
+  if (typeof actual !== 'object' || actual === null || typeof wanted !== 'object' || wanted === null) return false;
+  return canonicalJson(actual) === canonicalJson(wanted);
+}
+
 export class OntologyStore {
   private objects = new Map<string, Map<string, ObjectInstance>>();
   private links = new Map<string, LinkInstance>();
@@ -189,7 +196,7 @@ export class OntologyStore {
     const all = Array.from(this.objects.get(type)?.values() ?? []);
     const keys = Object.keys(where);
     return all
-      .filter((o) => keys.every((k) => (k === 'id' ? o.id === where[k] : (Object.hasOwn(o.properties, k) ? o.properties[k] : undefined) === where[k])))
+      .filter((o) => keys.every((k) => (k === 'id' ? o.id === where[k] : matches(Object.hasOwn(o.properties, k) ? o.properties[k] : undefined, where[k]))))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
