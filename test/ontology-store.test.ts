@@ -336,6 +336,18 @@ test("restore: malformed entries, duplicates and bad link properties are refused
   assert.equal(target.listObjects("Record").length, 5);
 });
 
+test("restore: a snapshot that violates link cardinality or is not an object is refused", () => {
+  const { r, s } = seeded();
+  s.link("owns", "o1", "r1");
+  const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+  snap.links.push({ ...snap.links[0], id: "dup-owner", sourceId: "o2" }); // second owner of r1: one-to-many forbids it
+  const target = new OntologyStore(r, { now: fixedNow, newId });
+  target.createObject("Owner", { id: "keep" });
+  assert.throws(() => target.restore(snap), /one-to-many/);
+  for (const bad of [null, undefined, 5, "x", []] as any[]) assert.throws(() => target.restore(bad), /Not an ontology store snapshot/);
+  assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
+});
+
 test("restore: unknown top-level fields on links are not carried into the store", () => {
   const { r, s } = seeded();
   s.link("fromSource", "r1", "s1", { weight: 2 });
