@@ -131,9 +131,12 @@ export class AuditLog {
   /** Appends an entry and returns it (frozen). The file, if any, is written before memory. */
   public append(input: AuditInput): AuditLogEntry {
     const prev = this.log.at(-1);
+    // A stray `hash` (e.g. from spreading an earlier entry) must not be hashed into the body:
+    // verification strips `hash` before recomputing, so it would break the chain.
+    const { hash: _ignored, ...rest } = input as AuditInput & { hash?: unknown };
     const body: Omit<AuditLogEntry, 'hash'> = JSON.parse(
       JSON.stringify({
-        ...input,
+        ...rest,
         id: this.newId(),
         seq: this.log.length + 1,
         timestamp: this.now().toISOString(),

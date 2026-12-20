@@ -441,3 +441,11 @@ test('a rejected audit file is left byte-for-byte untouched (no torn-tail trunca
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('an input carrying a stray hash (e.g. spread from an earlier entry) still yields a valid chain', () => {
+  const log = new AuditLog();
+  const first = log.append(input(1));
+  log.append({ ...input(2), hash: 'forged', ...{ previousHash: first.hash } } as any);
+  assert.equal(log.verify().valid, true);
+  assert.equal(log.entries()[1].hash === 'forged', false);
+});
