@@ -215,7 +215,10 @@ export class OntologyRegistry {
       throw new Error(`LinkType '${def.name}' cannot change its source or target type; register a new link type`);
     }
     const upgrade = this.bump('linkType', 'LinkType', def.name, def.version, existing);
-    this.linkTypes.set(def.name, { ...def });
+    const stored: LinkTypeDefinition = { ...def };
+    // Copy property definitions so later caller mutation cannot bypass validation.
+    if (def.properties) stored.properties = copyDefs(def.properties);
+    this.linkTypes.set(def.name, stored);
     this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -282,7 +285,10 @@ export class OntologyRegistry {
     checkProperties(`Action '${def.name}'`, def.parameters ?? {});
     checkActionShape(def, target);
     const upgrade = this.bump('action', 'Action', def.name, def.version, this.actions.get(def.name));
-    this.actions.set(def.name, { ...def, parameters: { ...(def.parameters ?? {}) } });
+    const stored: ActionTypeDefinition = { ...def, parameters: copyDefs(def.parameters ?? {}) };
+    // Copy edits so later caller mutation cannot bypass shape checks.
+    if (def.edits) stored.edits = Object.fromEntries(Object.entries(def.edits).map(([k, v]) => [k, { ...v }])) as typeof def.edits;
+    this.actions.set(def.name, stored);
     this.record('action', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -320,6 +326,10 @@ export class OntologyRegistry {
     }
     return checkValues(action.parameters, params, {});
   }
+}
+
+function copyDefs(defs: Record<string, PropertyDefinition>): Record<string, PropertyDefinition> {
+  return Object.fromEntries(Object.entries(defs).map(([k, v]) => [k, { ...v }]));
 }
 
 function checkValues(schema: Record<string, PropertyDefinition>, values: Record<string, any>, options: ValidateOptions): { valid: boolean; errors: string[] } {

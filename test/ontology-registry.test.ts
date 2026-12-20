@@ -294,3 +294,17 @@ test("registered object types are isolated from later mutation of the caller's d
   assert.deepEqual(r.getObjectType("Iso")!.tags, ["a"]);
   assert.equal(r.getObjectType("Iso")!.properties.note.type, "string");
 });
+
+test("registered link types and actions are isolated from later mutation of the caller's definition", () => {
+  const r = registry();
+  const link = { name: "feeds", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many" as const, properties: { weight: { type: "number" as const } } };
+  r.registerLinkType(link);
+  (link.properties.weight as any).type = "bogus";
+  assert.equal(r.getLinkType("feeds")!.properties!.weight.type, "number");
+  const act = { name: "setStatus", version: 1, objectType: "HarvestJob", parameters: { s: { type: "string" as const } }, edits: { status: { param: "s" } } };
+  r.registerAction(act as any);
+  (act.parameters.s as any).type = "number";
+  (act.edits.status as any).param = "ghost";
+  assert.equal(r.getAction("setStatus")!.parameters.s.type, "string");
+  assert.deepEqual(r.getAction("setStatus")!.edits, { status: { param: "s" } });
+});
