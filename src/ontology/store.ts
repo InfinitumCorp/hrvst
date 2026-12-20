@@ -70,6 +70,12 @@ export class OntologyStore {
   private custom: Record<string, CustomComputation>;
   private newId: () => string;
   private registry: OntologyRegistry;
+  private rev = 0;
+
+  /** Increases on every successful change; query indexes use it to know when to rebuild. */
+  public get revision(): number {
+    return this.rev;
+  }
 
   constructor(registry: OntologyRegistry, options: StoreOptions = {}) {
     this.registry = registry;
@@ -100,6 +106,7 @@ export class OntologyStore {
     const at = this.now().toISOString();
     const inst: ObjectInstance = { id, type, version: def.version, properties: normalise(def.properties, properties, true), createdAt: at, updatedAt: at };
     b.set(id, inst);
+    this.rev++;
     return clone(inst);
   }
 
@@ -128,6 +135,7 @@ export class OntologyStore {
     if (!full.valid) throw new Error(`Invalid ${type}: ${full.errors.join('; ')}`);
     const next: ObjectInstance = { ...inst, version: def.version, properties: normalise(def.properties, merged, false), updatedAt: this.now().toISOString() };
     this.objects.get(type)!.set(id, next);
+    this.rev++;
     return clone(next);
   }
 
@@ -136,6 +144,7 @@ export class OntologyStore {
     const b = this.objects.get(type);
     if (!b?.has(id)) throw new Error(`${type} '${id}' not found`);
     b.delete(id);
+    this.rev++;
     let removed = 0;
     for (const [lid, l] of this.links) {
       const lt = this.registry.getLinkType(l.linkType);
@@ -184,6 +193,7 @@ export class OntologyStore {
     const inst: LinkInstance = { id: this.newId(), linkType, sourceId, targetId, createdAt: this.now().toISOString() };
     if (Object.keys(properties).length) inst.properties = normalise(lt.properties ?? {}, properties, false);
     this.links.set(inst.id, inst);
+    this.rev++;
     return clone(inst);
   }
 
@@ -209,7 +219,9 @@ export class OntologyStore {
   }
 
   public unlink(linkId: string): boolean {
-    return this.links.delete(linkId);
+    const removed = this.links.delete(linkId);
+    if (removed) this.rev++;
+    return removed;
   }
 
   /** Links of one type (or all), optionally only from a source id or to a target id. Sorted by creation then id. */
@@ -321,6 +333,7 @@ export class OntologyStore {
     }
     this.objects = staging.objects;
     this.links = staging.links;
+    this.rev++;
   }
 
   /** Writes the snapshot atomically (temp file + rename), readable only by the owner. */
