@@ -396,3 +396,23 @@ test("restore: dangling link endpoints are refused and unknown top-level object 
   target.restore(snap);
   for (const o of target.snapshot().objects) assert.equal("extra" in (o as any), false);
 });
+
+test("restore: null entries and non-object properties are refused with a clear error and leave the store unchanged", () => {
+  const { r, s } = seeded();
+  s.link("owns", "o1", "r1");
+  const target = new OntologyStore(r, { now: fixedNow, newId });
+  target.createObject("Owner", { id: "keep" });
+  const cases: Array<[(x: any) => void, RegExp]> = [
+    [(x) => { x.objects[0] = null; }, /unknown type 'undefined'/],
+    [(x) => { x.objects[0].properties = null; }, /Properties must be an object/],
+    [(x) => { x.objects[0].properties = []; }, /Properties must be an object/],
+    [(x) => { x.links[0] = null; }, /Snapshot link of unknown type 'undefined'/],
+    [(x) => { x.links[0].linkType = "nope"; }, /unknown type 'nope'/],
+  ];
+  for (const [mutate, re] of cases) {
+    const snap: any = JSON.parse(JSON.stringify(s.snapshot()));
+    mutate(snap);
+    assert.throws(() => target.restore(snap), re);
+  }
+  assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
+});
