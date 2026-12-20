@@ -323,3 +323,12 @@ test("a custom metric needs a non-blank string expression", () => {
     assert.throws(() => r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "custom", expression }), /needs an expression/);
   }
 });
+
+test("inherited Object.prototype names are not treated as declared properties", () => {
+  const r = new OntologyRegistry();
+  assert.throws(() => r.registerObjectType({ name: "Bad", version: 1, primaryKey: "constructor", properties: { id: { type: "string" } } }), /not a property/);
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "id", properties: { id: { type: "string" }, n: { type: "string" } } });
+  assert.throws(() => r.registerMetric({ name: "m", version: 1, objectType: "Job", computation: "count", property: "constructor" }), /no property 'constructor'/);
+  assert.throws(() => r.registerAction({ name: "a", version: 1, objectType: "Job", edits: { toString: { value: "x" } } } as any), /unknown property 'toString'/);
+  assert.throws(() => r.registerAction({ name: "a", version: 1, objectType: "Job", edits: { n: { param: "constructor" } } } as any), /undeclared parameter/);
+});

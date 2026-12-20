@@ -103,7 +103,7 @@ export class OntologyRegistry {
     checkName('ObjectType', def.name);
     checkVersion('ObjectType', def.name, def.version);
     checkProperties(`ObjectType '${def.name}'`, def.properties);
-    const pk = def.properties[def.primaryKey];
+    const pk = ownProp(def.properties, def.primaryKey);
     if (!pk) throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' is not a property`);
     if (pk.type !== 'string' && pk.type !== 'number') {
       throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' must be string or number`);
@@ -250,15 +250,15 @@ export class OntologyRegistry {
     const type = this.liveType(`Metric '${def.name}'`, def.objectType);
     if (def.computation === 'custom') {
       if (typeof def.expression !== 'string' || !def.expression.trim()) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
-      if (def.property && !type.properties[def.property]) {
+      if (def.property && !ownProp(type.properties, def.property)) {
         throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       }
     } else if (def.computation !== 'count') {
       if (!def.property) throw new Error(`Metric '${def.name}': ${def.computation} needs a property`);
-      const prop = type.properties[def.property];
+      const prop = ownProp(type.properties, def.property);
       if (!prop) throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       if (prop.type !== 'number') throw new Error(`Metric '${def.name}': ${def.computation} needs a number property, '${def.property}' is ${prop.type}`);
-    } else if (def.property && !type.properties[def.property]) {
+    } else if (def.property && !ownProp(type.properties, def.property)) {
       throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
     }
     // One canonical computation per metric name: changing it needs a version bump.
@@ -331,6 +331,11 @@ export class OntologyRegistry {
   }
 }
 
+/** Own-property lookup, so names like 'constructor' or 'toString' never resolve through the prototype chain. */
+function ownProp(props: Record<string, PropertyDefinition>, key: string): PropertyDefinition | undefined {
+  return Object.hasOwn(props, key) ? props[key] : undefined;
+}
+
 function copyDefs(defs: Record<string, PropertyDefinition>): Record<string, PropertyDefinition> {
   return Object.fromEntries(Object.entries(defs).map(([k, v]) => [k, { ...v }]));
 }
@@ -366,12 +371,12 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     if (!def.edits || typeof def.edits !== 'object' || Array.isArray(def.edits)) throw new Error(`${label}: edits must be an object`);
     if (kind === 'delete' && Object.keys(def.edits).length) throw new Error(`${label}: a delete action cannot edit properties`);
     for (const [prop, src] of Object.entries(def.edits)) {
-      const pdef = target.properties[prop];
+      const pdef = ownProp(target.properties, prop);
       if (!pdef) throw new Error(`${label}: edits unknown property '${prop}' of '${target.name}'`);
       if (kind === 'update' && prop === target.primaryKey) throw new Error(`${label}: cannot edit primary key '${prop}'`);
       if (!src || typeof src !== 'object') throw new Error(`${label}: edit of '${prop}' needs a param or value`);
       if ('param' in src) {
-        const par = params[src.param];
+        const par = ownProp(params, src.param);
         if (!par) throw new Error(`${label}: edit of '${prop}' uses undeclared parameter '${src.param}'`);
         if (par.type !== pdef.type) throw new Error(`${label}: parameter '${src.param}' is ${par.type} but '${prop}' is ${pdef.type}`);
       } else if ('value' in src) {
@@ -401,7 +406,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     if (rule.condition !== undefined && typeof rule.condition !== 'function') throw new Error(`${label}: policy ${i + 1} condition must be a function`);
     if (rule.attributeEquals !== undefined && !rule.attribute) throw new Error(`${label}: policy ${i + 1} attributeEquals needs an attribute`);
     for (const c of rule.columns ?? []) {
-      if (!target.properties[c]) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
+      if (!ownProp(target.properties, c)) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
     }
   }
 }
