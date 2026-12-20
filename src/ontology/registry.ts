@@ -15,6 +15,11 @@ const COMPUTATIONS = new Set(['sum', 'avg', 'count', 'min', 'max', 'custom']);
 /** Names are identifiers so they can be used in routes, tool names and persisted keys. */
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
 /** ISO 8601 date or date-time (the form JSON persistence writes). */
+/** Parses an ISO datetime; a string with no zone designator is read as UTC, never the host's local time. */
+export function parseDatetime(v: string): number {
+  return Date.parse(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v) ? v + 'Z' : v);
+}
+
 const ISO_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 export interface ValidateOptions {

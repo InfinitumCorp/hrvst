@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import type { OntologyRegistry } from './registry.ts';
+import { parseDatetime, type OntologyRegistry } from './registry.ts';
 import type { LinkInstance, LinkTypeDefinition, MetricDefinition, ObjectInstance, PropertyDefinition } from './types.ts';
 
 export const STORE_FORMAT = 'hrvst-ontology-store';
@@ -46,7 +46,7 @@ export interface StoreOptions {
 function canonicalDatetime(v: any): any {
   if (v instanceof Date) return v.toISOString();
   if (typeof v === 'string') {
-    const t = Date.parse(v);
+    const t = parseDatetime(v);
     if (!Number.isNaN(t)) return new Date(t).toISOString();
   }
   return v;

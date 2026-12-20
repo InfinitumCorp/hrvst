@@ -3,7 +3,7 @@
  * policies (deny by default), pre-conditions, dry-run planning, and an audit entry in
  * the hash-chained AuditLog for every committed attempt (applied, denied or rejected).
  */
-import type { OntologyRegistry } from './registry.ts';
+import { parseDatetime, type OntologyRegistry } from './registry.ts';
 import type { OntologyStore } from './store.ts';
 import { canonicalJson } from './audit.ts';
 import type { AuditLog } from './audit.ts';
@@ -82,7 +82,7 @@ function iso(v: unknown): unknown {
 function normalise(type: { properties: Record<string, { type: string }> }, prop: string, v: unknown): unknown {
   v = iso(v);
   if (typeof v === 'string' && Object.hasOwn(type.properties, prop) && type.properties[prop].type === 'datetime') {
-    const t = Date.parse(v);
+    const t = parseDatetime(v);
     if (!Number.isNaN(t)) return new Date(t).toISOString();
   }
   return v;

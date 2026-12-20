@@ -7,7 +7,7 @@
  * first use and rebuilt only when the store revision changes, so repeated agent
  * queries over an unchanged store do not rescan every object.
  */
-import type { OntologyRegistry } from './registry.ts';
+import { parseDatetime, type OntologyRegistry } from './registry.ts';
 import type { OntologyStore } from './store.ts';
 import type { LinkInstance, ObjectInstance } from './types.ts';
 
@@ -162,7 +162,7 @@ export class OntologyQuery {
     }
     if (ptype === 'datetime' && ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in'].includes(f.op)) {
       const vals = f.op === 'in' ? (f.value as unknown[]) : [f.value];
-      if (vals.some((x) => typeof x === 'string' && Number.isNaN(Date.parse(x)))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
+      if (vals.some((x) => typeof x === 'string' && Number.isNaN(parseDatetime(x)))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
     }
     if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }
@@ -171,7 +171,7 @@ export class OntologyQuery {
     const v = f.property === 'id' ? o.id : Object.hasOwn(o.properties, f.property) ? o.properties[f.property] : undefined;
     const present = v !== undefined && v !== null;
     // Datetimes compare as instants, not as text.
-    const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? Date.parse(x) : x);
+    const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? parseDatetime(x) : x);
     switch (f.op) {
       case 'eq':
         return ptype === 'datetime' && present ? num(v) === num(f.value) : v === f.value;
@@ -233,7 +233,7 @@ export class OntologyQuery {
       const get = (o: ObjectInstance) => {
         const v = raw(o);
         if (!isDate || typeof v !== 'string') return v;
-        const t = Date.parse(v);
+        const t = parseDatetime(v);
         return Number.isNaN(t) ? v : t;
       };
       rows = [...rows].sort((a, b) => {

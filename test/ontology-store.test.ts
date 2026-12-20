@@ -3,7 +3,7 @@ import test from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { OntologyRegistry } from "../src/ontology/registry.ts";
+import { OntologyRegistry, parseDatetime } from "../src/ontology/registry.ts";
 import { OntologyStore, STORE_FORMAT } from "../src/ontology/store.ts";
 
 const fixedNow = () => new Date("2026-12-20T12:00:00.000Z");
@@ -441,4 +441,17 @@ test("objects: datetime strings are stored in one canonical UTC form, on create 
   assert.equal(s.getObject("Record", "rz")!.properties.capturedAt, "2026-12-20T12:00:00.000Z");
   s.updateObject("Record", "rz", { capturedAt: "2026-12-21T00:00:00-05:00" });
   assert.equal(s.getObject("Record", "rz")!.properties.capturedAt, "2026-12-21T05:00:00.000Z");
+});
+
+test('offset-less datetimes are read as UTC regardless of the host timezone', () => {
+  const prev = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    assert.equal(parseDatetime('2024-01-01T10:00'), Date.parse('2024-01-01T10:00:00Z'));
+    assert.equal(parseDatetime('2024-01-01T10:00:30.5'), Date.parse('2024-01-01T10:00:30.5Z'));
+    assert.equal(parseDatetime('2024-01-01T10:00+02:00'), Date.parse('2024-01-01T08:00:00Z'));
+    assert.equal(parseDatetime('2024-01-01'), Date.parse('2024-01-01T00:00:00Z'));
+  } finally {
+    if (prev === undefined) delete process.env.TZ; else process.env.TZ = prev;
+  }
 });
