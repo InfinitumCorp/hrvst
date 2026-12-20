@@ -177,3 +177,14 @@ test("query results survive a persistence round-trip", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("filters and sorts read own properties only for declared 'constructor'/'toString' props", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Odd", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("Odd", { id: "a" });
+  s.createObject("Odd", { id: "b", constructor: "x" });
+  const q = new OntologyQuery(r, s);
+  assert.deepEqual(q.search("Odd", { filters: [{ property: "constructor", op: "exists" }] }).items.map((o) => o.id), ["b"]);
+  assert.deepEqual(q.search("Odd", { sort: { property: "constructor", direction: "asc" } }).items.map((o) => o.id), ["b", "a"]);
+});

@@ -164,7 +164,7 @@ export class OntologyQuery {
   }
 
   private matches(o: ObjectInstance, f: Filter, ptype: string): boolean {
-    const v = f.property === 'id' ? o.id : o.properties[f.property];
+    const v = f.property === 'id' ? o.id : Object.hasOwn(o.properties, f.property) ? o.properties[f.property] : undefined;
     const present = v !== undefined && v !== null;
     // Datetimes compare as instants, not as text.
     const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? Date.parse(x) : x);
@@ -220,7 +220,7 @@ export class OntologyQuery {
     if (options.sort) {
       const { property, direction } = options.sort;
       const sign = direction === 'desc' ? -1 : 1;
-      const get = (o: ObjectInstance) => (property === 'id' ? o.id : o.properties[property]);
+      const get = (o: ObjectInstance) => (property === 'id' ? o.id : Object.hasOwn(o.properties, property) ? o.properties[property] : undefined);
       rows = [...rows].sort((a, b) => {
         const av = get(a);
         const bv = get(b);
