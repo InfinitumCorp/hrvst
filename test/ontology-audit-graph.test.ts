@@ -263,3 +263,24 @@ test('traversals do not expose or mutate stored edges', () => {
   assert.deepEqual(g.fieldImpact('a', 'f'), [{ objectId: 'b', field: '*' }, { objectId: 'c', field: '*' }]);
   assert.equal(g.listEdges().length, 2);
 });
+
+test('a rejected edge is not recorded, and its id stays free for a valid retry', () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { fieldLevel: [{ upstreamField: 'x', downstreamField: '' }] })), /field mappings/);
+  assert.throws(() => g.addEdge(edge('e', 'a', 'b', { timestamp: 'nope' })), /ISO date/);
+  assert.equal(g.getEdge('e'), undefined);
+  assert.deepEqual(g.listEdges(), []);
+  assert.deepEqual(g.getDownstream('a'), []);
+  g.addEdge(edge('e', 'a', 'b'));
+  assert.equal(g.listEdges().length, 1);
+});
+
+test('addEdge snapshots the caller\'s edge: later mutation does not change the recorded lineage', () => {
+  const g = new LineageGraph();
+  const e = edge('e', 'a', 'b', { fieldLevel: [{ upstreamField: 'x', downstreamField: 'y' }] });
+  g.addEdge(e);
+  e.downstreamId = 'z';
+  e.fieldLevel![0].downstreamField = 'changed';
+  assert.equal(g.getEdge('e')!.downstreamId, 'b');
+  assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'y' }]);
+});
