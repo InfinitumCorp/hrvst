@@ -322,6 +322,15 @@ test("restore: malformed entries, duplicates and bad link properties are refused
   attempt((x) => { x.links[0].properties = { weight: "heavy" }; }, /Snapshot link/);
   attempt((x) => { x.links[0].properties = { bogus: 1 }; }, /Unknown link property/);
   attempt((x) => { x.links[0].properties = null; }, /Link properties must be an object/);
+  attempt((x) => { x.objects[0].properties = null; }, /Snapshot|must be an object/);
+  attempt((x) => { delete x.objects[0].properties; }, /Snapshot|must be an object/);
+  attempt((x) => { x.objects[0].version = 0; }, /version must be a positive integer/);
+  attempt((x) => { x.objects[0].version = 1.5; }, /version must be a positive integer/);
+  attempt((x) => { x.objects[0].createdAt = "not-a-date"; }, /createdAt must be an ISO timestamp/);
+  attempt((x) => { delete x.objects[0].updatedAt; }, /updatedAt must be an ISO timestamp/);
+  attempt((x) => { x.objects[0].id = "someone-else"; }, /id does not match primary key/);
+  attempt((x) => { x.formatVersion = 999; }, /Unsupported ontology store format version/);
+  attempt((x) => { x.links.push(null); }, /unknown type/);
   assert.deepEqual(target.listObjects("Owner").map((o) => o.id), ["keep"]);
   target.restore(good);
   assert.equal(target.listObjects("Record").length, 5);
