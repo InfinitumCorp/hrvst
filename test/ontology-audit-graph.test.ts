@@ -449,3 +449,17 @@ test('an input carrying a stray hash (e.g. spread from an earlier entry) still y
   assert.equal(log.verify().valid, true);
   assert.equal(log.entries()[1].hash === 'forged', false);
 });
+
+test('spreading a whole earlier entry into append cannot forge id, seq, timestamp or previousHash', () => {
+  let n = 0;
+  const log = new AuditLog({ now: () => new Date('2026-01-01T00:00:00.000Z'), newId: () => `id-${++n}` });
+  const first = log.append(input(1));
+  const second = log.append({ ...first, objectId: 'o2' } as any);
+  assert.equal(second.seq, 2);
+  assert.equal(second.id, 'id-2');
+  assert.equal(second.previousHash, first.hash);
+  assert.notEqual(second.hash, first.hash);
+  assert.equal(second.objectId, 'o2');
+  assert.equal(log.verify().valid, true);
+  assert.equal(log.length, 2);
+});
