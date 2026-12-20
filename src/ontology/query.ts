@@ -207,6 +207,7 @@ export class OntologyQuery {
       throw new Error(`Cannot sort '${type}' by unknown property '${String(options.sort.property)}'`);
     }
     if (options.sort?.direction && options.sort.direction !== 'asc' && options.sort.direction !== 'desc') throw new Error('sort direction must be asc or desc');
+    if (options.select !== undefined && !Array.isArray(options.select)) throw new Error('select must be an array of property names');
     for (const p of options.select ?? []) {
       if (p !== 'id' && !Object.hasOwn(def.properties, p)) throw new Error(`Cannot select unknown property '${String(p)}' of '${type}'`);
     }
@@ -253,6 +254,7 @@ export class OntologyQuery {
   private checkTraverse(options: TraverseOptions): { linkTypes?: Set<string>; direction: Direction } {
     const direction = options.direction ?? 'both';
     if (!['out', 'in', 'both'].includes(direction)) throw new Error('direction must be out, in or both');
+    if (options.linkTypes !== undefined && !Array.isArray(options.linkTypes)) throw new Error('linkTypes must be an array of link type names');
     for (const lt of options.linkTypes ?? []) if (!this.registry.getLinkType(lt)) throw new Error(`Unknown link type '${lt}'`);
     return { linkTypes: options.linkTypes ? new Set(options.linkTypes) : undefined, direction };
   }

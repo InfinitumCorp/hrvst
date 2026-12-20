@@ -116,6 +116,8 @@ test("search: bad queries are refused with a clear error", () => {
   assert.throws(() => q.search("Record", { sort: { property: "price", direction: "up" as any } }), /sort direction/);
   assert.throws(() => q.search("Record", { select: ["nope"] }), /unknown property/);
   assert.throws(() => q.search("Record", { limit: -1 }), /limit/);
+  assert.throws(() => q.search("Record", { select: "title" as any }), /select must be an array/);
+  assert.throws(() => q.neighbours("Record", "r1", { linkTypes: "cites" as any }), /linkTypes must be an array/);
   assert.throws(() => q.search("Record", { offset: 1.5 }), /offset/);
 });
 
