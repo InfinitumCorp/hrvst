@@ -554,3 +554,13 @@ test("search: 'contains' ignores case but 'prefix' is case-sensitive", () => {
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "contains", value: "APPLE" }], sort: { property: "id" } }).items), ["r1", "r3"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "prefix", value: "apple" }] }).items), ["r3"]);
 });
+
+test("search: empty select keeps only the primary key, and a null sort direction means ascending", () => {
+  const { q } = build();
+  const bare = q.search("Record", { select: [], limit: 2 });
+  assert.equal(bare.total, 4);
+  for (const o of bare.items) assert.deepEqual(Object.keys(o.properties), ["id"]);
+  const asc = q.search("Record", { sort: { property: "price", direction: null as unknown as "asc" } });
+  assert.deepEqual(ids(asc.items), ["r3", "r1", "r2", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "price" } }).items), ["r3", "r1", "r2", "r4"]);
+});
