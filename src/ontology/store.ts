@@ -245,7 +245,7 @@ export class OntologyStore {
     }
     const groups = new Map<string, { group: unknown; items: ObjectInstance[] }>();
     for (const o of rows) {
-      const g = o.properties[options.groupBy] ?? null;
+      const g = (Object.hasOwn(o.properties, options.groupBy) ? o.properties[options.groupBy] : undefined) ?? null;
       const key = JSON.stringify(g);
       if (!groups.has(key)) groups.set(key, { group: g, items: [] });
       groups.get(key)!.items.push(o);

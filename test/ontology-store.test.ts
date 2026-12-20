@@ -250,3 +250,16 @@ test("persistence: a bad or tampered file is refused and the store is left uncha
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("aggregate: groupBy a declared 'constructor' property groups missing values as null", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Job", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string" } } });
+  r.registerMetric({ name: "jobs", version: 1, objectType: "Job", computation: "count" });
+  const s = new OntologyStore(r, { newId });
+  s.createObject("Job", { id: "a" });
+  s.createObject("Job", { id: "b", constructor: "x" } as any);
+  assert.deepEqual(s.aggregate("jobs", { groupBy: "constructor" }), [
+    { group: "x", value: 1, count: 1 },
+    { group: null, value: 1, count: 1 },
+  ]);
+});
