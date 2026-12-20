@@ -87,8 +87,22 @@ export class AuditLog {
       // Every complete entry is still chain-verified below.
       if (text && !text.endsWith('\n')) {
         const cut = text.lastIndexOf('\n') + 1;
-        truncateSync(this.file, Buffer.byteLength(text.slice(0, cut)));
-        text = text.slice(0, cut);
+        let complete = false;
+        try {
+          // A tail that is a whole JSON object is a finished entry that only lost its newline
+          // (e.g. an editor stripped it): keep it; chain verification below still covers it.
+          const tail = JSON.parse(text.slice(cut));
+          complete = tail !== null && typeof tail === 'object' && !Array.isArray(tail);
+        } catch {
+          complete = false;
+        }
+        if (complete) {
+          appendFileSync(this.file, '\n');
+          text += '\n';
+        } else {
+          truncateSync(this.file, Buffer.byteLength(text.slice(0, cut)));
+          text = text.slice(0, cut);
+        }
       }
       const lines = text.split('\n').filter((l) => l.trim());
       const parsed: AuditLogEntry[] = [];

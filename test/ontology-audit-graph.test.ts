@@ -355,3 +355,22 @@ test('impact and provenance stay linear on a long chain of diamonds', () => {
   assert.equal(up.totalAffected, layers * 3);
   assert.ok(up.paths.length <= n);
 });
+
+test('audit file whose last complete entry lost its newline keeps that entry and extends cleanly', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-nonl-'));
+  try {
+    const file = join(dir, 'audit.jsonl');
+    const a = new AuditLog({ file });
+    a.append(input(1));
+    a.append(input(2));
+    writeFileSync(file, readFileSync(file, 'utf8').replace(/\n$/, ''));
+    const b = new AuditLog({ file });
+    assert.equal(b.length, 2);
+    b.append(input(3));
+    const c = new AuditLog({ file });
+    assert.equal(c.length, 3);
+    assert.ok(c.verify().valid);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
