@@ -167,6 +167,9 @@ test("metrics: group-by returns one sorted row per value, missing values under n
     { group: true, value: 10, count: 1 },
   ]);
   assert.throws(() => s.aggregate("revenue", { groupBy: "colour" }), /unknown property 'colour'/);
+  // Inherited Object.prototype names are not declared properties.
+  assert.throws(() => s.aggregate("revenue", { groupBy: "toString" }), /unknown property 'toString'/);
+  assert.throws(() => s.aggregate("revenue", { where: { constructor: "x" } }), /no property 'constructor'/);
 });
 
 test("metrics: custom computations need a registered implementation returning a number", () => {

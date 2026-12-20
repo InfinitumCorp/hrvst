@@ -234,9 +234,9 @@ export class OntologyStore {
     if (!metric) throw new Error(`Unknown metric '${metricName}'`);
     const type = this.registry.getObjectType(metric.objectType)!;
     for (const k of Object.keys(options.where ?? {})) {
-      if (k !== 'id' && !type.properties[k]) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
+      if (k !== 'id' && !Object.hasOwn(type.properties, k)) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
     }
-    if (options.groupBy !== undefined && !type.properties[options.groupBy]) {
+    if (options.groupBy !== undefined && !Object.hasOwn(type.properties, options.groupBy)) {
       throw new Error(`Metric '${metricName}': cannot group by unknown property '${options.groupBy}'`);
     }
     const rows = this.matching(metric.objectType, options.where ?? {});
@@ -257,7 +257,7 @@ export class OntologyStore {
 
   private compute(metric: MetricDefinition, rows: ObjectInstance[]): number | null {
     if (metric.computation === 'custom') {
-      const fn = this.custom[metric.expression!];
+      const fn = Object.hasOwn(this.custom, metric.expression!) ? this.custom[metric.expression!] : undefined;
       if (!fn) throw new Error(`Metric '${metric.name}': no implementation for custom expression '${metric.expression}'`);
       const v = fn(rows.map(clone));
       if (v !== null && (typeof v !== 'number' || !Number.isFinite(v))) throw new Error(`Metric '${metric.name}': custom computation returned a non-number`);
