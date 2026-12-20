@@ -252,3 +252,11 @@ test("a new object type version may not change or retype the primary key", () =>
   assert.throws(() => r.registerObjectType(retyped), /cannot change the type of primary key 'id'/);
   assert.equal(r.getObjectType("Source")!.version, 1);
 });
+
+test("deprecating an already deprecated object type keeps the original reason and history", () => {
+  const r = registry();
+  r.deprecateObjectType("Source", "first");
+  r.deprecateObjectType("Source", "second");
+  assert.equal(r.getObjectType("Source")!.deprecationReason, "first");
+  assert.equal(r.versionHistory({ name: "Source" }).filter((h) => h.change === "deprecated").length, 1);
+});
