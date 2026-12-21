@@ -117,6 +117,7 @@ export class AuditLog {
 
   /** Entries in order; each is frozen, and the returned array is a copy. */
   public entries(filter: { objectType?: string; objectId?: string; actor?: string; actionName?: string } = {}): AuditLogEntry[] {
+    filter ??= {};
     return this.log.filter(
       (e) =>
         (!filter.objectType || e.objectType === filter.objectType) &&

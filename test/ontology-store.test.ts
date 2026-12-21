@@ -240,3 +240,9 @@ test("persistence: a bad or tampered file is refused and the store is left uncha
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("store filters: null where/filter/options are treated as omitted", () => {
+  const store = new OntologyStore(new OntologyRegistry());
+  assert.deepEqual(store.listLinks(null as any), []);
+  assert.deepEqual(store.listObjects("Nope", null as any), []);
+});

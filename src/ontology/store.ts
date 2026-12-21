@@ -168,6 +168,7 @@ export class OntologyStore {
 
   private matching(type: string, where: Record<string, unknown>): ObjectInstance[] {
     const all = Array.from(this.objects.get(type)?.values() ?? []);
+    where ??= {};
     const keys = Object.keys(where);
     return all
       .filter((o) => keys.every((k) => (k === 'id' ? o.id === String(where[k]) : o.properties[k] === where[k])))
@@ -226,6 +227,7 @@ export class OntologyStore {
 
   /** Links of one type (or all), optionally only from a source id or to a target id. Sorted by creation then id. */
   public listLinks(filter: { linkType?: string; sourceId?: string; targetId?: string } = {}): LinkInstance[] {
+    filter ??= {};
     return Array.from(this.links.values())
       .filter((l) => (!filter.linkType || l.linkType === filter.linkType) && (filter.sourceId === undefined || l.sourceId === filter.sourceId) && (filter.targetId === undefined || l.targetId === filter.targetId))
       .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
@@ -242,6 +244,7 @@ export class OntologyStore {
    * returns one row per distinct value (missing values group under null), sorted by group.
    */
   public aggregate(metricName: string, options: AggregateOptions = {}): AggregateRow[] {
+    options ??= {};
     const metric = this.registry.getMetric(metricName);
     if (!metric) throw new Error(`Unknown metric '${metricName}'`);
     const type = this.registry.getObjectType(metric.objectType)!;
