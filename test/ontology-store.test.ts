@@ -414,3 +414,15 @@ test("metrics: group-by orders numeric groups numerically, not as text", () => {
   s.createObject("Record", { id: "e" });
   assert.deepEqual(s.aggregate("recordCount", { groupBy: "price" }).map((r) => [r.group, r.count]), [[-5, 1], [2, 2], [10, 1], [null, 1]]);
 });
+
+test("shedding dropped properties does not treat inherited prototype names as schema properties", () => {
+  const r = new OntologyRegistry();
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  r.registerObjectType({ name: "Gadget", version: 1, primaryKey: "id", properties: { id: { type: "string" }, n: { type: "number" } } });
+  s.createObject("Gadget", { id: "g1", n: 1 });
+  const snap = s.snapshot();
+  r.registerObjectType({ name: "Gadget", version: 2, primaryKey: "id", properties: { id: { type: "string" }, n: { type: "number" } } });
+  Object.defineProperty(snap.objects[0].properties, "constructor", { value: "old", enumerable: true, configurable: true, writable: true });
+  s.restore(snap);
+  assert.deepEqual(s.getObject("Gadget", "g1")!.properties, { id: "g1", n: 1 });
+});
