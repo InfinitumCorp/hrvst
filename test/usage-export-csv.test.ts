@@ -43,3 +43,15 @@ test("a string props value that looks like a formula is JSON-quoted, so it canno
   const cell = csv.trimEnd().split("\r\n")[1]!.split(",").slice(3).join(",");
   assert.equal(cell, '"""=1+1"""', "JSON.stringify wraps the text in quotes, so the cell starts with a quote, not =");
 });
+
+test("an event without props leaves that cell empty, and a formula-like name or app is defused", () => {
+  const csv = usageEventsCsv([
+    { app: "veil", name: "open", at: "2026-12-05T10:00:00.000Z" },
+    { app: "=cmd", name: "@x", at: "2026-12-05T10:00:01.000Z", props: null },
+  ]);
+  assert.deepEqual(csv.trimEnd().split("\r\n"), [
+    "app,name,at,props",
+    "veil,open,2026-12-05T10:00:00.000Z,",
+    "'=cmd,'@x,2026-12-05T10:00:01.000Z,",
+  ]);
+});
