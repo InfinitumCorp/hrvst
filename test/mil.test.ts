@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { billingEnabled } from "../src/billing.ts";
 import { milEdition } from "../src/mil/edition.ts";
-import { cotType } from "../src/mil/feed.ts";
+import { argusCsv, cotType } from "../src/mil/feed.ts";
 import { dispatchMil } from "../src/mil/http.ts";
 import { MilStore } from "../src/mil/store.ts";
 import { createHrvstServer } from "../src/server.ts";
@@ -282,4 +282,19 @@ test("a saved MIL file round-trips the observation id", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("argusCsv keeps a negative longitude numeric, writes booleans, and guards a formula in remarks", () => {
+  const obs = {
+    detection_id: "obs1", sensor: "HRVST-SOLDIER" as const, timestamp: "2026-12-13T09:00:00.000Z",
+    lat: 55.75583, lon: -77.04024, alt_m: 0, velocity_mps: 0, heading_deg: 90, raw_class: "vehicle" as const,
+    confidence: 0.8, spectrum_anomaly: false, is_potential_threat: true, remarks: "=HYPERLINK(\"http://x\"), truck",
+  };
+  const lines = argusCsv([obs]).split("\r\n");
+  assert.equal(lines[0], "detection_id,sensor,timestamp,lat,lon,alt_m,velocity_mps,heading_deg,raw_class,confidence,spectrum_anomaly,is_potential_threat,remarks");
+  assert.equal(
+    lines[1],
+    'obs1,HRVST-SOLDIER,2026-12-13T09:00:00.000Z,55.75583,-77.04024,0,0,90,vehicle,0.8,false,true,"\'=HYPERLINK(""http://x""), truck"',
+  );
+  assert.equal(argusCsv([]), lines[0] + "\r\n");
 });
