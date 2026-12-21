@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { valueError } from './registry.ts';
 import type { OntologyRegistry } from './registry.ts';
 import type { LinkInstance, LinkTypeDefinition, MetricDefinition, ObjectInstance, PropertyDefinition } from './types.ts';
 
@@ -379,13 +380,8 @@ function linkPropertyErrors(lt: LinkTypeDefinition, properties: Record<string, a
       if (def.required) errors.push(`Missing required link property '${k}'`);
       continue;
     }
-    const ok =
-      def.type === 'string' ? typeof v === 'string' :
-      def.type === 'number' ? typeof v === 'number' && Number.isFinite(v) :
-      def.type === 'boolean' ? typeof v === 'boolean' :
-      def.type === 'datetime' ? (v instanceof Date && !Number.isNaN(v.getTime())) || (typeof v === 'string' && !Number.isNaN(Date.parse(v))) :
-      true;
-    if (!ok) errors.push(`Link property '${k}' must be ${def.type}`);
+    const err = valueError(k, def, v);
+    if (err) errors.push(`Link ${err}`);
   }
   return errors;
 }

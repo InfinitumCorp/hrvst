@@ -51,7 +51,7 @@ function checkProperties(owner: string, props: unknown): asserts props is Record
 }
 
 /** Returns an error message when value does not fit def, otherwise undefined. */
-function valueError(name: string, def: PropertyDefinition, val: unknown): string | undefined {
+export function valueError(name: string, def: PropertyDefinition, val: unknown): string | undefined {
   switch (def.type) {
     case 'string':
       return typeof val === 'string' ? undefined : `property '${name}' must be string, got ${typeof val}`;

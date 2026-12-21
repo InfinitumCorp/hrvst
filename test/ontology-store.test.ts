@@ -88,12 +88,23 @@ test("deprecated object types refuse new objects", () => {
   assert.throws(() => s.createObject("Profile", { id: "p1" }), /deprecated: merged into Owner/);
 });
 
+test("link datetime properties follow the same ISO 8601 rule as object properties", () => {
+  const r = registry();
+  r.registerLinkType({ name: "seenAt", version: 1, sourceType: "Owner", targetType: "Source", cardinality: "many-to-many", properties: { at: { type: "datetime" } } });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Owner", { id: "o1" });
+  s.createObject("Source", { id: "s1" });
+  assert.throws(() => s.link("seenAt", "o1", "s1", { at: "1" }), /must be a Date or ISO 8601 string/);
+  assert.throws(() => s.link("seenAt", "o1", "s1", { at: "yesterday" }), /must be a Date or ISO 8601 string/);
+  assert.ok(s.link("seenAt", "o1", "s1", { at: "2026-12-01T10:00:00Z" }).id);
+});
+
 test("links: endpoints must exist and match the link type, link properties are typed", () => {
   const { s } = seeded();
   assert.throws(() => s.link("owns", "o1", "nope"), /target Record 'nope' not found/);
   assert.throws(() => s.link("owns", "r1", "o1"), /source Owner 'r1' not found/);
   assert.throws(() => s.link("missing", "o1", "r1"), /Unknown link type/);
-  assert.throws(() => s.link("fromSource", "r1", "s1", { weight: "high" }), /must be number/);
+  assert.throws(() => s.link("fromSource", "r1", "s1", { weight: "high" }), /must be a finite number/);
   assert.throws(() => s.link("fromSource", "r1", "s1", { extra: 1 }), /Unknown link property/);
   const l = s.link("fromSource", "r1", "s1", { weight: 0.5 });
   assert.deepEqual(s.listLinks({ sourceId: "r1" }).map((x) => x.id), [l.id]);
