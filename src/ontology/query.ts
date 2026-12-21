@@ -200,6 +200,7 @@ export class OntologyQuery {
   /** Filtered, sorted, paged search over one object type. All filters must match (AND). */
   public search(type: string, options: SearchOptions = {}): SearchResult {
     const def = this.typeOrThrow(type);
+    options ??= {};
     const filters = options.filters ?? [];
     if (!Array.isArray(filters)) throw new Error('filters must be an array');
     for (const f of filters) this.checkFilter(type, f);
@@ -253,6 +254,7 @@ export class OntologyQuery {
   }
 
   private checkTraverse(options: TraverseOptions): { linkTypes?: Set<string>; direction: Direction } {
+    options ??= {};
     const direction = options.direction ?? 'both';
     if (!['out', 'in', 'both'].includes(direction)) throw new Error('direction must be out, in or both');
     if (options.linkTypes !== undefined && !Array.isArray(options.linkTypes)) throw new Error('linkTypes must be an array of link type names');
@@ -293,7 +295,7 @@ export class OntologyQuery {
   public reachable(type: string, id: string, options: TraverseOptions = {}): (NodeRef & { depth: number })[] {
     this.requireObject(type, id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
     this.refresh();
     const seen = new Set([key(type, id)]);
     const result: (NodeRef & { depth: number })[] = [];
@@ -323,8 +325,8 @@ export class OntologyQuery {
     this.requireObject(from.type, from.id);
     this.requireObject(to.type, to.id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
-    const maxPaths = boundedInt(options.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
+    const maxPaths = boundedInt(options?.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
     this.refresh();
     const target = key(to.type, to.id);
     const found: PathStep[][] = [];

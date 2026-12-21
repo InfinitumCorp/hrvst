@@ -236,3 +236,11 @@ test("traversal: rejects malformed object references with a clear error", () => 
   assert.throws(() => q.neighbours("Record", 5 as never), /string type and a string id/);
   assert.throws(() => q.reachable(undefined as never, "r1"), /string type and a string id/);
 });
+
+test("null options behave like omitted options", () => {
+  const { q } = build();
+  assert.equal(q.search("Record", null as never).total, q.search("Record").total);
+  assert.deepEqual(q.neighbours("Record", "r1", null as never), q.neighbours("Record", "r1"));
+  assert.deepEqual(q.reachable("Record", "r1", null as never), q.reachable("Record", "r1"));
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }, null as never), []);
+});
