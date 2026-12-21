@@ -317,7 +317,7 @@ export class OntologyStore {
   /** A JSON-safe copy of all objects and links, in a stable order. */
   public snapshot(): StoreSnapshot {
     const objects: ObjectInstance[] = [];
-    for (const type of Array.from(this.objects.keys()).sort()) objects.push(...this.matching(type, {}).map(clone));
+    for (const type of Array.from(this.objects.keys()).sort()) for (const o of this.matching(type, {})) objects.push(clone(o));
     return { format: STORE_FORMAT, formatVersion: STORE_FORMAT_VERSION, savedAt: this.now().toISOString(), objects, links: this.listLinks() };
   }
 
