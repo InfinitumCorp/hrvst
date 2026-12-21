@@ -148,3 +148,14 @@ test("a large file of blank space is refused quickly, and blank lines before the
   assert.ok(performance.now() - start < 5_000);
   assert.deepEqual(parseCsv("\n  \r\nnote;severity\nA bin;2\n"), [{ note: "A bin", severity: "2" }]);
 });
+
+test("CSV: quoted fields keep embedded line breaks and separators, and structural errors are refused", () => {
+  assert.deepEqual(parseCsv('note,tags\r\n"line one\r\nline two","a,b"\r\n'), [{ note: "line one\r\nline two", tags: "a,b" }]);
+  assert.throws(() => parseCsv('note\n"never closed\n'), /unclosed quote/);
+  assert.throws(() => parseCsv("note\nA,extra\n"), /line 2 has more fields than the header/);
+  assert.throws(() => parseCsv("note,Note\nA,B\n"), /a column appears twice/);
+  assert.throws(() => parseCsv("tags\nx\n"), /needs a note column/);
+  assert.throws(() => parseCsv("note\n" + "x\n".repeat(101)), /at most 100 rows/);
+  assert.equal(parseCsv("note\n" + "x\n".repeat(100)).length, 100);
+  assert.deepEqual(parseCsv("note\n"), [], "a header-only file has no rows");
+});
