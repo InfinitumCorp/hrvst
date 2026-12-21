@@ -61,6 +61,13 @@ function snap(n: number): number {
   return (sign * Math.round(Math.abs(n) * 10_000)) / 10_000;
 }
 
+/** Cut a note to the limit without leaving half of a surrogate pair at the end. */
+function cutNote(text: string): string {
+  if (text.length <= NOTE_MAX) return text;
+  const last = text.charCodeAt(NOTE_MAX - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? NOTE_MAX - 1 : NOTE_MAX);
+}
+
 function round1(n: number): number {
   const sign = n < 0 ? -1 : 1;
   return (sign * Math.round(Math.abs(n) * 10)) / 10;
@@ -174,7 +181,7 @@ export class MilStore {
       ...(clientRef ? { clientRef } : {}),
       rawClass: asClass(input.rawClass),
       // Tokens such as [email] can be longer than what they replace, so the stored note is cut as a reload cuts it.
-      note: filtered.text.slice(0, NOTE_MAX),
+      note: cutNote(filtered.text),
       redactions: filtered.redactions,
       lat: snap(finite(input.lat, "lat", -90, 90)),
       lon: snap(finite(input.lon, "lon", -180, 180)),
@@ -314,7 +321,7 @@ function revive(row: unknown): FieldObservation {
   // A saved note is filtered again: a file edited by hand must not bring raw personal data back into the log.
   // It is filtered whole and cut after, so the cut cannot leave half an email or number that the filter no longer matches.
   const refiltered = privacyFilter(typeof item.note === "string" ? item.note : "");
-  const note = refiltered.text.slice(0, NOTE_MAX);
+  const note = cutNote(refiltered.text);
   const createdAt = validTime(item.createdAt);
   // record() trims these two before saving, so a saved one with stray spaces is a hand edit; trim it as the owner is.
   const callsign = typeof item.callsign === "string" ? item.callsign.trim() : "";

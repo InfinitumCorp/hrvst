@@ -997,3 +997,12 @@ test("a stored note never exceeds the report limit even when filter tokens are l
   assert.ok(observation.note.length <= 500);
   assert.ok(observation.note.startsWith("[email] [email]"));
 });
+
+test("a note cut to the limit never ends in half of a surrogate pair", () => {
+  const store = new MilStore(undefined, clock);
+  // The raw note fits, but "[email]" is longer than the address it replaces, so the filtered text runs one past the limit mid-emoji.
+  const note = `${"a".repeat(490)} a@b.co 😀`;
+  const { observation } = report(store, { note });
+  assert.equal(observation.note, `${"a".repeat(490)} [email] `);
+  assert.equal(observation.note.isWellFormed(), true);
+});
