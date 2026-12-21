@@ -119,6 +119,20 @@ test("reports aggregate over people and never show a row smaller than the minimu
   assert.equal((buildReport("overview", people.slice(0, 3), 14, now) as any).suppressed, true);
 });
 
+test("report CSV keeps bare scalar rows under a value column", () => {
+  assert.equal(reportCsv([1, 2, 3]), "value\r\n1\r\n2\r\n3\r\n");
+  assert.equal(reportCsv([{ a: 1 }, 5]), "a,value\r\n1,\r\n,5\r\n");
+});
+
+test("report CSV never gives the section column the name of a data column", () => {
+  assert.equal(reportCsv({ a: [{ section: "x" }], b: [{ section: "y" }] }), "_section,section\r\na,x\r\nb,y\r\n");
+});
+
+test("report CSV writes nested values as JSON, null rows as empty cells, and ignores non-list fields", () => {
+  assert.equal(reportCsv([{ x: { y: 1 } }, null]), 'x,value\r\n"{""y"":1}",\r\n,\r\n');
+  assert.equal(reportCsv({ n: 5, a: [{ k: 1 }] }), "k\r\n1\r\n");
+});
+
 test("report CSV flattens the first lists and quotes nested values", () => {
   const csv = reportCsv({ source: [{ value: "a", people: 5 }], medium: [{ value: "b,c", people: 6 }] });
   assert.match(csv, /^section,value,people/);

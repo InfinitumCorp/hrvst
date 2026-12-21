@@ -87,3 +87,10 @@ test("missing key env var: provider skipped at call time, chain continues; no pr
   assert.equal(await aiChain(env, [async () => "fb"], { fetch: (async () => json({})) as any })!(msgs), "fb");
   assert.equal(aiChain({}, []), null);
 });
+
+test("parse: a very large provider array does not overflow the stack", () => {
+  const big = Array.from({ length: 300_000 }, () => 0);
+  const { entries, warnings } = parseProviders({ AI_PROVIDERS_JSON: JSON.stringify(big) });
+  assert.equal(entries.length, 0);
+  assert.equal(warnings.length, big.length);
+});

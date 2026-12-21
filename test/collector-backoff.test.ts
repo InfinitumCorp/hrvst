@@ -98,3 +98,15 @@ test("a refused consent request keeps enable() waiting before it asks again", as
   assert.equal(second, "HRVST: retrying later", "no new request inside the backoff window");
   assert.equal(p.attempts.filter((a) => a === "consents").length, 1);
 });
+
+test("while offline the stored queue never holds more than 100 events and keeps the newest event", async () => {
+  const storage = memoryStorage();
+  const p = page(storage, { online: false });
+  for (let i = 0; i < 250; i++) p.api.track!(`act_${i}`);
+  await p.step();
+  await p.step();
+  const saved = JSON.parse(storage.getItem("hrvst-usage:q:hrvst") ?? "null") as { events: Array<{ name: string }> } | null;
+  assert.ok(saved, "the waiting events are kept on the device");
+  assert.ok(saved.events.length <= 100, "at most 100 are stored");
+  assert.equal(saved.events.at(-1)?.name, "act_249", "the newest event is kept");
+});

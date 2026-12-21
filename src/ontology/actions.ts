@@ -47,7 +47,7 @@ export interface PolicyDecision {
 function ruleMatches(rule: PolicyRule, actor: Actor, object: unknown): boolean {
   if (rule.role !== undefined && !(actor.roles ?? []).includes(rule.role)) return false;
   if (rule.attribute !== undefined) {
-    const v = (actor.attributes ?? {})[rule.attribute];
+    const v = Object.hasOwn(actor.attributes ?? {}, rule.attribute) ? actor.attributes![rule.attribute] : undefined;
     if (rule.attributeEquals !== undefined ? v !== rule.attributeEquals : !v) return false;
   }
   if (rule.condition) {
@@ -93,6 +93,7 @@ export class ActionExecutor {
 
   /** Works out what the action would do without changing anything or writing the audit log. */
   public plan(actionName: string, actor: Actor, request: ActionRequest = {}): ActionResult {
+    request ??= {};
     const def = this.registry.getAction(actionName);
     const kind = def?.kind ?? 'update';
     const base: ActionResult = {
@@ -146,9 +147,9 @@ export class ActionExecutor {
       after = {};
       for (const [k, v] of Object.entries(patch)) if (v !== null) after[k] = v;
       for (const [k, p] of Object.entries(type.properties)) {
-        if (after[k] === undefined && p.defaultValue !== undefined) after[k] = iso(structuredClone(p.defaultValue));
+        if (!Object.hasOwn(after, k) && p.defaultValue !== undefined) after[k] = iso(structuredClone(p.defaultValue));
       }
-      base.objectId = after[type.primaryKey] === undefined ? '' : String(after[type.primaryKey]);
+      base.objectId = !Object.hasOwn(after, type.primaryKey) ? '' : String(after[type.primaryKey]);
       // For create, row-level conditions see the object to be created.
       decision = evaluatePolicies(def.policies, actor, after);
       if (!decision.allowed) return fail('denied', [decision.reason!]);
@@ -157,7 +158,7 @@ export class ActionExecutor {
     const changed =
       kind === 'delete'
         ? Object.keys(existing!.properties)
-        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(existing?.properties[k], after![k]));
+        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(existing && Object.hasOwn(existing.properties, k) ? existing.properties[k] : undefined, Object.hasOwn(after!, k) ? after![k] : undefined));
     changed.sort();
     if (decision.columns) {
       if (kind === 'delete') return fail('denied', ['column-restricted policy cannot delete objects']);
@@ -192,7 +193,7 @@ export class ActionExecutor {
     const out: Record<string, unknown> = {};
     for (const [prop, src] of Object.entries(def.edits ?? {})) {
       if ('param' in src) {
-        const v = params[src.param];
+        const v = Object.hasOwn(params, src.param) ? params[src.param] : undefined;
         if (v !== undefined) out[prop] = iso(v);
       } else {
         out[prop] = src.value;
@@ -202,7 +203,7 @@ export class ActionExecutor {
       const computed = def.apply(object ? structuredClone(object) : null, structuredClone(params));
       if (!computed || typeof computed !== 'object' || Array.isArray(computed)) throw new Error(`Action '${def.name}': apply must return an object`);
       for (const [k, v] of Object.entries(computed)) {
-        if (!type.properties[k]) throw new Error(`Action '${def.name}': apply set unknown property '${k}'`);
+        if (!Object.hasOwn(type.properties, k)) throw new Error(`Action '${def.name}': apply set unknown property '${k}'`);
         if ((def.kind ?? 'update') === 'update' && k === type.primaryKey && String(v) !== String(object?.[k])) {
           throw new Error(`Action '${def.name}': cannot change primary key '${k}'`);
         }
@@ -217,8 +218,9 @@ export class ActionExecutor {
    * logged. Otherwise the attempt is written to the audit log whatever the outcome.
    */
   public execute(actionName: string, actor: Actor, request: ActionRequest = {}, options: { dryRun?: boolean } = {}): ActionResult {
+    request ??= {};
     const planned = this.plan(actionName, actor, request);
-    if (options.dryRun) return planned;
+    if (options?.dryRun) return planned;
     const result: ActionResult = { ...planned, dryRun: false };
     if (planned.ok) {
       try {

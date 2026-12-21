@@ -53,11 +53,19 @@ export interface FieldReportInput {
 const MAX_OBSERVATIONS = 10_000;
 const NOTE_MAX = 500;
 const CLIENT_REF = /^[A-Za-z0-9_-]{8,64}$/;
+const SAVED_ID = /^mil_[0-9a-f]{20}$/;
 const CALLSIGN = /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/;
 
 function snap(n: number): number {
   const sign = n < 0 ? -1 : 1;
   return (sign * Math.round(Math.abs(n) * 10_000)) / 10_000;
+}
+
+/** Cut a note to the limit without leaving half of a surrogate pair at the end. */
+function cutNote(text: string): string {
+  if (text.length <= NOTE_MAX) return text;
+  const last = text.charCodeAt(NOTE_MAX - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? NOTE_MAX - 1 : NOTE_MAX);
 }
 
 function round1(n: number): number {
@@ -124,11 +132,18 @@ export class MilStore {
       throw new Error("HRVST MIL data file is damaged");
     }
     const rows = parsed && typeof parsed === "object" ? (parsed as { observations?: unknown }).observations : undefined;
-    if (!Array.isArray(rows)) throw new Error("HRVST MIL data file is damaged");
+    if (!Array.isArray(rows) || rows.length > MAX_OBSERVATIONS) throw new Error("HRVST MIL data file is damaged");
+    const ids = new Set<string>();
     for (const row of rows) {
       const obs = revive(row);
+      if (ids.has(obs.id)) throw new Error("HRVST MIL data file is damaged");
+      ids.add(obs.id);
       this.observations.push(obs);
-      if (obs.clientRef) this.byRef.set(`${obs.owner}\0${obs.clientRef}`, obs);
+      if (obs.clientRef) {
+        const key = `${obs.owner}\0${obs.clientRef}`;
+        if (this.byRef.has(key)) throw new Error("HRVST MIL data file is damaged");
+        this.byRef.set(key, obs);
+      }
     }
   }
 
@@ -165,7 +180,8 @@ export class MilStore {
       ...(callsign ? { callsign } : {}),
       ...(clientRef ? { clientRef } : {}),
       rawClass: asClass(input.rawClass),
-      note: filtered.text,
+      // Tokens such as [email] can be longer than what they replace, so the stored note is cut as a reload cuts it.
+      note: cutNote(filtered.text),
       redactions: filtered.redactions,
       lat: snap(finite(input.lat, "lat", -90, 90)),
       lon: snap(finite(input.lon, "lon", -180, 180)),
@@ -224,8 +240,11 @@ export class MilStore {
       if (Number.isFinite(after) && Date.parse(obs.observedAt) < after) return false;
       return true;
     });
-    rows.sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : 0));
-    return rows.slice(0, limit);
+    // Newest first. Reports seen at the same instant order by creation time, then id, so a feed page does not depend on file order.
+    const newer = (x: string, y: string) => (x < y ? 1 : x > y ? -1 : 0);
+    rows.sort((a, b) => newer(a.observedAt, b.observedAt) || newer(a.createdAt, b.createdAt) || newer(a.id, b.id));
+    // A negative limit would make slice drop rows from the end instead of capping the count.
+    return rows.slice(0, Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : MAX_OBSERVATIONS);
   }
 
   private require(id: string, actor?: string): FieldObservation {
@@ -253,34 +272,82 @@ function ownerId(owner: string): string {
   return who;
 }
 
+/** A saved time reloads as canonical ISO (feeds sort times as text); one that does not parse reloads as the epoch. */
+function validTime(value: unknown, fallback?: string): string {
+  const t = typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(t) && fallback) return fallback;
+  return new Date(Number.isFinite(t) ? t : 0).toISOString();
+}
+
+function laterOf(a: string, b: string): string {
+  return Date.parse(a) < Date.parse(b) ? b : a;
+}
+
+/**
+ * record() never accepts an observation more than 2 minutes after the report was created.
+ * A saved one later than that is a hand edit that would pin the report to the top of the newest-first feeds, so it reloads capped.
+ * With no usable creation time there is nothing to compare against, so the saved time stands.
+ */
+function observedBy(observedAt: string, rawCreatedAt: unknown, createdAt: string): string {
+  if (typeof rawCreatedAt !== "string" || !Number.isFinite(Date.parse(rawCreatedAt))) return observedAt;
+  const latest = new Date(Date.parse(createdAt) + 2 * 60_000).toISOString();
+  return Date.parse(observedAt) > Date.parse(latest) ? latest : observedAt;
+}
+
+/** A saved number outside its documented range reloads clamped to it, as a new report would be. */
+function savedNumber(value: unknown, fallback: number, min: number, max: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+/** A redaction label is a short word such as "email"; anything else in a saved file is not one the filter wrote. */
+const REDACTION_LABEL = /^[a-z][a-z0-9_-]{0,31}$/i;
+
 function revive(row: unknown): FieldObservation {
   if (!row || typeof row !== "object") throw new Error("HRVST MIL data file is damaged");
   const item = row as Partial<FieldObservation>;
   if (typeof item.id !== "string" || typeof item.owner !== "string" || typeof item.lat !== "number" || typeof item.lon !== "number") {
     throw new Error("HRVST MIL data file is damaged");
   }
+  if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon) || Math.abs(item.lat) > 90 || Math.abs(item.lon) > 180) {
+    throw new Error("HRVST MIL data file is damaged");
+  }
+  if (!SAVED_ID.test(item.id)) throw new Error("HRVST MIL data file is damaged");
+  const owner = item.owner.trim();
+  if (!owner || owner.length > 120 || owner === "escrow" || owner === "platform") {
+    throw new Error("HRVST MIL data file is damaged");
+  }
   if (item.status !== "held" && item.status !== "released") throw new Error("HRVST MIL data file is damaged");
   if (!(MIL_CLASSES as readonly string[]).includes(item.rawClass ?? "")) throw new Error("HRVST MIL data file is damaged");
+  // A saved note is filtered again: a file edited by hand must not bring raw personal data back into the log.
+  // It is filtered whole and cut after, so the cut cannot leave half an email or number that the filter no longer matches.
+  const refiltered = privacyFilter(typeof item.note === "string" ? item.note : "");
+  const note = cutNote(refiltered.text);
+  const createdAt = validTime(item.createdAt);
+  // record() trims these two before saving, so a saved one with stray spaces is a hand edit; trim it as the owner is.
+  const callsign = typeof item.callsign === "string" ? item.callsign.trim() : "";
+  const clientRef = typeof item.clientRef === "string" ? item.clientRef.trim() : "";
   return {
     id: item.id,
-    owner: item.owner,
-    ...(item.callsign ? { callsign: item.callsign } : {}),
-    ...(item.clientRef ? { clientRef: item.clientRef } : {}),
+    owner: item.owner.trim(),
+    ...(CALLSIGN.test(callsign) ? { callsign } : {}),
+    ...(CLIENT_REF.test(clientRef) ? { clientRef } : {}),
     rawClass: item.rawClass as MilClass,
-    note: typeof item.note === "string" ? item.note : "",
-    redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
-    lat: item.lat,
-    lon: item.lon,
-    altM: typeof item.altM === "number" ? item.altM : 0,
-    velocityMps: typeof item.velocityMps === "number" ? item.velocityMps : 0,
-    headingDeg: typeof item.headingDeg === "number" ? item.headingDeg : 0,
-    confidence: typeof item.confidence === "number" ? item.confidence : 0.7,
+    note,
+    redactions: [...new Set([...(Array.isArray(item.redactions) ? item.redactions.slice(0, 50).filter((r) => typeof r === "string" && REDACTION_LABEL.test(r)) : []), ...refiltered.redactions])],
+    lat: snap(item.lat),
+    lon: snap(item.lon),
+    altM: round1(savedNumber(item.altM, 0, -500, 20_000)),
+    velocityMps: round1(savedNumber(item.velocityMps, 0, 0, 200)),
+    headingDeg: Number.isFinite(item.headingDeg) ? headingOf(item.headingDeg as number) : 0,
+    confidence: Math.round(savedNumber(item.confidence, 0.7, 0, 1) * 100) / 100,
     spectrumAnomaly: item.spectrumAnomaly === true,
     potentialThreat: item.potentialThreat === true,
-    observedAt: typeof item.observedAt === "string" ? item.observedAt : new Date(0).toISOString(),
-    createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date(0).toISOString(),
+    observedAt: observedBy(validTime(item.observedAt), item.createdAt, createdAt),
+    createdAt,
     status: item.status,
-    ...(item.releasedAt ? { releasedAt: item.releasedAt } : {}),
+    // A released report whose saved release time is unusable was released no earlier than it was created.
+    // A release time before the creation time is impossible, so it reloads as the creation time.
+    ...(item.status === "released" ? { releasedAt: laterOf(validTime(item.releasedAt, createdAt), createdAt) } : {}),
   };
 }
 

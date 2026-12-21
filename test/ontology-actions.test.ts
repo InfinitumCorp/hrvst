@@ -78,6 +78,7 @@ test("registerAction validates kind, edits, policies and create primary key", ()
   assert.throws(() => r.registerAction({ ...base, name: "a1", kind: "move" as any }), /unknown kind/);
   assert.throws(() => r.registerAction({ ...base, name: "a2", edits: { nope: { value: 1 } } }), /unknown property 'nope'/);
   assert.throws(() => r.registerAction({ ...base, name: "a3", edits: { note: { param: "missing" } } }), /undeclared parameter/);
+  assert.throws(() => r.registerAction({ ...base, name: "a3b", edits: { note: { param: "constructor" } } }), /undeclared parameter/);
   assert.throws(() => r.registerAction({ ...base, name: "a4", edits: { note: { param: "n" } } }), /is number but 'note' is string/);
   assert.throws(() => r.registerAction({ ...base, name: "a5", edits: { id: { value: "x" } } }), /primary key/);
   assert.throws(() => r.registerAction({ ...base, name: "a6", edits: { owner: { value: null } } }), /required property 'owner'/);
@@ -143,6 +144,7 @@ test("policy denials: role, row level, ABAC deny, deny-by-default; all audited",
   const sus = ex.execute("cancelJob", { id: "root", roles: ["admin"], attributes: { suspended: true } }, { objectId: "j1", params: { reason: "x" } });
   assert.equal(sus.status, "denied");
   assert.deepEqual(sus.errors, ["account suspended"]);
+  // An inherited prototype member must not satisfy an ABAC attribute rule.
   assert.equal(ex.execute("noPolicy", admin, { objectId: "j1" }).status, "denied");
   assert.equal(ex.execute("cancelJob", { id: "" } as any, { objectId: "j1", params: { reason: "x" } }).status, "denied");
   assert.equal(store.getObject("HarvestJob", "j1")!.properties.status, "queued");
@@ -214,7 +216,7 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
     const first = setup(file);
     first.ex.execute("cancelJob", u1, { objectId: "j1", params: { reason: "a" } });
     first.ex.execute("purgeJob", u1, { objectId: "j1" });
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     const reopened = new AuditLog({ file, now: fixedNow, newId });
     assert.equal(reopened.length, 2);
     assert.equal(reopened.head(), first.audit.head());
@@ -228,4 +230,122 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("null request and options are treated as omitted instead of throwing", () => {
+  const { store, ex } = setup();
+  const res = ex.execute("purgeJob", admin, null as any, null as any);
+  assert.equal(res.ok, false);
+  assert.equal(res.status, "invalid");
+  assert.match(res.errors.join(), /objectId is required/);
+  assert.equal(ex.plan("purgeJob", admin, null as any).status, "invalid");
+  assert.equal(store.getObject("HarvestJob", "j1")?.id, "j1");
+  assert.equal(ex.execute("purgeJob", admin, { objectId: "j1" }, null as any).status, "applied");
+});
+
+test("pre-conditions, apply misuse and duplicate creates are rejected and audited", () => {
+  const { r, store, audit, ex } = setup();
+  const base = { version: 1, objectType: "HarvestJob", parameters: {}, policies: [{ role: "admin" }] };
+  r.registerAction({ ...base, name: "throws", preConditions: [() => { throw new Error("boom"); }], edits: { status: { value: "x" } } });
+  r.registerAction({ ...base, name: "truthy", preConditions: [(() => 1) as any], edits: { status: { value: "x" } } });
+  r.registerAction({ ...base, name: "badProp", apply: () => ({ nope: 1 }) as any });
+  r.registerAction({ ...base, name: "protoProp", apply: () => ({ toString: 1 }) as any });
+  r.registerAction({ ...base, name: "badKey", apply: () => ({ id: "other" }) });
+  r.registerAction({ ...base, name: "notObject", apply: (() => [1]) as any });
+  r.registerAction({ ...base, name: "dup", kind: "create", parameters: { id: { type: "string", required: true }, owner: { type: "string", required: true } }, edits: { id: { param: "id" }, owner: { param: "owner" } } });
+  const before = store.getObject("HarvestJob", "j1")!.properties;
+
+  const t = ex.execute("throws", admin, { objectId: "j1" });
+  assert.equal(t.status, "precondition_failed");
+  assert.match(t.errors[0], /pre-condition 1 threw: boom/);
+  // Only a strict `true` passes a pre-condition.
+  assert.equal(ex.execute("truthy", admin, { objectId: "j1" }).status, "precondition_failed");
+  assert.match(ex.execute("badProp", admin, { objectId: "j1" }).errors[0], /unknown property 'nope'/);
+  assert.match(ex.execute("protoProp", admin, { objectId: "j1" }).errors[0], /unknown property 'toString'/);
+  assert.match(ex.execute("badKey", admin, { objectId: "j1" }).errors[0], /cannot change primary key/);
+  assert.match(ex.execute("notObject", admin, { objectId: "j1" }).errors[0], /must return an object/);
+  const d = ex.execute("dup", admin, { params: { id: "j1", owner: "u9" } });
+  assert.equal(d.status, "invalid");
+  assert.match(d.errors[0], /already exists/);
+
+  assert.deepEqual(store.getObject("HarvestJob", "j1")!.properties, before);
+  const entries = audit.entries();
+  assert.equal(entries.length, 7);
+  assert.ok(entries.every((e) => e.outcome === "rejected" && e.reason));
+  assert.equal(verifyChain(entries).valid, true);
+});
+
+test("null from apply clears optional properties, is refused for required ones, and no-op updates change nothing", () => {
+  const { r, store, audit, ex } = setup();
+  const base = { version: 1, objectType: "HarvestJob", parameters: {}, policies: [{ role: "admin" }] };
+  r.registerAction({ ...base, name: "clearRegion", apply: () => ({ region: null }) as any });
+  r.registerAction({ ...base, name: "clearOwner", apply: () => ({ owner: null }) as any });
+  r.registerAction({ ...base, name: "sameStatus", apply: (o) => ({ status: o!.status }) });
+
+  const cleared = ex.execute("clearRegion", admin, { objectId: "j1" });
+  assert.equal(cleared.status, "applied");
+  assert.deepEqual(cleared.changedFields, ["region"]);
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.region, undefined);
+
+  const req = ex.execute("clearOwner", admin, { objectId: "j1" });
+  assert.equal(req.ok, false);
+  assert.equal(req.status, "invalid");
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.owner, "u1");
+
+  const rev = store.getObject("HarvestJob", "j1")!.revision;
+  const noop = ex.execute("sameStatus", admin, { objectId: "j1" });
+  assert.equal(noop.status, "applied");
+  assert.deepEqual(noop.changedFields, []);
+  assert.equal(store.getObject("HarvestJob", "j1")!.revision, rev);
+  assert.equal(audit.entries().length, 3);
+  assert.equal(verifyChain(audit.entries()).valid, true);
+});
+
+test("create fills defaults for properties named like Object.prototype members", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({
+    name: "Odd",
+    version: 1,
+    primaryKey: "id",
+    properties: { id: { type: "string" }, toString: { type: "string", defaultValue: "dflt" } },
+  });
+  r.registerAction({
+    name: "makeOdd",
+    version: 1,
+    objectType: "Odd",
+    kind: "create",
+    parameters: { id: { type: "string", required: true } },
+    edits: { id: { param: "id" } },
+    policies: [{ role: "admin" }],
+  });
+  const store = new OntologyStore(r, { now: fixedNow, newId });
+  const ex = new ActionExecutor(r, store, new AuditLog({ now: fixedNow, newId }));
+  const res = ex.execute("makeOdd", admin, { params: { id: "o1" } });
+  assert.equal(res.status, "applied");
+  assert.equal(Object.hasOwn(store.getObject("Odd", "o1")!.properties, "toString"), true);
+  assert.equal(store.getObject("Odd", "o1")!.properties.toString, "dflt");
+});
+
+test("ABAC attribute rules ignore inherited prototype members", () => {
+  const { r, ex } = setup();
+  r.registerAction({
+    name: "guarded", version: 1, objectType: "HarvestJob", kind: "update", parameters: {},
+    edits: { status: { value: "queued" } },
+    policies: [{ role: "admin" }, { attribute: "constructor", allowed: false, description: "blocked" }],
+  } as any);
+  const res = ex.execute("guarded", { id: "u9", roles: ["admin"] }, { objectId: "j1" });
+  assert.notEqual(res.status, "denied");
+});
+
+test("edit param sources ignore inherited prototype members of params", () => {
+  const { r, ex, store } = setup() as any;
+  r.registerAction({
+    name: "noteJob", version: 1, objectType: "HarvestJob", kind: "update",
+    parameters: { toString: { type: "string" } },
+    edits: { note: { param: "toString" } },
+    policies: [{ role: "admin" }],
+  });
+  const res = ex.execute("noteJob", { id: "u9", roles: ["admin"] }, { objectId: "j1", params: {} });
+  assert.equal(res.status, "applied");
+  assert.notEqual(typeof store.getObject("HarvestJob", "j1").properties.note, "function");
 });

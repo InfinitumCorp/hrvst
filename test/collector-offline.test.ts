@@ -184,3 +184,18 @@ test("a send still under way at sign-out or clear() is not queued again when it 
     assert.deepEqual(batches.slice(1), [["after"]], `${drop}: the dropped event is not sent`);
   }
 });
+
+test("restored events plus new ones never exceed 100 waiting, and the oldest give way", async () => {
+  const at = new Date().toISOString();
+  const events = Array.from({ length: 100 }, (_, i) => ({ name: "old", at, eid: `old-${i}` }));
+  const storage = memoryStorage({ "hrvst-usage:q:veil": JSON.stringify({ owner: "cid:ada", events }) });
+  const p = page(storage, () => false);
+  await p.settle();
+  p.api.track!("fresh");
+  p.fire("pagehide");
+  await p.settle();
+  const saved = JSON.parse(storage.map.get("hrvst-usage:q:veil")!).events as Array<{ name: string; eid: string }>;
+  assert.equal(saved.length, 100);
+  assert.equal(saved[0]!.eid, "old-1", "the single oldest event was dropped");
+  assert.equal(saved[99]!.name, "fresh", "the newest event is kept");
+});

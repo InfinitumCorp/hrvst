@@ -81,13 +81,17 @@ function compare(a: unknown, b: unknown): number {
   if (a === undefined || a === null) return 1; // missing values sort last
   if (b === undefined || b === null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
+  // Mixed scalar types (json properties) rank by type first, else text comparison is not a consistent order.
+  const ra = typeof a === 'number' ? 0 : typeof a === 'string' ? 1 : 2;
+  const rb = typeof b === 'number' ? 0 : typeof b === 'string' ? 1 : 2;
+  if (ra !== rb) return ra - rb;
   const sa = typeof a === 'string' ? a : JSON.stringify(a);
   const sb = typeof b === 'string' ? b : JSON.stringify(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
 }
 
 function boundedInt(v: unknown, name: string, min: number, max: number, fallback: number): number {
-  if (v === undefined) return fallback;
+  if (v === undefined || v === null) return fallback;
   if (typeof v !== 'number' || !Number.isInteger(v) || v < min) throw new Error(`${name} must be an integer >= ${min}`);
   return Math.min(v, max);
 }
@@ -148,10 +152,12 @@ export class OntologyQuery {
 
   private checkFilter(type: string, f: Filter): void {
     const def = this.typeOrThrow(type);
-    if (!f || typeof f !== 'object') throw new Error('Filter must be an object');
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw new Error('Filter must be an object');
     if (!FILTER_OPS.has(f.op)) throw new Error(`Unknown filter operator '${String(f.op)}'`);
     if (f.property !== 'id' && !Object.hasOwn(def.properties, f.property)) throw new Error(`'${type}' has no property '${String(f.property)}'`);
     const ptype = f.property === 'id' ? 'string' : def.properties[f.property].type;
+    // Objects compare by reference, so eq would match nothing and ne everything.
+    if ((f.op === 'eq' || f.op === 'ne') && f.value !== null && typeof f.value === 'object') throw new Error(`Filter '${f.property}' ${f.op}: value must be a scalar`);
     if (f.op === 'in' && !Array.isArray(f.value)) throw new Error(`Filter '${f.property}' in: value must be an array`);
     if ((f.op === 'contains' || f.op === 'prefix') && (ptype !== 'string' || typeof f.value !== 'string')) {
       throw new Error(`Filter '${f.property}' ${f.op}: needs a string property and a string value`);
@@ -159,20 +165,24 @@ export class OntologyQuery {
     if (['gt', 'gte', 'lt', 'lte'].includes(f.op)) {
       const ok = ptype === 'number' ? typeof f.value === 'number' && Number.isFinite(f.value) : (ptype === 'string' || ptype === 'datetime') && typeof f.value === 'string';
       if (!ok) throw new Error(`Filter '${f.property}' ${f.op}: value does not suit a ${ptype} property`);
+      // An unparseable instant would compare as NaN and silently match nothing.
+      if (ptype === 'datetime' && Number.isNaN(Date.parse(f.value as string))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
     }
-    if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
+    // eq/ne on an unparseable instant would compare as NaN: eq matches nothing, ne matches everything.
+    if (ptype === 'datetime' && (f.op === 'eq' || f.op === 'ne') && typeof f.value === 'string' && Number.isNaN(Date.parse(f.value))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
+    if (f.op === 'exists' && f.value !== undefined && f.value !== null && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }
 
   private matches(o: ObjectInstance, f: Filter, ptype: string): boolean {
-    const v = f.property === 'id' ? o.id : o.properties[f.property];
+    const v = f.property === 'id' ? o.id : Object.hasOwn(o.properties, f.property) ? o.properties[f.property] : undefined;
     const present = v !== undefined && v !== null;
     // Datetimes compare as instants, not as text.
     const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? Date.parse(x) : x);
     switch (f.op) {
       case 'eq':
-        return ptype === 'datetime' && present ? num(v) === num(f.value) : v === f.value;
+        return ptype === 'datetime' && present ? num(v) === num(f.value) : (v ?? null) === (f.value ?? null);
       case 'ne':
-        return ptype === 'datetime' && present ? num(v) !== num(f.value) : v !== f.value;
+        return ptype === 'datetime' && present ? num(v) !== num(f.value) : (v ?? null) !== (f.value ?? null);
       case 'gt':
         return present && compare(num(v), num(f.value)) > 0;
       case 'gte':
@@ -182,7 +192,8 @@ export class OntologyQuery {
       case 'lte':
         return present && compare(num(v), num(f.value)) <= 0;
       case 'in':
-        return (f.value as unknown[]).includes(v);
+        if (ptype === 'datetime' && present) return (f.value as unknown[]).some((x) => typeof x === 'string' && num(x) === num(v));
+        return (f.value as unknown[]).some((x) => (x ?? null) === (v ?? null));
       case 'contains':
         return typeof v === 'string' && v.toLowerCase().includes((f.value as string).toLowerCase());
       case 'prefix':
@@ -195,13 +206,18 @@ export class OntologyQuery {
   /** Filtered, sorted, paged search over one object type. All filters must match (AND). */
   public search(type: string, options: SearchOptions = {}): SearchResult {
     const def = this.typeOrThrow(type);
+    options ??= {};
+    if (typeof options !== 'object' || Array.isArray(options)) throw new Error('options must be an object');
     const filters = options.filters ?? [];
     if (!Array.isArray(filters)) throw new Error('filters must be an array');
     for (const f of filters) this.checkFilter(type, f);
+    if (options.sort === null) options = { ...options, sort: undefined };
+    if (options.sort != null && (typeof options.sort !== 'object' || Array.isArray(options.sort))) throw new Error('sort must be an object');
     if (options.sort && options.sort.property !== 'id' && !Object.hasOwn(def.properties, options.sort.property)) {
       throw new Error(`Cannot sort '${type}' by unknown property '${String(options.sort.property)}'`);
     }
     if (options.sort?.direction && options.sort.direction !== 'asc' && options.sort.direction !== 'desc') throw new Error('sort direction must be asc or desc');
+    if (options.select != null && !Array.isArray(options.select)) throw new Error('select must be an array of property names');
     for (const p of options.select ?? []) {
       if (p !== 'id' && !Object.hasOwn(def.properties, p)) throw new Error(`Cannot select unknown property '${String(p)}' of '${type}'`);
     }
@@ -211,7 +227,7 @@ export class OntologyQuery {
 
     let candidates = this.objectsByType.get(type) ?? [];
     // Narrow with the equality index when a scalar eq filter is present.
-    const eq = filters.find((f) => f.op === 'eq' && f.property !== 'id' && f.value !== null && typeof f.value !== 'object' && def.properties[f.property].type !== 'datetime');
+    const eq = filters.find((f) => f.op === 'eq' && f.property !== 'id' && f.value !== undefined && f.value !== null && typeof f.value !== 'object' && def.properties[f.property].type !== 'datetime');
     if (eq) {
       const ids = this.eqIndex.get(type)?.get(eq.property)?.get(JSON.stringify(eq.value)) ?? new Set<string>();
       candidates = candidates.filter((o) => ids.has(o.id));
@@ -220,7 +236,16 @@ export class OntologyQuery {
     if (options.sort) {
       const { property, direction } = options.sort;
       const sign = direction === 'desc' ? -1 : 1;
-      const get = (o: ObjectInstance) => (property === 'id' ? o.id : o.properties[property]);
+      const isDate = property !== 'id' && def.properties[property].type === 'datetime';
+      const get = (o: ObjectInstance) => {
+        const v = property === 'id' ? o.id : Object.hasOwn(o.properties, property) ? o.properties[property] : undefined;
+        // Datetimes sort as instants, not as text (offsets differ); unparseable values fall back to text.
+        if (isDate && typeof v === 'string') {
+          const t = Date.parse(v);
+          if (Number.isFinite(t)) return t;
+        }
+        return v;
+      };
       rows = [...rows].sort((a, b) => {
         const av = get(a);
         const bv = get(b);
@@ -238,8 +263,10 @@ export class OntologyQuery {
   }
 
   private checkTraverse(options: TraverseOptions): { linkTypes?: Set<string>; direction: Direction } {
+    options ??= {};
     const direction = options.direction ?? 'both';
     if (!['out', 'in', 'both'].includes(direction)) throw new Error('direction must be out, in or both');
+    if (options.linkTypes != null && !Array.isArray(options.linkTypes)) throw new Error('linkTypes must be an array of link type names');
     for (const lt of options.linkTypes ?? []) if (!this.registry.getLinkType(lt)) throw new Error(`Unknown link type '${lt}'`);
     return { linkTypes: options.linkTypes ? new Set(options.linkTypes) : undefined, direction };
   }
@@ -260,6 +287,7 @@ export class OntologyQuery {
   }
 
   private requireObject(type: string, id: string): void {
+    if (typeof type !== 'string' || typeof id !== 'string') throw new Error('Object reference needs a string type and a string id');
     this.typeOrThrow(type);
     if (!this.store.getObject(type, id)) throw new Error(`${type} '${id}' not found`);
   }
@@ -276,7 +304,7 @@ export class OntologyQuery {
   public reachable(type: string, id: string, options: TraverseOptions = {}): (NodeRef & { depth: number })[] {
     this.requireObject(type, id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
     this.refresh();
     const seen = new Set([key(type, id)]);
     const result: (NodeRef & { depth: number })[] = [];
@@ -302,11 +330,12 @@ export class OntologyQuery {
    * links long, shortest first, capped at maxPaths.
    */
   public paths(from: NodeRef, to: NodeRef, options: PathOptions = {}): PathStep[][] {
+    if (!from || typeof from !== 'object' || !to || typeof to !== 'object') throw new Error('paths needs from and to object references');
     this.requireObject(from.type, from.id);
     this.requireObject(to.type, to.id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
-    const maxPaths = boundedInt(options.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
+    const maxPaths = boundedInt(options?.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
     this.refresh();
     const target = key(to.type, to.id);
     const found: PathStep[][] = [];

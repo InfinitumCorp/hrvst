@@ -6,6 +6,7 @@
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { valueError } from './registry.ts';
 import type { OntologyRegistry } from './registry.ts';
 import type { LinkInstance, LinkTypeDefinition, MetricDefinition, ObjectInstance, PropertyDefinition } from './types.ts';
 
@@ -47,11 +48,12 @@ function normalise(schema: Record<string, PropertyDefinition>, props: Record<str
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(props)) {
     if (v === undefined) continue;
-    out[k] = v instanceof Date ? v.toISOString() : v;
+    // Cloned so a caller mutating a nested array/object later cannot rewrite stored state.
+    out[k] = v instanceof Date ? v.toISOString() : structuredClone(v);
   }
   if (fillDefaults) {
     for (const [k, def] of Object.entries(schema)) {
-      if ((out[k] === undefined || out[k] === null) && def.defaultValue !== undefined) {
+      if ((!Object.hasOwn(out, k) || out[k] === null) && def.defaultValue !== undefined) {
         out[k] = def.defaultValue instanceof Date ? def.defaultValue.toISOString() : structuredClone(def.defaultValue);
       }
     }
@@ -78,9 +80,10 @@ export class OntologyStore {
   }
 
   constructor(registry: OntologyRegistry, options: StoreOptions = {}) {
+    options ??= {};
     this.registry = registry;
     this.now = options.now ?? (() => new Date());
-    this.custom = { ...(options.customComputations ?? {}) };
+    this.custom = Object.assign(Object.create(null), options.customComputations ?? {});
     this.newId = options.newId ?? (() => randomUUID());
   }
 
@@ -116,12 +119,14 @@ export class OntologyStore {
     if (!def) throw new Error(`Unknown object type '${type}'`);
     const inst = this.objects.get(type)?.get(id);
     if (!inst) throw new Error(`${type} '${id}' not found`);
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) throw new Error(`Invalid ${type}: Properties must be an object`);
     if (Object.hasOwn(patch, def.primaryKey) && String(patch[def.primaryKey]) !== id) {
       throw new Error(`${type}: primary key '${def.primaryKey}' cannot change`);
     }
     const check = this.registry.validateObject(type, patch, { partial: true });
     if (!check.valid) throw new Error(`Invalid ${type}: ${check.errors.join('; ')}`);
-    const merged: Record<string, any> = { ...inst.properties };
+    // Properties dropped by a newer type version are shed, or the object could never be updated again.
+    const merged: Record<string, any> = Object.fromEntries(Object.entries(inst.properties).filter(([k]) => Object.hasOwn(def.properties, k)));
     for (const [k, v] of Object.entries(patch)) {
       if (v === null) {
         if (def.properties[k]?.required) throw new Error(`Invalid ${type}: property '${k}' is required`);
@@ -168,9 +173,11 @@ export class OntologyStore {
 
   private matching(type: string, where: Record<string, unknown>): ObjectInstance[] {
     const all = Array.from(this.objects.get(type)?.values() ?? []);
+    where ??= {};
+    if (typeof where !== 'object' || Array.isArray(where)) throw new Error(`where must be an object`);
     const keys = Object.keys(where);
     return all
-      .filter((o) => keys.every((k) => (k === 'id' ? o.id === String(where[k]) : o.properties[k] === where[k])))
+      .filter((o) => keys.every((k) => (k === 'id' ? o.id === String(where[k]) : Object.hasOwn(o.properties, k) && o.properties[k] === where[k])))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
@@ -185,6 +192,11 @@ export class OntologyStore {
   public link(linkType: string, sourceId: string, targetId: string, properties: Record<string, any> = {}): LinkInstance {
     const lt = this.registry.getLinkType(linkType);
     if (!lt) throw new Error(`Unknown link type '${linkType}'`);
+    properties ??= {};
+    for (const t of new Set([lt.sourceType, lt.targetType])) {
+      const d = this.registry.getObjectType(t);
+      if (d?.deprecated) throw new Error(`${linkType}: object type '${t}' is deprecated, no new links`);
+    }
     if (!this.objects.get(lt.sourceType)?.has(sourceId)) throw new Error(`${linkType}: source ${lt.sourceType} '${sourceId}' not found`);
     if (!this.objects.get(lt.targetType)?.has(targetId)) throw new Error(`${linkType}: target ${lt.targetType} '${targetId}' not found`);
     const propErrors = linkPropertyErrors(lt, properties);
@@ -226,6 +238,7 @@ export class OntologyStore {
 
   /** Links of one type (or all), optionally only from a source id or to a target id. Sorted by creation then id. */
   public listLinks(filter: { linkType?: string; sourceId?: string; targetId?: string } = {}): LinkInstance[] {
+    filter ??= {};
     return Array.from(this.links.values())
       .filter((l) => (!filter.linkType || l.linkType === filter.linkType) && (filter.sourceId === undefined || l.sourceId === filter.sourceId) && (filter.targetId === undefined || l.targetId === filter.targetId))
       .sort((a, b) => (a.createdAt === b.createdAt ? (a.id < b.id ? -1 : 1) : a.createdAt < b.createdAt ? -1 : 1))
@@ -242,13 +255,16 @@ export class OntologyStore {
    * returns one row per distinct value (missing values group under null), sorted by group.
    */
   public aggregate(metricName: string, options: AggregateOptions = {}): AggregateRow[] {
+    options ??= {};
     const metric = this.registry.getMetric(metricName);
     if (!metric) throw new Error(`Unknown metric '${metricName}'`);
     const type = this.registry.getObjectType(metric.objectType)!;
+    const w = options.where;
+    if (w !== undefined && w !== null && (typeof w !== 'object' || Array.isArray(w))) throw new Error(`Metric '${metricName}': where must be an object`);
     for (const k of Object.keys(options.where ?? {})) {
-      if (k !== 'id' && !type.properties[k]) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
+      if (k !== 'id' && !Object.hasOwn(type.properties, k)) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
     }
-    if (options.groupBy !== undefined && !type.properties[options.groupBy]) {
+    if (options.groupBy !== undefined && !Object.hasOwn(type.properties, options.groupBy)) {
       throw new Error(`Metric '${metricName}': cannot group by unknown property '${options.groupBy}'`);
     }
     const rows = this.matching(metric.objectType, options.where ?? {});
@@ -257,13 +273,17 @@ export class OntologyStore {
     }
     const groups = new Map<string, { group: unknown; items: ObjectInstance[] }>();
     for (const o of rows) {
-      const g = o.properties[options.groupBy] ?? null;
+      const g = Object.hasOwn(o.properties, options.groupBy) ? o.properties[options.groupBy] ?? null : null;
       const key = JSON.stringify(g);
       if (!groups.has(key)) groups.set(key, { group: g, items: [] });
       groups.get(key)!.items.push(o);
     }
     return Array.from(groups.entries())
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .sort(([ka, a], [kb, b]) => {
+        // Numbers compare numerically (not as "10" < "2"); a property has one type, so only null can mix in.
+        if (typeof a.group === 'number' && typeof b.group === 'number') return a.group - b.group;
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      })
       .map(([, { group, items }]) => ({ group, value: this.compute(metric, items), count: items.length }));
   }
 
@@ -286,9 +306,10 @@ export class OntologyStore {
       case 'avg':
         return values.reduce((a, b) => a + b, 0) / values.length;
       case 'min':
-        return Math.min(...values);
+        // reduce, not spread: a spread of a large array exceeds the call-argument limit.
+        return values.reduce((a, b) => (b < a ? b : a));
       case 'max':
-        return Math.max(...values);
+        return values.reduce((a, b) => (b > a ? b : a));
     }
     return null;
   }
@@ -296,7 +317,7 @@ export class OntologyStore {
   /** A JSON-safe copy of all objects and links, in a stable order. */
   public snapshot(): StoreSnapshot {
     const objects: ObjectInstance[] = [];
-    for (const type of Array.from(this.objects.keys()).sort()) objects.push(...this.matching(type, {}).map(clone));
+    for (const type of Array.from(this.objects.keys()).sort()) for (const o of this.matching(type, {})) objects.push(clone(o));
     return { format: STORE_FORMAT, formatVersion: STORE_FORMAT_VERSION, savedAt: this.now().toISOString(), objects, links: this.listLinks() };
   }
 
@@ -312,12 +333,17 @@ export class OntologyStore {
     for (const o of snap.objects) {
       const def = o && this.registry.getObjectType(o.type);
       if (!def) throw new Error(`Snapshot object of unknown type '${String(o?.type)}'`);
-      const check = this.registry.validateObject(o.type, o.properties);
+      // Objects saved under an older type version may carry properties a newer version dropped; shed them.
+      let props = o.properties;
+      if (typeof o.version === 'number' && o.version < def.version && props && typeof props === 'object' && !Array.isArray(props)) {
+        props = Object.fromEntries(Object.entries(props).filter(([k]) => Object.hasOwn(def.properties, k)));
+      }
+      const check = this.registry.validateObject(o.type, props);
       if (!check.valid) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${check.errors.join('; ')}`);
-      if (String(o.properties[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
+      if (String(props[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
       const b = staging.bucket(o.type);
       if (b.has(o.id)) throw new Error(`Snapshot has duplicate ${o.type} '${o.id}'`);
-      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: o.properties, createdAt: o.createdAt, updatedAt: o.updatedAt }));
+      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: props, createdAt: o.createdAt, updatedAt: o.updatedAt }));
     }
     for (const l of snap.links) {
       const lt = l && this.registry.getLinkType(l.linkType);
@@ -326,10 +352,18 @@ export class OntologyStore {
       if (!staging.objects.get(lt.sourceType)?.has(l.sourceId) || !staging.objects.get(lt.targetType)?.has(l.targetId)) {
         throw new Error(`Snapshot link '${l.id}' points at a missing object`);
       }
-      const errs = linkPropertyErrors(lt, l.properties ?? {});
+      // Links carry no version, so for an upgraded link type shed properties a newer version dropped.
+      let link = l;
+      const lp = l.properties;
+      if (lt.version > 1 && lp && typeof lp === 'object' && !Array.isArray(lp)) {
+        const kept = Object.fromEntries(Object.entries(lp).filter(([k]) => Object.hasOwn(lt.properties ?? {}, k)));
+        link = { ...l, ...(Object.keys(kept).length ? { properties: kept } : { properties: undefined }) };
+        if (!link.properties) delete link.properties;
+      }
+      const errs = linkPropertyErrors(lt, link.properties ?? {});
       if (errs.length) throw new Error(`Snapshot link '${l.id}': ${errs.join('; ')}`);
       staging.checkCardinality(lt, l.sourceId, l.targetId);
-      staging.links.set(l.id, clone(l));
+      staging.links.set(l.id, clone(link));
     }
     this.objects = staging.objects;
     this.links = staging.links;
@@ -369,18 +403,13 @@ function linkPropertyErrors(lt: LinkTypeDefinition, properties: Record<string, a
   const errors: string[] = [];
   for (const k of Object.keys(properties)) if (!Object.hasOwn(schema, k)) errors.push(`Unknown link property '${k}'`);
   for (const [k, def] of Object.entries(schema)) {
-    const v = properties[k];
+    const v = Object.hasOwn(properties, k) ? properties[k] : undefined;
     if (v === undefined || v === null) {
       if (def.required) errors.push(`Missing required link property '${k}'`);
       continue;
     }
-    const ok =
-      def.type === 'string' ? typeof v === 'string' :
-      def.type === 'number' ? typeof v === 'number' && Number.isFinite(v) :
-      def.type === 'boolean' ? typeof v === 'boolean' :
-      def.type === 'datetime' ? (v instanceof Date && !Number.isNaN(v.getTime())) || (typeof v === 'string' && !Number.isNaN(Date.parse(v))) :
-      true;
-    if (!ok) errors.push(`Link property '${k}' must be ${def.type}`);
+    const err = valueError(k, def, v);
+    if (err) errors.push(`Link ${err}`);
   }
   return errors;
 }

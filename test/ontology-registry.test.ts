@@ -85,6 +85,8 @@ test("link types: cardinality and endpoints are checked, and endpoints cannot ch
   r.registerLinkType({ name: "feeds", version: 2, sourceType: "Source", targetType: "HarvestJob", cardinality: "many-to-many" });
   assert.equal(r.getLinkType("feeds")!.cardinality, "many-to-many");
   assert.deepEqual(r.linkTypesFor("HarvestJob").map((l) => l.name), ["feeds"]);
+  r.registerLinkType({ name: "tagged", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "many-to-many", properties: { weight: { type: "number" } } });
+  assert.throws(() => r.registerLinkType({ name: "tagged", version: 2, sourceType: "Source", targetType: "HarvestJob", cardinality: "many-to-many", properties: { weight: { type: "string" } } }), /cannot change the type of 'weight' from number to string/);
 });
 
 test("metrics: one canonical computation per name, over a real number property", () => {
@@ -185,4 +187,117 @@ test("lineage: field-level impact follows column mappings; unmapped edges affect
   assert.deepEqual(g.fieldImpact("source", "url"), [{ objectId: "record", field: "origin" }]);
   assert.deepEqual(g.fieldImpact("source", "unused"), []);
   assert.deepEqual(g.fieldImpact("source", "*").map((r) => r.field), ["text", "origin", "summary", "*"]);
+});
+
+test("validateObject treats null options as omitted", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType(source);
+  const expected = ["Missing required property 'id'"];
+  assert.deepEqual(r.validateObject("Source", { url: "x" }, null as never).errors, expected);
+  assert.deepEqual(r.validateObject("Source", { url: "x" }, null as never), r.validateObject("Source", { url: "x" }));
+});
+
+test("object type upgrades cannot drop properties used by actions or change the primary key", () => {
+  const r = registry();
+  r.registerAction({
+    name: "SetStatus",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: { status: { type: "string" } },
+    edits: { status: { param: "status" } },
+    policies: [{ columns: ["records"] }],
+  } as any);
+  const { status, ...noStatus } = harvestJob.properties;
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: noStatus }), /drops 'status', edited by action 'SetStatus'/);
+  const { records, ...noRecords } = harvestJob.properties;
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: noRecords }), /drops 'records', used by a policy of action 'SetStatus'/);
+  assert.throws(
+    () => r.registerObjectType({ ...harvestJob, version: 2, primaryKey: "status", properties: { ...harvestJob.properties } }),
+    /cannot change its primary key/,
+  );
+  assert.equal(r.getObjectType("HarvestJob")!.version, 1);
+  r.registerObjectType({ ...harvestJob, version: 2, properties: { ...harvestJob.properties, extra: { type: "string" } } });
+  assert.equal(r.getObjectType("HarvestJob")!.version, 2);
+});
+
+test("object type upgrade refuses changing an existing property's type", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Thing", version: 1, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" } } });
+  assert.throws(
+    () => r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "string" } } }),
+    /cannot change the type of 'size' from number to string/,
+  );
+  assert.equal(r.getObjectType("Thing")!.version, 1);
+});
+
+test("upgrading a deprecated object type keeps it deprecated", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Thing", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.deprecateObjectType("Thing", "old");
+  r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, x: { type: "string" } } });
+  const t = r.getObjectType("Thing")!;
+  assert.equal(t.version, 2);
+  assert.equal(t.deprecated, true);
+  assert.equal(t.deprecationReason, "old");
+});
+
+test("object type upgrade refuses a newly required property without a default", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Thing", version: 1, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" } } });
+  assert.throws(
+    () => r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number", required: true } } }),
+    /makes 'size' required without a default/,
+  );
+  assert.throws(
+    () => r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" }, tag: { type: "string", required: true } } }),
+    /makes 'tag' required without a default/,
+  );
+  r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" }, tag: { type: "string", required: true, defaultValue: "x" } } });
+  assert.equal(r.getObjectType("Thing")!.version, 2);
+});
+
+test("link type upgrade refuses a newly required property without a default", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "A", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.registerLinkType({ name: "rel", version: 1, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number" } } });
+  assert.throws(
+    () => r.registerLinkType({ name: "rel", version: 2, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number", required: true } } }),
+    /makes 'w' required without a default/,
+  );
+  r.registerLinkType({ name: "rel", version: 2, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number" }, n: { type: "string", required: true, defaultValue: "x" } } });
+  assert.equal(r.getLinkType("rel")!.version, 2);
+});
+
+test("object type upgrades cannot make required a property that an action clears", () => {
+  const r = registry();
+  r.registerAction({
+    name: "ClearRecords",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: {},
+    edits: { records: { value: null } },
+  } as any);
+  const props = { ...harvestJob.properties, records: { ...harvestJob.properties.records, required: true, defaultValue: 0 } };
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: props }), /makes 'records' required, but action 'ClearRecords' clears it/);
+});
+
+test("deprecating an already deprecated object type keeps the first reason and history", () => {
+  const r = registry();
+  r.deprecateObjectType("Source", "first");
+  r.deprecateObjectType("Source", "second");
+  assert.equal(r.getObjectType("Source")!.deprecationReason, "first");
+  assert.equal(r.versionHistory({ name: "Source" }).filter((h) => h.change === "deprecated").length, 1);
+});
+
+test("inherited names are not primary keys or editable properties", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  assert.throws(
+    () => r.registerObjectType({ name: "Odd", version: 1, primaryKey: "constructor", properties: { id: { type: "string" } } }),
+    /primary key 'constructor' is not a property/,
+  );
+  r.registerObjectType(source);
+  assert.throws(
+    () => r.registerAction({ name: "Bad", version: 1, objectType: "Source", kind: "update", parameters: { x: { type: "string" } }, edits: { constructor: { param: "x" } } } as any),
+    /edits unknown property 'constructor'/,
+  );
 });

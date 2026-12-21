@@ -172,6 +172,13 @@ export function funnel(people: People, steps: FunnelStep[], withinMs: number, mi
   };
 }
 
+/** Smallest value of an iterable without spreading it into call arguments. */
+function minOf(values: Iterable<number>, start = Infinity): number {
+  let m = start;
+  for (const v of values) if (v < m) m = v;
+  return m;
+}
+
 /** Day-N retention by first-seen day: of the people first seen on a day, the share seen again N days later. */
 export function retention(people: People, now: number, days: number, offsets: number[], min: number) {
   const dayOf = (ms: number) => Math.floor(ms / DAY);
@@ -179,7 +186,7 @@ export function retention(people: People, now: number, days: number, offsets: nu
   for (const [, events] of people) {
     if (!events.length) continue;
     const active = new Set(events.map((e) => dayOf(t(e))));
-    const first = Math.min(...active);
+    const first = minOf(active);
     (cohorts.get(first) ?? cohorts.set(first, []).get(first)!).push(active);
   }
   const today = dayOf(now);
@@ -265,7 +272,7 @@ export function sessions(people: People, now: number, days: number, min: number)
   }
   const rows = (m: Map<string, Set<string>>, limit = 25) =>
     [...m].filter(([, w]) => w.size >= min).map(([key, w]) => ({ key, people: w.size })).sort((a, b) => b.people - a.people || a.key.localeCompare(b.key)).slice(0, limit);
-  const windowDays = Math.max(1, Math.min(days, Math.ceil((now - Math.min(...[...daily.keys()].map((d) => d * DAY), now)) / DAY)));
+  const windowDays = Math.max(1, Math.min(days, Math.ceil((now - minOf([...daily.keys()].map((d) => d * DAY), now)) / DAY)));
   let dailySum = 0;
   for (const w of daily.values()) dailySum += w.size;
   return {
@@ -307,7 +314,7 @@ export function cohorts(people: People, now: number, min: number, by?: string | 
     const seg = segmentOf(events);
     if (seg === null) continue;
     const weeks = new Set(events.map((e) => weekOf(t(e))));
-    const first = Math.min(...weeks);
+    const first = minOf(weeks);
     const key = `${first}|${seg}`;
     (groups.get(key) ?? groups.set(key, []).get(key)!).push(new Set([...weeks].map((w) => w - first)));
   }

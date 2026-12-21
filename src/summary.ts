@@ -89,7 +89,7 @@ export function summarise(category: Category, packets: Packet[]): FactSummary {
       if (values.length < SUMMARY_MIN_PACKETS || new Set(answers.map((a) => a.owner)).size < SUMMARY_MIN_PEOPLE) return out;
       if (f.kind === "number") {
         const nums = values as number[];
-        return { ...out, median: median(nums), min: Math.min(...nums), max: Math.max(...nums) };
+        return { ...out, median: median(nums), min: nums.reduce((a, b) => (b < a ? b : a)), max: nums.reduce((a, b) => (b > a ? b : a)) };
       }
       if (f.kind === "yesno") return { ...out, yesShare: Math.round((values.filter((v) => v === true).length / values.length) * 100) / 100 };
       const options: Record<string, number> = {};

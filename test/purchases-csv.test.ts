@@ -93,3 +93,81 @@ test("purchasesFor walks the proof chain once, and each purchase matches its sin
   assert.ok(all.every((d) => d.check === "verified"));
   assert.deepEqual(all[7], s.delivery(all[7]!.grant.id, "cid:bob"));
 });
+
+test("purchasesCsv writes boolean facts as true/false and guards formula-like fact text", () => {
+  const d = (facts: Record<string, boolean | number | string>) => ({
+    grant: { id: "g1", packetId: "p1", issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id: "p1", placeLabel: "Shop", severity: 1, observedAt: "a", createdAt: "b", quality: 1, observation: "o", proof: "x", facts },
+    check: "ok",
+  }) as unknown as Parameters<typeof purchasesCsv>[0][number];
+  const csv = purchasesCsv([d({ open: true, closed: false, note: "=HYPERLINK(1)", temp: -4 })]);
+  const [header, row] = csv.trim().split("\r\n");
+  assert.ok(header!.endsWith("fact:closed,fact:note,fact:open,fact:temp"));
+  assert.ok(row!.endsWith("false,'=HYPERLINK(1),true,-4"));
+});
+
+test("purchasesCsv with no licences writes only the fixed header, and a standalone packet is its own thread", () => {
+  const empty = purchasesCsv([]).trim().split("\r\n");
+  assert.equal(empty.length, 1);
+  assert.ok(empty[0]!.startsWith("grantId,packetId,issuedAt") && !empty[0]!.includes("fact:"));
+
+  const s = new HrvstBackend();
+  s.credit("cid:bob", 500, "top up");
+  const cap = s.capture({ owner: "cid:ann", note: "Plain note", placeLabel: "Yard", placeClass: "retail" });
+  const p = s.refine(cap.id, false, "cid:ann").packet!;
+  s.decide(p.id, "list", 40, "cid:ann");
+  s.license(p.id, "cid:bob");
+  const row = purchasesCsv(s.purchasesFor("cid:bob")).trim().split("\r\n")[1]!;
+  assert.ok(row.includes(`,other,`), "a packet without a category is written as other");
+  assert.ok(row.includes(`,,${p.id},`), "no follow-up: the thread column is the packet itself");
+});
+
+test("a fact column named like an Object.prototype member is empty, not that member's source, for rows without it", () => {
+  const mk = (id: string, facts: Record<string, unknown>) => ({
+    grant: { id: `g-${id}`, packetId: id, issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id, placeLabel: "x", severity: 1, observedAt: "", createdAt: "", observation: "o", proof: "", quality: 1, facts },
+    check: "ok",
+  }) as never;
+  const lines = purchasesCsv([mk("a", { toString: "yes" }), mk("b", { other: 1 })]).trim().split("\r\n");
+  assert.match(lines[0]!, /fact:other,fact:toString$/);
+  assert.match(lines[1]!, /,,yes$/);
+  assert.match(lines[2]!, /,1,$/);
+});
+
+test("an own fact named __proto__ becomes its own column, and an object-valued fact is written as JSON", () => {
+  const facts = JSON.parse('{"__proto__":"p","box":{"a":1,"b":"x,y"}}');
+  const d = {
+    grant: { id: "g", packetId: "p1", issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id: "p1", placeLabel: "x", severity: 1, observedAt: "", createdAt: "", observation: "o", proof: "", quality: 1, facts },
+    check: "ok",
+  } as never;
+  const lines = purchasesCsv([d]).trim().split("\r\n");
+  assert.match(lines[0]!, /fact:__proto__,fact:box$/);
+  assert.ok(lines[1]!.endsWith(',p,"{""a"":1,""b"":""x,y""}"'), lines[1]);
+});
+
+test("a fact key with a comma, quote or formula character is quoted in the header and cannot run as a formula", () => {
+  const facts = { 'a,"b"': "=1+1", "=cmd": "-5" };
+  const d = {
+    grant: { id: "g", packetId: "p1", issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id: "p1", placeLabel: "x", severity: 1, observedAt: "", createdAt: "", observation: "o", proof: "", quality: 1, facts },
+    check: "ok",
+  } as never;
+  const lines = purchasesCsv([d]).trim().split("\r\n");
+  assert.ok(lines[0]!.endsWith(',fact:=cmd,"fact:a,""b"""'), lines[0]);
+  assert.ok(lines[1]!.endsWith(",'-5,'=1+1"), lines[1]);
+});
+
+test("purchasesCsv: a fact present on only some licences leaves the other rows' cell empty, and a multi-line fact stays in one quoted cell", () => {
+  const d = (id: string, facts?: Record<string, string>) => ({
+    grant: { id, packetId: id, issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id, placeLabel: "Shop", severity: 1, observedAt: "a", createdAt: "b", quality: 1, observation: "o", proof: "x", ...(facts ? { facts } : {}) },
+    check: "ok",
+  }) as unknown as Parameters<typeof purchasesCsv>[0][number];
+  const csv = purchasesCsv([d("g1", { note: "line1\nline2" }), d("g2")]);
+  const [header, ...rest] = csv.split("\r\n");
+  assert.ok(header!.endsWith(",fact:note"));
+  assert.ok(rest[0]!.includes('ok,"line1\nline2"') || csv.includes('"line1\nline2"'));
+  const last = rest.filter(Boolean).at(-1)!;
+  assert.ok(last.startsWith("g2,g2,") && last.endsWith(",ok,"), "the row without the fact ends in an empty cell");
+});

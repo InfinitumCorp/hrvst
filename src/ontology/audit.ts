@@ -75,6 +75,7 @@ export class AuditLog {
   private file?: string;
 
   constructor(options: AuditLogOptions = {}) {
+    options ??= {};
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => randomUUID());
     this.file = options.file;
@@ -97,9 +98,11 @@ export class AuditLog {
   /** Appends an entry and returns it (frozen). The file, if any, is written before memory. */
   public append(input: AuditInput): AuditLogEntry {
     const prev = this.log.at(-1);
+    // A caller spreading a prior entry must not smuggle its `hash` into the hashed body.
+    const { hash: _ignored, ...rest } = input as AuditInput & { hash?: unknown };
     const body: Omit<AuditLogEntry, 'hash'> = JSON.parse(
       JSON.stringify({
-        ...input,
+        ...rest,
         id: this.newId(),
         seq: this.log.length + 1,
         timestamp: this.now().toISOString(),
@@ -117,6 +120,7 @@ export class AuditLog {
 
   /** Entries in order; each is frozen, and the returned array is a copy. */
   public entries(filter: { objectType?: string; objectId?: string; actor?: string; actionName?: string } = {}): AuditLogEntry[] {
+    filter ??= {};
     return this.log.filter(
       (e) =>
         (!filter.objectType || e.objectType === filter.objectType) &&

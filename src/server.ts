@@ -327,8 +327,14 @@ export function reportCsv(report: unknown): string {
   else if (report && typeof report === "object") for (const [k, v] of Object.entries(report)) if (Array.isArray(v)) sections.push([k, v]);
   const rows: unknown[][] = [];
   const keys = new Set<string>();
-  for (const [, list] of sections) for (const r of list) if (r && typeof r === "object") for (const k of Object.keys(r)) keys.add(k);
-  const header = [...(sections.length > 1 ? ["section"] : []), ...keys];
+  for (const [, list] of sections) for (const r of list) {
+    if (r && typeof r === "object") for (const k of Object.keys(r)) keys.add(k);
+    else keys.add("value"); // a bare scalar row is written under a "value" column
+  }
+  // The section column must not share a name with a data column, or the two would be indistinguishable.
+  let sectionName = "section";
+  while (keys.has(sectionName)) sectionName = `_${sectionName}`;
+  const header = [...(sections.length > 1 ? [sectionName] : []), ...keys];
   for (const [section, list] of sections) {
     for (const r of list) {
       const o = (r && typeof r === "object" ? r : { value: r }) as Record<string, unknown>;

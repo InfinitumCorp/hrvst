@@ -66,7 +66,7 @@ export function parseProviders(env = globalThis.process?.env ?? {}, { readFile =
     try {
       const v = JSON.parse(get());
       if (!Array.isArray(v)) throw new Error("must be a JSON array");
-      raw.push(...v);
+      for (const item of v) raw.push(item);
     } catch (err) {
       warnings.push(`${label}: ${err instanceof SyntaxError ? "invalid JSON" : err.message}`);
     }

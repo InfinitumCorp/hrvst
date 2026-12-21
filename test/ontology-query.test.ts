@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OntologyRegistry } from "../src/ontology/registry.ts";
 import { OntologyStore } from "../src/ontology/store.ts";
-import { OntologyQuery, MAX_DEPTH, MAX_LIMIT } from "../src/ontology/query.ts";
+import { OntologyQuery, MAX_DEPTH, MAX_LIMIT, MAX_PATHS } from "../src/ontology/query.ts";
 
 const fixedNow = () => new Date("2026-12-20T12:00:00.000Z");
 
@@ -59,6 +59,7 @@ test("search: typed operators combine with AND", () => {
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists" }] }).items), ["r1", "r2", "r3"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists", value: false }] }).items), ["r4"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "eq", value: "spb" }, { property: "price", op: "exists" }] }).items), ["r3"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists", value: null as any }] }).items), ["r1", "r2", "r3"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "eq", value: "r2" }] }).items), ["r2"]);
 });
 
@@ -67,6 +68,15 @@ test("search: datetimes compare as instants, not text", () => {
   // r2 is 2026-12-05T00:00Z written with a +03:00 offset.
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "gte", value: "2026-12-05T00:00:00Z" }] }).items), ["r2"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "eq", value: "2026-12-05T00:00:00.000Z" }] }).items), ["r2"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["2026-12-05T00:00:00.000Z", "nope"] }] }).items), ["r2"]);
+});
+
+test("search: sorting by datetime orders instants, not text", () => {
+  const { s, q } = build();
+  // 00:30Z is later than r2 (00:00Z) but sorts earlier as text.
+  s.createObject("Record", { id: "r5", capturedAt: "2026-12-05T00:30:00Z" });
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "capturedAt" } }).items), ["r1", "r2", "r5", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "capturedAt", direction: "desc" } }).items), ["r5", "r2", "r1", "r3", "r4"]);
 });
 
 test("search: sort, paging, select and total", () => {
@@ -88,6 +98,9 @@ test("search: bad queries are refused with a clear error", () => {
   assert.throws(() => q.search("Record", { filters: [{ property: "secret", op: "eq", value: 1 }] }), /no property 'secret'/);
   assert.throws(() => q.search("Record", { filters: [{ property: "price", op: "like" as any, value: 1 }] }), /Unknown filter operator/);
   assert.throws(() => q.search("Record", { filters: [{ property: "price", op: "gt", value: "10" }] }), /does not suit a number/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "gt", value: "yesterday" }] }), /valid datetime/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "ne", value: "yesterday" }] }), /valid datetime/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "capturedAt", op: "eq", value: "yesterday" }] }), /valid datetime/);
   assert.throws(() => q.search("Record", { filters: [{ property: "price", op: "contains", value: "1" }] }), /string property/);
   assert.throws(() => q.search("Record", { filters: [{ property: "region", op: "in", value: "msk" }] }), /must be an array/);
   assert.throws(() => q.search("Record", { sort: { property: "nope" } }), /unknown property/);
@@ -176,4 +189,243 @@ test("query results survive a persistence round-trip", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("search: eq without a value matches objects missing the property (index is not used)", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "eq" }] }).items), ["r4"]);
+});
+
+test("search: malformed filters are rejected with clear errors", () => {
+  const { q } = build();
+  const bad = (filter: object, re: RegExp) => assert.throws(() => q.search("Record", { filters: [filter as never] }), re);
+  bad({ property: "region", op: "in", value: "eu" }, /in: value must be an array/);
+  bad({ property: "price", op: "contains", value: "1" }, /needs a string property and a string value/);
+  bad({ property: "title", op: "prefix", value: 5 }, /needs a string property and a string value/);
+  bad({ property: "title", op: "exists", value: "yes" }, /exists: value must be boolean/);
+  bad({ property: "price", op: "gt", value: "5" }, /does not suit a number property/);
+  bad({ property: "title", op: "bogus", value: "x" }, /Unknown filter operator/);
+  bad({ property: "nope", op: "eq", value: "x" }, /has no property/);
+});
+
+test("search: rejects bad sort direction, non-array filters, null filters and prototype property names", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { sort: { property: "price", direction: "up" as never } }), /asc or desc/);
+  assert.throws(() => q.search("Record", { filters: {} as never }), /filters must be an array/);
+  assert.throws(() => q.search("Record", { filters: [null as never] }), /Filter must be an object/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "constructor", op: "exists" }] }), /has no property 'constructor'/);
+  assert.throws(() => q.search("Record", { sort: { property: "toString" } }), /unknown property 'toString'/);
+  assert.throws(() => q.search("Record", { select: ["__proto__"] }), /unknown property '__proto__'/);
+});
+
+test("search: rejects non-array select with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { select: "region" as never }), /select must be an array/);
+  assert.throws(() => q.search("Record", { select: {} as never }), /select must be an array/);
+});
+
+test("traversal: rejects non-array linkTypes with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.neighbours("Record", "r1", { linkTypes: "owns" as never }), /linkTypes must be an array/);
+  assert.throws(() => q.reachable("Record", "r1", { linkTypes: 5 as never }), /linkTypes must be an array/);
+});
+
+test("traversal: rejects malformed object references with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.paths(null as never, { type: "Record", id: "r1" }), /from and to object references/);
+  assert.throws(() => q.paths({ type: "Record", id: "r1" }, undefined as never), /from and to object references/);
+  assert.throws(() => q.neighbours("Record", 5 as never), /string type and a string id/);
+  assert.throws(() => q.reachable(undefined as never, "r1"), /string type and a string id/);
+});
+
+test("null options behave like omitted options", () => {
+  const { q } = build();
+  assert.equal(q.search("Record", null as never).total, q.search("Record").total);
+  assert.deepEqual(q.neighbours("Record", "r1", null as never), q.neighbours("Record", "r1"));
+  assert.deepEqual(q.reachable("Record", "r1", null as never), q.reachable("Record", "r1"));
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }, null as never), []);
+});
+
+test("null select and linkTypes behave like omitted", () => {
+  const { q } = build();
+  assert.deepEqual(q.search("Record", { select: null as never }), q.search("Record"));
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: null as never }), q.neighbours("Record", "r1"));
+});
+
+test("paging and depth bounds: limit 0, invalid depth, depth clamped to MAX_DEPTH", () => {
+  const { q } = build();
+  const none = q.search("Record", { limit: 0 });
+  assert.equal(none.items.length, 0);
+  assert.equal(none.total, 4);
+  assert.deepEqual(q.search("Record", { offset: 100 }).items, []);
+  assert.throws(() => q.reachable("Record", "r1", { maxDepth: 0 }), /maxDepth/);
+  assert.throws(() => q.reachable("Record", "r1", { maxDepth: 1.5 }), /maxDepth/);
+  assert.throws(() => q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r2" }, { maxPaths: 0 }), /maxPaths/);
+  assert.deepEqual(q.reachable("Record", "r1", { maxDepth: MAX_DEPTH * 10 }), q.reachable("Record", "r1", { maxDepth: MAX_DEPTH }));
+});
+
+test("search rejects a non-object sort and a non-string sort property", () => {
+  const { q } = build() as any;
+  for (const sort of ["price", 5, ["price"], {}, { property: 7 }]) {
+    assert.throws(() => q.search("Record", { sort }), /sort/i, JSON.stringify(sort));
+  }
+  assert.equal(q.search("Record", { filters: [{ property: "price", op: "eq", value: NaN }] }).total, 0);
+});
+
+test("null limit, offset, sort, direction and depth bounds behave like omitted", () => {
+  const { q } = build();
+  assert.deepEqual(q.search("Record", { limit: null as never, offset: null as never, sort: null as never }), q.search("Record"));
+  assert.deepEqual(q.neighbours("Record", "r1", { direction: null as never }), q.neighbours("Record", "r1"));
+  assert.deepEqual(q.reachable("Record", "r1", { maxDepth: null as never }), q.reachable("Record", "r1"));
+});
+
+test("search: null filter values match missing properties consistently across eq, ne and in", () => {
+  const { q } = build();
+  const run = (f: { property: string; op: "eq" | "ne" | "in"; value: unknown }) => ids(q.search("Record", { filters: [f as never] }).items);
+  assert.deepEqual(run({ property: "title", op: "eq", value: null }), ["r4"]);
+  assert.deepEqual(run({ property: "title", op: "ne", value: null }), ["r1", "r2", "r3"]);
+  assert.deepEqual(run({ property: "title", op: "in", value: [null, "Pear box"] }), ["r2", "r4"]);
+});
+
+test("search: in on a datetime property tolerates unparseable list entries (they simply never match)", () => {
+  const { q } = build();
+  assert.deepEqual(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["nope"] }] }).items, []);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [123, "nope", "2026-12-05T00:00:00Z"] }] }).items), ["r2"]);
+});
+
+test("search: eq and ne reject object values instead of silently matching nothing or everything", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { filters: [{ property: "meta", op: "eq", value: { a: 1 } }] }), /value must be a scalar/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "meta", op: "ne", value: { a: 1 } }] }), /value must be a scalar/);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "meta", op: "exists" }] }).items), ["r4"]);
+});
+
+test("search returns copies: mutating a result does not change the store or later searches", () => {
+  const { q } = build();
+  const first = q.search("Record", { sort: { property: "price" } }).items[0];
+  first.properties.region = "tampered";
+  first.properties.price = -1;
+  const again = q.search("Record", { sort: { property: "price" } }).items[0];
+  assert.equal(again.id, first.id);
+  assert.notEqual(again.properties.region, "tampered");
+  assert.notEqual(again.properties.price, -1);
+  assert.equal(q.search("Record", { filters: [{ property: "region", op: "eq", value: "tampered" }] }).total, 0);
+});
+
+test("traversal: a self-citing object never appears as its own reachable node or path hop", () => {
+  const { s, q } = build();
+  s.link("cites", "r4", "r4");
+  assert.deepEqual(q.reachable("Record", "r4", { maxDepth: 1, linkTypes: ["cites"] }).map((n) => n.id), ["r3"]);
+  assert.deepEqual(q.paths({ type: "Record", id: "r4" }, { type: "Record", id: "r4" }), []);
+  const hops = q.neighbours("Record", "r4", { linkTypes: ["cites"] }).map((n) => `${n.direction}:${n.id}`).sort();
+  assert.deepEqual(hops, ["in:r3", "in:r4", "out:r4"]);
+});
+
+test("search: eq and in compare strictly by type; non-finite and -0 values match nothing stored", () => {
+  const { q } = build();
+  const run = (filter: { property: string; op: "eq" | "in"; value: unknown }) => ids(q.search("Record", { filters: [filter as never] }).items);
+  assert.deepEqual(run({ property: "price", op: "in", value: [10, "30"] }), ["r1"]);
+  assert.deepEqual(run({ property: "price", op: "eq", value: "10" }), []);
+  assert.deepEqual(run({ property: "price", op: "eq", value: Number.NaN }), []);
+  assert.deepEqual(run({ property: "price", op: "in", value: [Number.NaN, Number.POSITIVE_INFINITY] }), []);
+  assert.deepEqual(run({ property: "price", op: "eq", value: -0 }), []);
+});
+
+test("search: equal sort keys tie-break by id in both directions; prefix is case-sensitive; string ranges compare lexically", () => {
+  const { q } = build();
+  // r1/r2 share region msk and r3/r4 share spb; ties keep ascending id order even when descending.
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "region" } }).items), ["r1", "r2", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "region", direction: "desc" } }).items), ["r3", "r4", "r1", "r2"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "prefix", value: "Apple" }] }).items), ["r1"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "gt", value: "msk" }] }).items), ["r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "lte", value: "msk" }] }).items), ["r1", "r2"]);
+});
+
+test("select: empty list keeps only the primary key; total ignores paging; sorting by id works", () => {
+  const { q } = build();
+  const res = q.search("Record", { select: [], limit: 2, offset: 1 });
+  assert.equal(res.total, 4);
+  assert.deepEqual(res.items.map((o) => o.properties), [{ id: "r2" }, { id: "r3" }]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "id", direction: "desc" } }).items), ["r4", "r3", "r2", "r1"]);
+  assert.equal(q.search("Record", { filters: [{ property: "region", op: "eq", value: "msk" }], limit: 0 }).total, 2);
+});
+
+test("paths and reachable: from equal to yields no path; an isolated object reaches nothing; same id in different types stays distinct", () => {
+  const { q, s } = build();
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }), []);
+  s.createObject("Collection", { id: "r1" });
+  assert.deepEqual(q.reachable("Collection", "r1"), []);
+  assert.deepEqual(q.neighbours("Collection", "r1"), []);
+  assert.deepEqual(q.paths({ type: "Collection", id: "r1" }, { type: "Record", id: "r1" }, { maxDepth: MAX_DEPTH }), []);
+  // The Record r1 is unaffected by the Collection sharing its id.
+  assert.equal(q.neighbours("Record", "r1").length, 3);
+});
+
+test("paths: maxPaths is clamped to MAX_PATHS and a dense layered graph still terminates with shortest-first results", () => {
+  const { s, q } = build();
+  const W = 25;
+  const layer = (n: number) => Array.from({ length: W }, (_, i) => `L${n}_${i}`);
+  const layers = [1, 2, 3].map(layer);
+  for (const id of ["start", "target", ...layers.flat()]) s.createObject("Record", { id });
+  for (const id of layers[0]) s.link("cites", "start", id);
+  for (let k = 0; k < 2; k++) for (const a of layers[k]) for (const b of layers[k + 1]) s.link("cites", a, b);
+  for (const id of layers[2]) s.link("cites", id, "target");
+  const found = q.paths({ type: "Record", id: "start" }, { type: "Record", id: "target" }, { direction: "out", maxDepth: 4, maxPaths: MAX_PATHS * 10 });
+  assert.equal(found.length, MAX_PATHS);
+  assert.ok(found.every((p) => p.length === 5 && p[0].id === "start" && p[4].id === "target"));
+  assert.equal(new Set(found.map((p) => p.map((x) => x.id).join(">"))).size, MAX_PATHS);
+});
+
+test("traversal: an empty linkTypes list matches no links; unlink and cascading delete refresh adjacency", () => {
+  const { s, q } = build();
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: [] }), []);
+  assert.deepEqual(q.reachable("Record", "r1", { linkTypes: [], maxDepth: 3 }), []);
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { linkTypes: [] }), []);
+  // r1 -> c1 <- r3 is the only route via collections.
+  assert.equal(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { linkTypes: ["inCollection"] }).length, 1);
+  const link = s.listLinks({ linkType: "inCollection", sourceId: "r3" })[0];
+  assert.equal(s.unlink(link.id), true);
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { linkTypes: ["inCollection"] }), []);
+  s.deleteObject("Source", "s1");
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: ["fromSource"] }), []);
+});
+
+test("search: the id pseudo-property supports in, prefix, range and exists filters", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "in", value: ["r2", "r4", "zz"] }] }).items), ["r2", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "gt", value: "r2" }] }).items), ["r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "prefix", value: "r" }, { property: "id", op: "exists" }] }).items), ["r1", "r2", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "exists", value: false }] }).items), []);
+});
+
+test("search: rejects non-object options, sort and filter entries with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", "x" as never), /options must be an object/);
+  assert.throws(() => q.search("Record", [] as never), /options must be an object/);
+  assert.throws(() => q.search("Record", { sort: "price" as never }), /sort must be an object/);
+  assert.throws(() => q.search("Record", { sort: [] as never }), /sort must be an object/);
+  assert.throws(() => q.search("Record", { filters: [[] as never] }), /Filter must be an object/);
+});
+
+test("sorting a json property with mixed scalar types ranks numbers, then strings", () => {
+  const { q, s } = build() as any;
+  s.createObject("Record", { id: "m1", meta: "5" });
+  s.createObject("Record", { id: "m2", meta: 10 });
+  s.createObject("Record", { id: "m3", meta: 2 });
+  s.createObject("Record", { id: "m4", meta: "10" });
+  const ids = q.search("Record", { filters: [{ property: "id", op: "prefix", value: "m" }], sort: { property: "meta" } }).items.map((o: any) => o.id);
+  assert.deepEqual(ids, ["m3", "m2", "m4", "m1"]);
+});
+
+test("search: a property named like a prototype member is absent, not inherited, on objects that lack it", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Odd", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("Odd", { id: "a" });
+  s.createObject("Odd", { id: "b", constructor: "x" });
+  const q = new OntologyQuery(r, s);
+  const ids = (filters: never[]) => q.search("Odd", { filters, sort: { property: "id" } }).items.map((o: { id: string }) => o.id);
+  assert.deepEqual(ids([{ property: "constructor", op: "exists" }] as never), ["b"]);
+  assert.deepEqual(ids([{ property: "constructor", op: "exists", value: false }] as never), ["a"]);
+  assert.deepEqual(ids([{ property: "constructor", op: "eq", value: null }] as never), ["a"]);
 });
