@@ -847,3 +847,21 @@ test("a saved time is reloaded as canonical ISO so released reports sort correct
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved owner is trimmed on reload so the owner can still act on the report", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    const { observation } = report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].owner = ` ${observation.owner} `;
+    writeFileSync(file, JSON.stringify(saved));
+    const reloaded = new MilStore(file, clock);
+    assert.equal(reloaded.list()[0].owner, observation.owner);
+    assert.equal(reloaded.release(observation.id, observation.owner).status, "released");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

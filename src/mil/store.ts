@@ -285,7 +285,8 @@ function revive(row: unknown): FieldObservation {
     throw new Error("HRVST MIL data file is damaged");
   }
   if (!SAVED_ID.test(item.id)) throw new Error("HRVST MIL data file is damaged");
-  if (!item.owner.trim() || item.owner.length > 120 || item.owner === "escrow" || item.owner === "platform") {
+  const owner = item.owner.trim();
+  if (!owner || owner.length > 120 || owner === "escrow" || owner === "platform") {
     throw new Error("HRVST MIL data file is damaged");
   }
   if (item.status !== "held" && item.status !== "released") throw new Error("HRVST MIL data file is damaged");
@@ -295,7 +296,7 @@ function revive(row: unknown): FieldObservation {
   const note = refiltered.text;
   return {
     id: item.id,
-    owner: item.owner,
+    owner: item.owner.trim(),
     ...(typeof item.callsign === "string" && CALLSIGN.test(item.callsign) ? { callsign: item.callsign } : {}),
     ...(typeof item.clientRef === "string" && CLIENT_REF.test(item.clientRef) ? { clientRef: item.clientRef } : {}),
     rawClass: item.rawClass as MilClass,
