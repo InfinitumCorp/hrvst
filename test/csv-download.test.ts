@@ -94,3 +94,10 @@ test("csvCell never throws on hostile values (throwing toString/toJSON, proxies,
   assert.equal(csvCell(Object.create(null)), "{}");
   assert.equal(csvCell(-0), "0");
 });
+
+test("toCsv joins cells with commas, ends every line with CRLF, and escapes header cells too", async () => {
+  const { toCsv } = await import("../src/export-csv.ts");
+  assert.equal(toCsv(["a", "b,c"], [[1, "x\"y"], [null, undefined]]), 'a,"b,c"\r\n1,"x""y"\r\n,\r\n');
+  assert.equal(toCsv(["only"], []), "only\r\n");
+  assert.equal(toCsv(["=h"], [["=1+1"]]), "'=h\r\n'=1+1\r\n");
+});
