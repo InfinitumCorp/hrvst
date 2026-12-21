@@ -126,6 +126,12 @@ export class OntologyRegistry {
       if (existing.primaryKey !== def.primaryKey) {
         throw new Error(`ObjectType '${def.name}' v${def.version} cannot change its primary key; register a new object type`);
       }
+      for (const [prop, old] of Object.entries(existing.properties)) {
+        const next = def.properties[prop];
+        if (next && next.type !== old.type) {
+          throw new Error(`ObjectType '${def.name}' v${def.version} cannot change the type of '${prop}' from ${old.type} to ${next.type}`);
+        }
+      }
       for (const a of this.actions.values()) {
         if (a.objectType !== def.name) continue;
         for (const prop of Object.keys(a.edits ?? {})) {

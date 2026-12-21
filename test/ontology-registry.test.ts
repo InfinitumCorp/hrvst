@@ -217,3 +217,13 @@ test("object type upgrades cannot drop properties used by actions or change the 
   r.registerObjectType({ ...harvestJob, version: 2, properties: { ...harvestJob.properties, extra: { type: "string" } } });
   assert.equal(r.getObjectType("HarvestJob")!.version, 2);
 });
+
+test("object type upgrade refuses changing an existing property's type", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Thing", version: 1, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" } } });
+  assert.throws(
+    () => r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "string" } } }),
+    /cannot change the type of 'size' from number to string/,
+  );
+  assert.equal(r.getObjectType("Thing")!.version, 1);
+});
