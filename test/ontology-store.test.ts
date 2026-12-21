@@ -299,3 +299,15 @@ test("revision: bumps on every successful change and never on a refused or no-op
   expectSame("unlink unknown id", () => assert.equal(s.unlink("nope"), false));
   expectSame("bad restore", () => s.restore({ format: "wrong" } as any), /Not an ontology store snapshot/);
 });
+
+test("deprecated object types take no new links, existing links stay", () => {
+  const r = registry();
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Owner", { id: "o1" });
+  s.createObject("Record", { id: "r1" });
+  s.createObject("Record", { id: "r2" });
+  s.link("owns", "o1", "r1");
+  r.deprecateObjectType("Record", "old");
+  assert.throws(() => s.link("owns", "o1", "r2"), /deprecated, no new links/);
+  assert.equal(s.listLinks({ linkType: "owns" }).length, 1);
+});

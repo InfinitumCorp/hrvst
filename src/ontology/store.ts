@@ -189,6 +189,10 @@ export class OntologyStore {
     const lt = this.registry.getLinkType(linkType);
     if (!lt) throw new Error(`Unknown link type '${linkType}'`);
     properties ??= {};
+    for (const t of new Set([lt.sourceType, lt.targetType])) {
+      const d = this.registry.getObjectType(t);
+      if (d?.deprecated) throw new Error(`${linkType}: object type '${t}' is deprecated, no new links`);
+    }
     if (!this.objects.get(lt.sourceType)?.has(sourceId)) throw new Error(`${linkType}: source ${lt.sourceType} '${sourceId}' not found`);
     if (!this.objects.get(lt.targetType)?.has(targetId)) throw new Error(`${linkType}: target ${lt.targetType} '${targetId}' not found`);
     const propErrors = linkPropertyErrors(lt, properties);
