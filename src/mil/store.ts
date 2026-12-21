@@ -173,7 +173,8 @@ export class MilStore {
       ...(callsign ? { callsign } : {}),
       ...(clientRef ? { clientRef } : {}),
       rawClass: asClass(input.rawClass),
-      note: filtered.text,
+      // Tokens such as [email] can be longer than what they replace, so the stored note is cut as a reload cuts it.
+      note: filtered.text.slice(0, NOTE_MAX),
       redactions: filtered.redactions,
       lat: snap(finite(input.lat, "lat", -90, 90)),
       lon: snap(finite(input.lon, "lon", -180, 180)),

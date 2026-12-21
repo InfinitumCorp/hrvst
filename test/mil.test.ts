@@ -989,3 +989,11 @@ test("reports seen at the same instant list newest-created first, whatever the f
   }
   assert.deepEqual(store.released().map((o) => o.id), [...ids].reverse());
 });
+
+test("a stored note never exceeds the report limit even when filter tokens are longer than the text they replace", () => {
+  const store = new MilStore();
+  const note = "a@b.co ".repeat(71).slice(0, 500);
+  const { observation } = store.record({ owner: "cid:ada", rawClass: "person", note, lat: 1, lon: 2 });
+  assert.ok(observation.note.length <= 500);
+  assert.ok(observation.note.startsWith("[email] [email]"));
+});
