@@ -3,14 +3,13 @@ import test from "node:test";
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import type { AddressInfo } from "node:net";
-import { fileURLToPath } from "node:url";
 
 /*
  * NODE_USE_ENV_PROXY is read once at start-up, so the fetch is run in a child Node whose env points
  * HTTP_PROXY / HTTPS_PROXY at a local server that records every request it gets. Through a proxy the
  * proxy resolves the name, so the pinned lookup would never see the private address.
  */
-const searchModule = fileURLToPath(new URL("../src/search/search.mjs", import.meta.url));
+const searchModule = new URL("../src/search/search.mjs", import.meta.url).href;
 
 async function listen(handler: Parameters<typeof createServer>[1]) {
   const server = createServer(handler);
