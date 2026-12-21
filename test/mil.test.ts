@@ -642,3 +642,21 @@ test("a saved field log with two reports sharing one id is refused as damaged", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved field log with two reports sharing one owner and clientRef is refused as damaged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "ref00001" });
+    report(store, { clientRef: "ref00002" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[1].clientRef = saved.observations[0].clientRef;
+    saved.observations[1].owner = saved.observations[0].owner;
+    writeFileSync(file, JSON.stringify(saved));
+    assert.throws(() => new MilStore(file, clock), /damaged/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

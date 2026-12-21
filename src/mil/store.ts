@@ -131,7 +131,11 @@ export class MilStore {
       if (ids.has(obs.id)) throw new Error("HRVST MIL data file is damaged");
       ids.add(obs.id);
       this.observations.push(obs);
-      if (obs.clientRef) this.byRef.set(`${obs.owner}\0${obs.clientRef}`, obs);
+      if (obs.clientRef) {
+        const key = `${obs.owner}\0${obs.clientRef}`;
+        if (this.byRef.has(key)) throw new Error("HRVST MIL data file is damaged");
+        this.byRef.set(key, obs);
+      }
     }
   }
 
