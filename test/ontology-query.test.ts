@@ -206,3 +206,13 @@ test("search: malformed filters are rejected with clear errors", () => {
   bad({ property: "title", op: "bogus", value: "x" }, /Unknown filter operator/);
   bad({ property: "nope", op: "eq", value: "x" }, /has no property/);
 });
+
+test("search: rejects bad sort direction, non-array filters, null filters and prototype property names", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { sort: { property: "price", direction: "up" as never } }), /asc or desc/);
+  assert.throws(() => q.search("Record", { filters: {} as never }), /filters must be an array/);
+  assert.throws(() => q.search("Record", { filters: [null as never] }), /Filter must be an object/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "constructor", op: "exists" }] }), /has no property 'constructor'/);
+  assert.throws(() => q.search("Record", { sort: { property: "toString" } }), /unknown property 'toString'/);
+  assert.throws(() => q.search("Record", { select: ["__proto__"] }), /unknown property '__proto__'/);
+});
