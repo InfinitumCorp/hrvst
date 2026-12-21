@@ -367,3 +367,10 @@ test("aggregate refuses a non-object where filter with a clear error", () => {
     assert.throws(() => s.aggregate("recordCount", { where: bad as any }), /where must be an object/);
   }
 });
+
+test("listObjects refuses a non-object where filter instead of returning everything", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  for (const bad of ["x", 5, []]) {
+    assert.throws(() => s.listObjects("Owner", bad as any), /where must be an object/);
+  }
+});

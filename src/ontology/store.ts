@@ -173,6 +173,7 @@ export class OntologyStore {
   private matching(type: string, where: Record<string, unknown>): ObjectInstance[] {
     const all = Array.from(this.objects.get(type)?.values() ?? []);
     where ??= {};
+    if (typeof where !== 'object' || Array.isArray(where)) throw new Error(`where must be an object`);
     const keys = Object.keys(where);
     return all
       .filter((o) => keys.every((k) => (k === 'id' ? o.id === String(where[k]) : o.properties[k] === where[k])))
