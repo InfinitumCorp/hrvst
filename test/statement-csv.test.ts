@@ -111,3 +111,9 @@ test("statementCsv: a line with an unparseable time is listed without a range bu
   assert.equal(ranged.length, 2);
   assert.equal(ranged[1].split(",")[2], "60");
 });
+
+test("statementCsv: an empty ledger gives just the header, and a line without a payment ref leaves that cell empty", () => {
+  assert.equal(statementCsv([]), "at,credits,balance,reason,paymentRef\r\n");
+  const out = statementCsv([line("2026-01-01T00:00:00.000Z", 5, "earned")]);
+  assert.equal(out.split("\r\n")[1], "2026-01-01T00:00:00.000Z,5,5,earned,");
+});
