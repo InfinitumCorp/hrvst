@@ -287,7 +287,7 @@ function revive(row: unknown): FieldObservation {
     ...(typeof item.callsign === "string" && item.callsign ? { callsign: item.callsign } : {}),
     ...(typeof item.clientRef === "string" && item.clientRef ? { clientRef: item.clientRef } : {}),
     rawClass: item.rawClass as MilClass,
-    note: typeof item.note === "string" ? item.note : "",
+    note: typeof item.note === "string" ? item.note.slice(0, NOTE_MAX) : "",
     redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
     lat: item.lat,
     lon: item.lon,

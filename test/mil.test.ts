@@ -660,3 +660,22 @@ test("a saved field log with two reports sharing one owner and clientRef is refu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved note longer than the report limit reloads truncated to it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "note0001" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].note = "x".repeat(100_000);
+    writeFileSync(file, JSON.stringify(saved));
+    const again = new MilStore(file, clock);
+    again.save();
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(after.observations[0].note.length, 500);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
