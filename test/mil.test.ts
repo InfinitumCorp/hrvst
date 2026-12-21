@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { billingEnabled } from "../src/billing.ts";
 import { milEdition } from "../src/mil/edition.ts";
-import { argusCsv, cotType } from "../src/mil/feed.ts";
+import { argusCsv, argusJsonl, cotType } from "../src/mil/feed.ts";
 import { dispatchMil } from "../src/mil/http.ts";
 import { MilStore } from "../src/mil/store.ts";
 import { createHrvstServer } from "../src/server.ts";
@@ -297,4 +297,23 @@ test("argusCsv keeps a negative longitude numeric, writes booleans, and guards a
     'obs1,HRVST-SOLDIER,2026-12-13T09:00:00.000Z,55.75583,-77.04024,0,0,90,vehicle,0.8,false,true,"\'=HYPERLINK(""http://x""), truck"',
   );
   assert.equal(argusCsv([]), lines[0] + "\r\n");
+});
+
+test("argusJsonl writes one JSON object per line with a trailing newline, and nothing for no rows", () => {
+  const obs = {
+    detection_id: "obs1", sensor: "HRVST-SOLDIER" as const, timestamp: "2026-12-13T09:00:00.000Z",
+    lat: 1, lon: -2, alt_m: 0, velocity_mps: 0, heading_deg: 0, raw_class: "person" as const,
+    confidence: 0.5, spectrum_anomaly: false, is_potential_threat: false, remarks: "line\nbreak \"q\"",
+  };
+  const out = argusJsonl([obs, { ...obs, detection_id: "obs2" }]);
+  assert.equal(out.endsWith("\n"), true);
+  const lines = out.trimEnd().split("\n");
+  assert.equal(lines.length, 2);
+  assert.deepEqual(JSON.parse(lines[0]!), obs);
+  assert.equal(JSON.parse(lines[1]!).detection_id, "obs2");
+  assert.equal(argusJsonl([]), "");
+});
+
+test("cotType maps vehicle to the ground-equipment-vehicle atom", () => {
+  assert.equal(cotType("vehicle"), "a-u-G-E-V");
 });
