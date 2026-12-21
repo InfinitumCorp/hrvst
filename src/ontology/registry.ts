@@ -285,7 +285,7 @@ function checkValues(schema: Record<string, PropertyDefinition>, values: Record<
   for (const [propName, propDef] of Object.entries(schema)) {
     const val = values[propName];
     if (val === undefined || val === null) {
-      if (propDef.required && !options.partial && propDef.defaultValue === undefined) {
+      if (propDef.required && !options?.partial && propDef.defaultValue === undefined) {
         errors.push(`Missing required property '${propName}'`);
       }
       continue;

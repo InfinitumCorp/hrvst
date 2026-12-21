@@ -186,3 +186,11 @@ test("lineage: field-level impact follows column mappings; unmapped edges affect
   assert.deepEqual(g.fieldImpact("source", "unused"), []);
   assert.deepEqual(g.fieldImpact("source", "*").map((r) => r.field), ["text", "origin", "summary", "*"]);
 });
+
+test("validateObject treats null options as omitted", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType(source);
+  const expected = ["Missing required property 'id'"];
+  assert.deepEqual(r.validateObject("Source", { url: "x" }, null as never).errors, expected);
+  assert.deepEqual(r.validateObject("Source", { url: "x" }, null as never), r.validateObject("Source", { url: "x" }));
+});
