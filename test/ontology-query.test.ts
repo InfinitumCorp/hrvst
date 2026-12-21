@@ -245,6 +245,12 @@ test("null options behave like omitted options", () => {
   assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }, null as never), []);
 });
 
+test("null select and linkTypes behave like omitted", () => {
+  const { q } = build();
+  assert.deepEqual(q.search("Record", { select: null as never }), q.search("Record"));
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: null as never }), q.neighbours("Record", "r1"));
+});
+
 test("paging and depth bounds: limit 0, invalid depth, depth clamped to MAX_DEPTH", () => {
   const { q } = build();
   const none = q.search("Record", { limit: 0 });
