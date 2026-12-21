@@ -59,6 +59,7 @@ test("search: typed operators combine with AND", () => {
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists" }] }).items), ["r1", "r2", "r3"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists", value: false }] }).items), ["r4"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "eq", value: "spb" }, { property: "price", op: "exists" }] }).items), ["r3"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists", value: null as any }] }).items), ["r1", "r2", "r3"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "eq", value: "r2" }] }).items), ["r2"]);
 });
 

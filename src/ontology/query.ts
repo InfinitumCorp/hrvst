@@ -164,7 +164,7 @@ export class OntologyQuery {
     }
     // eq/ne on an unparseable instant would compare as NaN: eq matches nothing, ne matches everything.
     if (ptype === 'datetime' && (f.op === 'eq' || f.op === 'ne') && typeof f.value === 'string' && Number.isNaN(Date.parse(f.value))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
-    if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
+    if (f.op === 'exists' && f.value !== undefined && f.value !== null && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }
 
   private matches(o: ObjectInstance, f: Filter, ptype: string): boolean {
