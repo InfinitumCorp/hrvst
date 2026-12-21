@@ -546,3 +546,24 @@ test('parallel edges between the same pair list the node once and fieldImpact me
   assert.deepEqual(r.paths, [['a', 'b'], ['a', 'b']]);
   assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'p' }, { objectId: 'b', field: 'q' }]);
 });
+
+test('audit append with unserialisable input throws and leaves memory and file untouched', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'audit-bad-'));
+  try {
+    const file = join(dir, 'a.jsonl');
+    const log = new AuditLog({ file });
+    log.append(input(1));
+    const before = readFileSync(file, 'utf8');
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    assert.throws(() => log.append({ ...input(2), parameters: circular }));
+    assert.throws(() => log.append({ ...input(3), parameters: { n: 1n } }));
+    assert.equal(log.length, 1);
+    assert.equal(readFileSync(file, 'utf8'), before);
+    log.append(input(4));
+    assert.ok(log.verify().valid);
+    assert.equal(new AuditLog({ file }).length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
