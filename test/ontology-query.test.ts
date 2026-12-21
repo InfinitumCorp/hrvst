@@ -375,3 +375,25 @@ test("paths: maxPaths is clamped to MAX_PATHS and a dense layered graph still te
   assert.ok(found.every((p) => p.length === 5 && p[0].id === "start" && p[4].id === "target"));
   assert.equal(new Set(found.map((p) => p.map((x) => x.id).join(">"))).size, MAX_PATHS);
 });
+
+test("traversal: an empty linkTypes list matches no links; unlink and cascading delete refresh adjacency", () => {
+  const { s, q } = build();
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: [] }), []);
+  assert.deepEqual(q.reachable("Record", "r1", { linkTypes: [], maxDepth: 3 }), []);
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { linkTypes: [] }), []);
+  // r1 -> c1 <- r3 is the only route via collections.
+  assert.equal(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { linkTypes: ["inCollection"] }).length, 1);
+  const link = s.listLinks({ linkType: "inCollection", sourceId: "r3" })[0];
+  assert.equal(s.unlink(link.id), true);
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r3" }, { linkTypes: ["inCollection"] }), []);
+  s.deleteObject("Source", "s1");
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: ["fromSource"] }), []);
+});
+
+test("search: the id pseudo-property supports in, prefix, range and exists filters", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "in", value: ["r2", "r4", "zz"] }] }).items), ["r2", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "gt", value: "r2" }] }).items), ["r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "prefix", value: "r" }, { property: "id", op: "exists" }] }).items), ["r1", "r2", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "exists", value: false }] }).items), []);
+});
