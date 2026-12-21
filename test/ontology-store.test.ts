@@ -434,3 +434,18 @@ test("listObjects does not match inherited prototype members as property values"
   assert.deepEqual(s.listObjects("Record", { toString: Object.prototype.toString }), []);
   assert.equal(s.listObjects("Record", { region: "EU" }).length, 1);
 });
+
+test("metrics: custom expressions named like prototype members have no implementation", () => {
+  const r = registry();
+  for (const expression of ["constructor", "toString", "__proto__"]) {
+    r.registerMetric({ name: `m_${expression}`, version: 1, objectType: "Record", computation: "custom", expression });
+  }
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Record", { id: "r1", region: "EU", price: 1 });
+  for (const expression of ["constructor", "toString", "__proto__"]) {
+    assert.throws(() => s.aggregate(`m_${expression}`), /no implementation/);
+  }
+  s.registerCustomComputation("__proto__", () => 7);
+  assert.equal(s.aggregate("m___proto__")[0].value, 7);
+  assert.equal(({} as any).call, undefined);
+});

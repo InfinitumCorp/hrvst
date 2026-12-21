@@ -83,7 +83,7 @@ export class OntologyStore {
     options ??= {};
     this.registry = registry;
     this.now = options.now ?? (() => new Date());
-    this.custom = { ...(options.customComputations ?? {}) };
+    this.custom = Object.assign(Object.create(null), options.customComputations ?? {});
     this.newId = options.newId ?? (() => randomUUID());
   }
 
