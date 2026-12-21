@@ -7,7 +7,8 @@
  * first use and rebuilt only when the store revision changes, so repeated agent
  * queries over an unchanged store do not rescan every object.
  */
-import type { OntologyRegistry } from './registry.ts';
+import { isDatetimeValue, parseDatetime, type OntologyRegistry } from './registry.ts';
+import { canonicalJson } from './audit.ts';
 import type { OntologyStore } from './store.ts';
 import type { LinkInstance, ObjectInstance } from './types.ts';
 
@@ -81,9 +82,17 @@ function compare(a: unknown, b: unknown): number {
   if (a === undefined || a === null) return 1; // missing values sort last
   if (b === undefined || b === null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  const sa = typeof a === 'string' ? a : JSON.stringify(a);
-  const sb = typeof b === 'string' ? b : JSON.stringify(b);
+  // json values order by content, so key order never changes where an object sorts.
+  const sa = typeof a === 'string' ? a : canonicalJson(a);
+  const sb = typeof b === 'string' ? b : canonicalJson(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
+}
+
+/** Strict equality, except json objects/arrays compare structurally (key order is irrelevant). */
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
+  return canonicalJson(a) === canonicalJson(b);
 }
 
 function boundedInt(v: unknown, name: string, min: number, max: number, fallback: number): number {
@@ -160,19 +169,23 @@ export class OntologyQuery {
       const ok = ptype === 'number' ? typeof f.value === 'number' && Number.isFinite(f.value) : (ptype === 'string' || ptype === 'datetime') && typeof f.value === 'string';
       if (!ok) throw new Error(`Filter '${f.property}' ${f.op}: value does not suit a ${ptype} property`);
     }
+    if (ptype === 'datetime' && ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in'].includes(f.op)) {
+      const vals = f.op === 'in' ? (f.value as unknown[]) : [f.value];
+      if (vals.some((x) => (typeof x === 'string' ? !isDatetimeValue(x) : x !== null && x !== undefined))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
+    }
     if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }
 
   private matches(o: ObjectInstance, f: Filter, ptype: string): boolean {
-    const v = f.property === 'id' ? o.id : o.properties[f.property];
+    const v = f.property === 'id' ? o.id : Object.hasOwn(o.properties, f.property) ? o.properties[f.property] : undefined;
     const present = v !== undefined && v !== null;
     // Datetimes compare as instants, not as text.
-    const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? Date.parse(x) : x);
+    const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? parseDatetime(x) : x);
     switch (f.op) {
       case 'eq':
-        return ptype === 'datetime' && present ? num(v) === num(f.value) : v === f.value;
+        return ptype === 'datetime' && present ? num(v) === num(f.value) : same(v, f.value);
       case 'ne':
-        return ptype === 'datetime' && present ? num(v) !== num(f.value) : v !== f.value;
+        return ptype === 'datetime' && present ? num(v) !== num(f.value) : !same(v, f.value);
       case 'gt':
         return present && compare(num(v), num(f.value)) > 0;
       case 'gte':
@@ -182,7 +195,8 @@ export class OntologyQuery {
       case 'lte':
         return present && compare(num(v), num(f.value)) <= 0;
       case 'in':
-        return (f.value as unknown[]).includes(v);
+        // Datetimes match by instant, like eq.
+        return ptype === 'datetime' && present ? (f.value as unknown[]).some((x) => num(x) === num(v)) : (f.value as unknown[]).some((x) => same(x, v));
       case 'contains':
         return typeof v === 'string' && v.toLowerCase().includes((f.value as string).toLowerCase());
       case 'prefix':
@@ -194,6 +208,7 @@ export class OntologyQuery {
 
   /** Filtered, sorted, paged search over one object type. All filters must match (AND). */
   public search(type: string, options: SearchOptions = {}): SearchResult {
+    options ??= {}; // null means "no options", like undefined
     const def = this.typeOrThrow(type);
     const filters = options.filters ?? [];
     if (!Array.isArray(filters)) throw new Error('filters must be an array');
@@ -201,7 +216,8 @@ export class OntologyQuery {
     if (options.sort && options.sort.property !== 'id' && !Object.hasOwn(def.properties, options.sort.property)) {
       throw new Error(`Cannot sort '${type}' by unknown property '${String(options.sort.property)}'`);
     }
-    if (options.sort?.direction && options.sort.direction !== 'asc' && options.sort.direction !== 'desc') throw new Error('sort direction must be asc or desc');
+    if (options.sort?.direction != null && options.sort.direction !== 'asc' && options.sort.direction !== 'desc') throw new Error('sort direction must be asc or desc');
+    if (options.select !== undefined && !Array.isArray(options.select)) throw new Error('select must be an array of property names');
     for (const p of options.select ?? []) {
       if (p !== 'id' && !Object.hasOwn(def.properties, p)) throw new Error(`Cannot select unknown property '${String(p)}' of '${type}'`);
     }
@@ -211,7 +227,7 @@ export class OntologyQuery {
 
     let candidates = this.objectsByType.get(type) ?? [];
     // Narrow with the equality index when a scalar eq filter is present.
-    const eq = filters.find((f) => f.op === 'eq' && f.property !== 'id' && f.value !== null && typeof f.value !== 'object' && def.properties[f.property].type !== 'datetime');
+    const eq = filters.find((f) => f.op === 'eq' && f.property !== 'id' && f.value !== undefined && f.value !== null && typeof f.value !== 'object' && def.properties[f.property].type !== 'datetime');
     if (eq) {
       const ids = this.eqIndex.get(type)?.get(eq.property)?.get(JSON.stringify(eq.value)) ?? new Set<string>();
       candidates = candidates.filter((o) => ids.has(o.id));
@@ -220,7 +236,15 @@ export class OntologyQuery {
     if (options.sort) {
       const { property, direction } = options.sort;
       const sign = direction === 'desc' ? -1 : 1;
-      const get = (o: ObjectInstance) => (property === 'id' ? o.id : o.properties[property]);
+      const isDate = property !== 'id' && def.properties[property].type === 'datetime';
+      const raw = (o: ObjectInstance) => (property === 'id' ? o.id : Object.hasOwn(o.properties, property) ? o.properties[property] : undefined);
+      // Datetimes sort by instant (as filters compare them), not as text.
+      const get = (o: ObjectInstance) => {
+        const v = raw(o);
+        if (!isDate || typeof v !== 'string') return v;
+        const t = parseDatetime(v);
+        return Number.isNaN(t) ? v : t;
+      };
       rows = [...rows].sort((a, b) => {
         const av = get(a);
         const bv = get(b);
@@ -238,8 +262,10 @@ export class OntologyQuery {
   }
 
   private checkTraverse(options: TraverseOptions): { linkTypes?: Set<string>; direction: Direction } {
+    options ??= {};
     const direction = options.direction ?? 'both';
     if (!['out', 'in', 'both'].includes(direction)) throw new Error('direction must be out, in or both');
+    if (options.linkTypes !== undefined && !Array.isArray(options.linkTypes)) throw new Error('linkTypes must be an array of link type names');
     for (const lt of options.linkTypes ?? []) if (!this.registry.getLinkType(lt)) throw new Error(`Unknown link type '${lt}'`);
     return { linkTypes: options.linkTypes ? new Set(options.linkTypes) : undefined, direction };
   }
@@ -249,10 +275,12 @@ export class OntologyQuery {
     for (const l of this.adjacency.get(key(node.type, node.id)) ?? []) {
       if (linkTypes && !linkTypes.has(l.linkType)) continue;
       const lt = this.registry.getLinkType(l.linkType)!;
-      if (direction !== 'in' && lt.sourceType === node.type && l.sourceId === node.id) {
+      const isSource = lt.sourceType === node.type && l.sourceId === node.id;
+      if (direction !== 'in' && isSource) {
         out.push({ type: lt.targetType, id: l.targetId, linkType: l.linkType, linkId: l.id, direction: 'out' });
       }
-      if (direction !== 'out' && lt.targetType === node.type && l.targetId === node.id) {
+      // A self-link touches the node at both ends: report it once under 'both'.
+      if (direction !== 'out' && lt.targetType === node.type && l.targetId === node.id && !(direction === 'both' && isSource)) {
         out.push({ type: lt.sourceType, id: l.sourceId, linkType: l.linkType, linkId: l.id, direction: 'in' });
       }
     }
@@ -260,6 +288,7 @@ export class OntologyQuery {
   }
 
   private requireObject(type: string, id: string): void {
+    if (typeof type !== 'string' || typeof id !== 'string') throw new Error('Object reference needs a string type and id');
     this.typeOrThrow(type);
     if (!this.store.getObject(type, id)) throw new Error(`${type} '${id}' not found`);
   }
@@ -276,7 +305,7 @@ export class OntologyQuery {
   public reachable(type: string, id: string, options: TraverseOptions = {}): (NodeRef & { depth: number })[] {
     this.requireObject(type, id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 2);
     this.refresh();
     const seen = new Set([key(type, id)]);
     const result: (NodeRef & { depth: number })[] = [];
@@ -302,11 +331,12 @@ export class OntologyQuery {
    * links long, shortest first, capped at maxPaths.
    */
   public paths(from: NodeRef, to: NodeRef, options: PathOptions = {}): PathStep[][] {
+    if (!from || typeof from !== 'object' || !to || typeof to !== 'object') throw new Error('from and to must be { type, id } objects');
     this.requireObject(from.type, from.id);
     this.requireObject(to.type, to.id);
     const { linkTypes, direction } = this.checkTraverse(options);
-    const maxDepth = boundedInt(options.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
-    const maxPaths = boundedInt(options.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
+    const maxDepth = boundedInt(options?.maxDepth, 'maxDepth', 1, MAX_DEPTH, 3);
+    const maxPaths = boundedInt(options?.maxPaths, 'maxPaths', 1, MAX_PATHS, 10);
     this.refresh();
     const target = key(to.type, to.id);
     const found: PathStep[][] = [];

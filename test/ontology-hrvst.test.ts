@@ -146,3 +146,67 @@ test("hrvst ontology: persists and reloads the projection", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("hrvst ontology: an erased capture or packet leaves no dangling links or lineage", () => {
+  const { board, packet, cap, grant } = liveBoard();
+  const trimmed = { ...board, captures: board.captures.filter((c) => c.id !== cap.id), packets: board.packets.filter((p) => p.id !== packet.id) };
+  const o = buildHrvstOntology(trimmed, { now: fixedNow });
+  assert.equal(o.store.getObject("Capture", cap.id), undefined);
+  assert.equal(o.store.getObject("Packet", packet.id), undefined);
+  // The grant survives, but its link to the erased packet and its lineage edge are skipped.
+  assert.ok(o.store.getObject("Grant", grant.id));
+  assert.ok(!o.store.listLinks().some((l) => l.fromId === packet.id || l.toId === packet.id || l.fromId === cap.id || l.toId === cap.id));
+  assert.ok(!o.lineage.listEdges().some((e) => e.upstreamId === node("Packet", packet.id) || e.downstreamId === node("Packet", packet.id)));
+});
+
+test("hrvst ontology: follow-up packets link to their predecessor, never to themselves or a missing packet", () => {
+  const { board, packet, p2 } = liveBoard();
+  const packets = board.packets.map((p) => {
+    if (p.id === p2.id) return { ...p, followsUp: { packetId: packet.id, thread: "t1", status: "open" } } as typeof p;
+    if (p.id === packet.id) return { ...p, followsUp: { packetId: packet.id, thread: "t1", status: "open" } } as typeof p; // self reference
+    return p;
+  });
+  packets.push({ ...p2, id: "pkt-orphan", captureId: "cap-gone", followsUp: { packetId: "pkt-gone", thread: "t2", status: "open" } } as typeof p2);
+  const o = buildHrvstOntology({ ...board, packets }, { now: fixedNow });
+  assert.deepEqual(o.query.neighbours("Packet", p2.id, { linkTypes: ["followsUp"] }).map((n) => n.id), [packet.id]);
+  assert.deepEqual(o.query.neighbours("Packet", packet.id, { linkTypes: ["followsUp"], direction: "out" }), []);
+  assert.deepEqual(o.query.neighbours("Packet", "pkt-orphan", { linkTypes: ["followsUp"] }), []);
+  assert.ok(o.lineage.getEdge(`follow_up:${node("Packet", packet.id)}->${node("Packet", p2.id)}`));
+});
+
+test("hrvst ontology: stats count what was projected, and an empty board projects cleanly", () => {
+  const { board } = liveBoard();
+  const o = buildHrvstOntology(board, { now: fixedNow });
+  assert.equal(o.stats.objects, o.store.countObjects());
+  assert.equal(o.stats.links, o.store.listLinks().length);
+  assert.equal(o.stats.lineageEdges, o.lineage.listEdges().length);
+  const empty = buildHrvstOntology({ ...board, captures: [], packets: [], missions: [], grants: [], ledger: [], signals: [], balances: {} }, { now: fixedNow });
+  assert.deepEqual(empty.stats, { objects: 0, links: 0, lineageEdges: 0 });
+});
+
+test("hrvst ontology: missions, grants and signals for an erased packet keep their objects but get no dangling link or lineage", () => {
+  const { board, packet, grant, mission, signal } = liveBoard();
+  const gone = "pkt-erased";
+  const o = buildHrvstOntology(
+    {
+      ...board,
+      missions: board.missions.map((m) => (m.id === mission.id ? { ...m, packetId: gone } : m)),
+      grants: board.grants.map((g) => (g.id === grant.id ? { ...g, packetId: gone } : g)),
+      signals: board.signals.map((s) => (s.id === signal.id ? { ...s, packetId: gone } : s)),
+    },
+    { now: fixedNow },
+  );
+  assert.ok(o.store.getObject("Mission", mission.id));
+  assert.ok(o.store.getObject("Grant", grant.id));
+  assert.ok(o.store.getObject("Signal", signal.id));
+  for (const [type, id, link] of [["Mission", mission.id, "submittedFor"], ["Grant", grant.id, "licensedAs"], ["Signal", signal.id, "signalled"]] as const) {
+    assert.deepEqual(o.query.neighbours(type, id, { linkTypes: [link] }), [], `${type} has no ${link} link`);
+  }
+  for (const e of o.lineage.listEdges()) {
+    assert.notEqual(e.upstreamId, node("Packet", gone));
+    assert.notEqual(e.downstreamId, node("Packet", gone));
+  }
+  // the grant's licensee link does not depend on the packet
+  assert.ok(o.query.neighbours("Grant", grant.id, { linkTypes: ["licensee"] }).length > 0);
+  assert.ok(o.store.getObject("Packet", packet.id));
+});

@@ -3,8 +3,9 @@
  * policies (deny by default), pre-conditions, dry-run planning, and an audit entry in
  * the hash-chained AuditLog for every committed attempt (applied, denied or rejected).
  */
-import type { OntologyRegistry } from './registry.ts';
+import { parseDatetime, type OntologyRegistry } from './registry.ts';
 import type { OntologyStore } from './store.ts';
+import { canonicalJson } from './audit.ts';
 import type { AuditLog } from './audit.ts';
 import type { ActionTypeDefinition, AuditLogEntry, ObjectInstance, PolicyRule } from './types.ts';
 
@@ -45,9 +46,10 @@ export interface PolicyDecision {
 }
 
 function ruleMatches(rule: PolicyRule, actor: Actor, object: unknown): boolean {
-  if (rule.role !== undefined && !(actor.roles ?? []).includes(rule.role)) return false;
+  // roles must be a real array: String.prototype.includes would match substrings ('superadmin' ⊇ 'admin')
+  if (rule.role !== undefined && !(Array.isArray(actor.roles) && actor.roles.includes(rule.role))) return false;
   if (rule.attribute !== undefined) {
-    const v = (actor.attributes ?? {})[rule.attribute];
+    const v = Object.hasOwn(actor.attributes ?? {}, rule.attribute) ? actor.attributes![rule.attribute] : undefined;
     if (rule.attributeEquals !== undefined ? v !== rule.attributeEquals : !v) return false;
   }
   if (rule.condition) {
@@ -76,8 +78,33 @@ function iso(v: unknown): unknown {
   return v instanceof Date ? v.toISOString() : v;
 }
 
+/** Datetimes are stored in one canonical form, so the same instant written differently is not a change. */
+function normalise(type: { properties: Record<string, { type: string }> }, prop: string, v: unknown): unknown {
+  v = iso(v);
+  if (typeof v === 'string' && Object.hasOwn(type.properties, prop) && type.properties[prop].type === 'datetime') {
+    const t = parseDatetime(v);
+    if (!Number.isNaN(t)) return new Date(t).toISOString();
+  }
+  return v;
+}
+
+/** Request params for the audit trail; params JSON cannot hold (circular, BigInt) are noted, not thrown on, so the attempt is still logged. */
+function auditable(params: unknown): Record<string, any> {
+  try {
+    JSON.stringify(params ?? {});
+    return (params ?? {}) as Record<string, any>;
+  } catch {
+    return { unserialisableParameters: true };
+  }
+}
+
+function ownValue(o: Record<string, any> | undefined, k: string): unknown {
+  return o && Object.hasOwn(o, k) ? o[k] : undefined;
+}
+
 function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  // Key order inside json values is not a change (and must not leak into the audit trail).
+  return a === undefined || b === undefined ? a === b : canonicalJson(a) === canonicalJson(b);
 }
 
 export class ActionExecutor {
@@ -93,6 +120,7 @@ export class ActionExecutor {
 
   /** Works out what the action would do without changing anything or writing the audit log. */
   public plan(actionName: string, actor: Actor, request: ActionRequest = {}): ActionResult {
+    if (request === null || typeof request !== 'object') request = {};
     const def = this.registry.getAction(actionName);
     const kind = def?.kind ?? 'update';
     const base: ActionResult = {
@@ -146,7 +174,7 @@ export class ActionExecutor {
       after = {};
       for (const [k, v] of Object.entries(patch)) if (v !== null) after[k] = v;
       for (const [k, p] of Object.entries(type.properties)) {
-        if (after[k] === undefined && p.defaultValue !== undefined) after[k] = iso(structuredClone(p.defaultValue));
+        if (!Object.hasOwn(after, k) && p.defaultValue !== undefined) after[k] = normalise(type, k, structuredClone(p.defaultValue));
       }
       base.objectId = after[type.primaryKey] === undefined ? '' : String(after[type.primaryKey]);
       // For create, row-level conditions see the object to be created.
@@ -157,7 +185,7 @@ export class ActionExecutor {
     const changed =
       kind === 'delete'
         ? Object.keys(existing!.properties)
-        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(existing?.properties[k], after![k]));
+        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(ownValue(existing?.properties, k), ownValue(after, k)));
     changed.sort();
     if (decision.columns) {
       if (kind === 'delete') return fail('denied', ['column-restricted policy cannot delete objects']);
@@ -192,21 +220,21 @@ export class ActionExecutor {
     const out: Record<string, unknown> = {};
     for (const [prop, src] of Object.entries(def.edits ?? {})) {
       if ('param' in src) {
-        const v = params[src.param];
-        if (v !== undefined) out[prop] = iso(v);
+        const v = (Object.hasOwn(params, src.param) ? params[src.param] : undefined);
+        if (v !== undefined) out[prop] = normalise(type, prop, v);
       } else {
-        out[prop] = src.value;
+        out[prop] = normalise(type, prop, src.value);
       }
     }
     if (def.apply) {
       const computed = def.apply(object ? structuredClone(object) : null, structuredClone(params));
       if (!computed || typeof computed !== 'object' || Array.isArray(computed)) throw new Error(`Action '${def.name}': apply must return an object`);
       for (const [k, v] of Object.entries(computed)) {
-        if (!type.properties[k]) throw new Error(`Action '${def.name}': apply set unknown property '${k}'`);
+        if (!Object.hasOwn(type.properties, k)) throw new Error(`Action '${def.name}': apply set unknown property '${k}'`);
         if ((def.kind ?? 'update') === 'update' && k === type.primaryKey && String(v) !== String(object?.[k])) {
           throw new Error(`Action '${def.name}': cannot change primary key '${k}'`);
         }
-        if (v !== undefined) out[k] = iso(v);
+        if (v !== undefined) out[k] = normalise(type, k, v);
       }
     }
     return out;
@@ -217,6 +245,8 @@ export class ActionExecutor {
    * logged. Otherwise the attempt is written to the audit log whatever the outcome.
    */
   public execute(actionName: string, actor: Actor, request: ActionRequest = {}, options: { dryRun?: boolean } = {}): ActionResult {
+    if (request === null || typeof request !== 'object') request = {};
+    if (options === null || typeof options !== 'object') options = {};
     const planned = this.plan(actionName, actor, request);
     if (options.dryRun) return planned;
     const result: ActionResult = { ...planned, dryRun: false };
@@ -245,7 +275,7 @@ export class ActionExecutor {
       actionName,
       objectType: result.objectType,
       objectId: result.objectId,
-      parameters: (request.params ?? {}) as Record<string, any>,
+      parameters: auditable(request.params),
       outcome: result.status === 'applied' ? 'applied' : result.status === 'denied' ? 'denied' : 'rejected',
       ...(result.ok ? { changes: { before: result.before ?? undefined, after: result.after ?? undefined } } : { reason: result.errors.join('; ') }),
     });

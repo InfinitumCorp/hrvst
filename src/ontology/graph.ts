@@ -1,4 +1,5 @@
 import type { LineageEdge } from './types.ts';
+import { isDatetimeValue } from './registry.ts';
 
 /** A field reached by field-level impact analysis; field '*' means the whole object. */
 export interface FieldRef {
@@ -17,54 +18,64 @@ export class LineageGraph {
   private edges = new Map<string, LineageEdge>();
 
   public addEdge(edge: LineageEdge): void {
-    if (!edge || !edge.id || !edge.upstreamId || !edge.downstreamId) {
+    const ok = (v: unknown) => typeof v === 'string' && v !== '';
+    if (!edge || !ok(edge.id) || !ok(edge.upstreamId) || !ok(edge.downstreamId)) {
       throw new Error(`Invalid lineage edge: missing id, upstreamId, or downstreamId`);
     }
-    if (!edge.upstreamType || !edge.downstreamType || !edge.transformation) {
+    if (!ok(edge.upstreamType) || !ok(edge.downstreamType) || !ok(edge.transformation)) {
       throw new Error(`Invalid lineage edge '${edge.id}': missing upstreamType, downstreamType, or transformation`);
     }
     if (edge.upstreamId === edge.downstreamId) {
       throw new Error(`Invalid lineage edge '${edge.id}': an object cannot be its own upstream`);
     }
-    if (typeof edge.timestamp !== 'string' || Number.isNaN(Date.parse(edge.timestamp))) {
+    if (typeof edge.timestamp !== 'string' || !isDatetimeValue(edge.timestamp)) {
       throw new Error(`Invalid lineage edge '${edge.id}': timestamp must be an ISO date`);
     }
     if (this.edges.has(edge.id)) {
       // Lineage is an audit trail: an edge, once recorded, is not rewritten.
       throw new Error(`Lineage edge '${edge.id}' already exists`);
     }
+    if (edge.fieldLevel != null && !Array.isArray(edge.fieldLevel)) {
+      throw new Error(`Invalid lineage edge '${edge.id}': fieldLevel must be an array`);
+    }
     for (const f of edge.fieldLevel ?? []) {
-      if (!f || !f.upstreamField || !f.downstreamField) {
+      if (!f || !ok(f.upstreamField) || !ok(f.downstreamField)) {
         throw new Error(`Invalid lineage edge '${edge.id}': field mappings need upstreamField and downstreamField`);
       }
     }
-    this.edges.set(edge.id, { ...edge, fieldLevel: edge.fieldLevel?.map((f) => ({ ...f })) });
+    this.edges.set(edge.id, structuredClone({ ...edge, fieldLevel: edge.fieldLevel?.map((f) => ({ ...f })) }));
   }
 
   public getEdge(id: string): LineageEdge | undefined {
-    return this.edges.get(id);
+    const e = this.edges.get(id);
+    return e ? structuredClone(e) : undefined;
   }
 
   public listEdges(): LineageEdge[] {
-    return Array.from(this.edges.values());
+    return Array.from(this.edges.values(), (e) => structuredClone(e));
+  }
+
+  /** Internal, uncloned view for traversals (callers must not mutate or leak the edges). */
+  private rawDownstream(objectId: string): LineageEdge[] {
+    return Array.from(this.edges.values()).filter((e) => e.upstreamId === objectId);
   }
 
   public getUpstream(objectId: string): LineageEdge[] {
-    return this.listEdges().filter((e) => e.downstreamId === objectId);
+    return Array.from(this.edges.values()).filter((e) => e.downstreamId === objectId).map((e) => structuredClone(e));
   }
 
   public getDownstream(objectId: string): LineageEdge[] {
-    return this.listEdges().filter((e) => e.upstreamId === objectId);
+    return Array.from(this.edges.values()).filter((e) => e.upstreamId === objectId).map((e) => structuredClone(e));
   }
 
   /** Everything downstream of objectId (transitively). Terminates on cycles. */
   public impactAnalysis(objectId: string): ImpactResult {
-    return this.walk(objectId, (id) => this.getDownstream(id).map((e) => e.downstreamId));
+    return this.walk(objectId, (id) => this.rawDownstream(id).map((e) => e.downstreamId));
   }
 
   /** Everything objectId was derived from (transitively): the provenance trail. */
   public provenance(objectId: string): ImpactResult {
-    return this.walk(objectId, (id) => this.getUpstream(id).map((e) => e.upstreamId));
+    return this.walk(objectId, (id) => Array.from(this.edges.values()).filter((e) => e.downstreamId === id).map((e) => e.upstreamId));
   }
 
   private walk(start: string, next: (id: string) => string[]): ImpactResult {
@@ -100,7 +111,7 @@ export class LineageGraph {
     const queue: FieldRef[] = [{ objectId, field }];
     while (queue.length > 0) {
       const cur = queue.shift()!;
-      for (const edge of this.getDownstream(cur.objectId)) {
+      for (const edge of this.rawDownstream(cur.objectId)) {
         const targets: string[] = !edge.fieldLevel || edge.fieldLevel.length === 0
           ? ['*']
           : edge.fieldLevel.filter((m) => cur.field === '*' || m.upstreamField === cur.field).map((m) => m.downstreamField);

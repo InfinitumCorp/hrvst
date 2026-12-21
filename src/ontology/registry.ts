@@ -14,8 +14,27 @@ const CARDINALITIES = new Set(['one-to-one', 'one-to-many', 'many-to-one', 'many
 const COMPUTATIONS = new Set(['sum', 'avg', 'count', 'min', 'max', 'custom']);
 /** Names are identifiers so they can be used in routes, tool names and persisted keys. */
 const NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+/** Parses an ISO datetime; a string with no zone designator is read as UTC, never the host's local time. */
+export function parseDatetime(v: string): number {
+  return Date.parse(/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(v) ? v + 'Z' : v);
+}
+
 /** ISO 8601 date or date-time (the form JSON persistence writes). */
 const ISO_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/** True for a valid Date or a strict ISO 8601 string (same rule as object datetime properties). */
+export function isDatetimeValue(v: unknown): boolean {
+  if (v instanceof Date) return !Number.isNaN(v.getTime());
+  if (typeof v !== 'string' || !ISO_RE.test(v) || Number.isNaN(parseDatetime(v))) return false;
+  // Date.parse rolls impossible days (2026-02-31) forward; reject them instead of silently shifting the date.
+  const [y, m, d] = v.slice(0, 10).split('-').map(Number);
+  // Date.UTC maps years 0-99 to 1900-1999 (so 0000-02-29 would look invalid); set the full year explicitly.
+  const lastDay = new Date(0);
+  lastDay.setUTCFullYear(y, m, 0);
+  if (d < 1 || d > lastDay.getUTCDate()) return false;
+  // Likewise T24:00 rolls to the next day.
+  return !v.startsWith('T24', 10);
+}
 
 export interface ValidateOptions {
   /** Allow a partial write: missing required properties are not reported (for updates). */
@@ -61,11 +80,13 @@ function valueError(name: string, def: PropertyDefinition, val: unknown): string
       return typeof val === 'boolean' ? undefined : `property '${name}' must be boolean, got ${typeof val}`;
     case 'datetime':
       if (val instanceof Date) return Number.isNaN(val.getTime()) ? `property '${name}' is an invalid date` : undefined;
-      if (typeof val === 'string' && ISO_RE.test(val) && !Number.isNaN(Date.parse(val))) return undefined;
+      if (isDatetimeValue(val)) return undefined;
       return `property '${name}' must be a Date or ISO 8601 string`;
     case 'json':
       try {
-        return JSON.stringify(val) === undefined ? `property '${name}' must be JSON-serialisable` : undefined;
+        if (JSON.stringify(val) === undefined) return `property '${name}' must be JSON-serialisable`;
+        structuredClone(val); // the store clones json values; a function nested inside would throw a raw DataCloneError
+        return undefined;
       } catch {
         return `property '${name}' must be JSON-serialisable`;
       }
@@ -103,7 +124,7 @@ export class OntologyRegistry {
     checkName('ObjectType', def.name);
     checkVersion('ObjectType', def.name, def.version);
     checkProperties(`ObjectType '${def.name}'`, def.properties);
-    const pk = def.properties[def.primaryKey];
+    const pk = ownProp(def.properties, def.primaryKey);
     if (!pk) throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' is not a property`);
     if (pk.type !== 'string' && pk.type !== 'number') {
       throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' must be string or number`);
@@ -112,16 +133,60 @@ export class OntologyRegistry {
       throw new Error(`ObjectType '${def.name}': tags must be non-empty strings`);
     }
     const existing = this.objectTypes.get(def.name);
+    // Copy tags and property definitions so later caller mutation cannot bypass validation.
+    const props = Object.fromEntries(Object.entries(def.properties).map(([k, v]) => [k, { ...v }]));
+    const next: ObjectTypeDefinition = { ...def, properties: { ...props, [def.primaryKey]: { ...pk, required: true } } };
+    if (def.tags) next.tags = [...def.tags];
+    // An upgrade must not quietly revive a deprecated type; only a deliberate new type does that.
+    // Deprecation is only set through deprecateObjectType, so drop any flag the caller supplied.
+    delete next.deprecated;
+    delete next.deprecationReason;
+    if (existing?.deprecated) {
+      next.deprecated = true;
+      next.deprecationReason = existing.deprecationReason;
+    }
     const upgrade = this.bump('objectType', 'ObjectType', def.name, def.version, existing);
     if (existing) {
+      // Stored objects are keyed by the primary key, so an upgrade cannot move or retype it.
+      if (existing.primaryKey !== def.primaryKey) {
+        throw new Error(`ObjectType '${def.name}' v${def.version} cannot change its primary key from '${existing.primaryKey}' to '${def.primaryKey}'`);
+      }
+      if (existing.properties[existing.primaryKey]?.type !== pk.type) {
+        throw new Error(`ObjectType '${def.name}' v${def.version} cannot change the type of primary key '${def.primaryKey}'`);
+      }
       // A new version may add properties but not drop one that links, metrics or actions still use.
       for (const m of this.metrics.values()) {
-        if (m.objectType === def.name && m.property && !def.properties[m.property]) {
+        if (m.objectType === def.name && m.property && !ownProp(def.properties, m.property)) {
           throw new Error(`ObjectType '${def.name}' v${def.version} drops '${m.property}', used by metric '${m.name}'`);
+        }
+        const np = m.property ? ownProp(def.properties, m.property) : undefined;
+        if (np && m.objectType === def.name && m.computation !== 'count' && m.computation !== 'custom' && np.type !== 'number') {
+          throw new Error(`ObjectType '${def.name}' v${def.version} makes '${m.property}' ${np.type}, but metric '${m.name}' needs a number`);
+        }
+      }
+      for (const act of this.actions.values()) {
+        if (act.objectType !== def.name) continue;
+        const used = [...Object.keys(act.edits ?? {}), ...(act.policies ?? []).flatMap((p) => p.columns ?? [])];
+        const dropped = used.find((u) => !ownProp(def.properties, u));
+        if (dropped) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${dropped}', used by action '${act.name}'`);
+        for (const [prop, src] of Object.entries(act.edits ?? {})) {
+          const par = 'param' in src && act.parameters && Object.hasOwn(act.parameters, src.param) ? act.parameters[src.param] : undefined;
+          if (par && par.type !== def.properties[prop].type) {
+            throw new Error(`ObjectType '${def.name}' v${def.version} makes '${prop}' ${def.properties[prop].type}, but action '${act.name}' sets it from ${par.type} parameter '${src.param}'`);
+          }
+        }
+        if ((act.kind ?? 'update') === 'update' && Object.hasOwn(act.edits ?? {}, def.primaryKey)) {
+          throw new Error(`ObjectType '${def.name}' v${def.version} makes '${def.primaryKey}' the primary key, but action '${act.name}' edits it`);
+        }
+        // Anything else the action no longer satisfies (fixed values, required props, create keys).
+        try {
+          checkActionShape(act, next);
+        } catch (e) {
+          throw new Error(`ObjectType '${def.name}' v${def.version} breaks action '${act.name}': ${(e as Error).message}`);
         }
       }
     }
-    this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
+    this.objectTypes.set(def.name, next);
     this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -129,7 +194,10 @@ export class OntologyRegistry {
   public deprecateObjectType(name: string, reason: string): void {
     const def = this.objectTypes.get(name);
     if (!def) throw new Error(`Unknown object type '${name}'`);
-    this.objectTypes.set(name, { ...def, deprecated: true, deprecationReason: reason });
+    if (typeof reason !== 'string' || !reason.trim()) throw new Error(`Deprecating object type '${name}' needs a reason`);
+    // Deprecating twice must not overwrite the original reason or duplicate the history entry.
+    if (def.deprecated) return;
+    this.objectTypes.set(name, { ...def, deprecated: true, deprecationReason: reason.trim() });
     this.record('objectType', name, def.version, 'deprecated');
   }
 
@@ -168,7 +236,10 @@ export class OntologyRegistry {
       throw new Error(`LinkType '${def.name}' cannot change its source or target type; register a new link type`);
     }
     const upgrade = this.bump('linkType', 'LinkType', def.name, def.version, existing);
-    this.linkTypes.set(def.name, { ...def });
+    const stored: LinkTypeDefinition = { ...def };
+    // Copy property definitions so later caller mutation cannot bypass validation.
+    if (def.properties) stored.properties = copyDefs(def.properties);
+    this.linkTypes.set(def.name, stored);
     this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -199,13 +270,16 @@ export class OntologyRegistry {
     }
     const type = this.liveType(`Metric '${def.name}'`, def.objectType);
     if (def.computation === 'custom') {
-      if (!def.expression) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
+      if (typeof def.expression !== 'string' || !def.expression.trim()) throw new Error(`Metric '${def.name}': a custom metric needs an expression`);
+      if (def.property !== undefined && !ownProp(type.properties, def.property)) {
+        throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
+      }
     } else if (def.computation !== 'count') {
       if (!def.property) throw new Error(`Metric '${def.name}': ${def.computation} needs a property`);
-      const prop = type.properties[def.property];
+      const prop = ownProp(type.properties, def.property);
       if (!prop) throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       if (prop.type !== 'number') throw new Error(`Metric '${def.name}': ${def.computation} needs a number property, '${def.property}' is ${prop.type}`);
-    } else if (def.property && !type.properties[def.property]) {
+    } else if (def.property !== undefined && !ownProp(type.properties, def.property)) {
       throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
     }
     // One canonical computation per metric name: changing it needs a version bump.
@@ -235,7 +309,10 @@ export class OntologyRegistry {
     checkProperties(`Action '${def.name}'`, def.parameters ?? {});
     checkActionShape(def, target);
     const upgrade = this.bump('action', 'Action', def.name, def.version, this.actions.get(def.name));
-    this.actions.set(def.name, { ...def, parameters: { ...(def.parameters ?? {}) } });
+    const stored: ActionTypeDefinition = { ...def, parameters: copyDefs(def.parameters ?? {}) };
+    // Copy edits so later caller mutation cannot bypass shape checks.
+    if (def.edits) stored.edits = Object.fromEntries(Object.entries(def.edits).map(([k, v]) => [k, { ...v }])) as typeof def.edits;
+    this.actions.set(def.name, stored);
     this.record('action', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -249,7 +326,7 @@ export class OntologyRegistry {
 
   /** Registrations, upgrades and deprecations in order (optionally for one definition). */
   public versionHistory(filter: { kind?: DefinitionKind; name?: string } = {}): VersionRecord[] {
-    return this.history.filter((h) => (!filter.kind || h.kind === filter.kind) && (!filter.name || h.name === filter.name)).map((h) => ({ ...h }));
+    return this.history.filter((h) => (filter.kind === undefined || h.kind === filter.kind) && (filter.name === undefined || h.name === filter.name)).map((h) => ({ ...h }));
   }
 
   /** Validates a write against an object type: types, required fields, and no undeclared properties. */
@@ -275,13 +352,22 @@ export class OntologyRegistry {
   }
 }
 
+/** Own-property lookup, so names like 'constructor' or 'toString' never resolve through the prototype chain. */
+function ownProp(props: Record<string, PropertyDefinition>, key: string): PropertyDefinition | undefined {
+  return Object.hasOwn(props, key) ? props[key] : undefined;
+}
+
+function copyDefs(defs: Record<string, PropertyDefinition>): Record<string, PropertyDefinition> {
+  return Object.fromEntries(Object.entries(defs).map(([k, v]) => [k, { ...v }]));
+}
+
 function checkValues(schema: Record<string, PropertyDefinition>, values: Record<string, any>, options: ValidateOptions): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
   for (const key of Object.keys(values)) {
     if (!Object.hasOwn(schema, key)) errors.push(`Unknown property '${key}'`);
   }
   for (const [propName, propDef] of Object.entries(schema)) {
-    const val = values[propName];
+    const val = Object.hasOwn(values, propName) ? values[propName] : undefined;
     if (val === undefined || val === null) {
       if (propDef.required && !options.partial && propDef.defaultValue === undefined) {
         errors.push(`Missing required property '${propName}'`);
@@ -306,12 +392,12 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     if (!def.edits || typeof def.edits !== 'object' || Array.isArray(def.edits)) throw new Error(`${label}: edits must be an object`);
     if (kind === 'delete' && Object.keys(def.edits).length) throw new Error(`${label}: a delete action cannot edit properties`);
     for (const [prop, src] of Object.entries(def.edits)) {
-      const pdef = target.properties[prop];
+      const pdef = ownProp(target.properties, prop);
       if (!pdef) throw new Error(`${label}: edits unknown property '${prop}' of '${target.name}'`);
       if (kind === 'update' && prop === target.primaryKey) throw new Error(`${label}: cannot edit primary key '${prop}'`);
       if (!src || typeof src !== 'object') throw new Error(`${label}: edit of '${prop}' needs a param or value`);
       if ('param' in src) {
-        const par = params[src.param];
+        const par = ownProp(params, src.param);
         if (!par) throw new Error(`${label}: edit of '${prop}' uses undeclared parameter '${src.param}'`);
         if (par.type !== pdef.type) throw new Error(`${label}: parameter '${src.param}' is ${par.type} but '${prop}' is ${pdef.type}`);
       } else if ('value' in src) {
@@ -327,7 +413,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     }
   }
   if (kind === 'create' && !def.apply) {
-    const pk = def.edits?.[target.primaryKey];
+    const pk = def.edits && Object.hasOwn(def.edits, target.primaryKey) ? def.edits[target.primaryKey] : undefined;
     if (!pk) throw new Error(`${label}: a create action must set primary key '${target.primaryKey}'`);
   }
   if (def.apply !== undefined && typeof def.apply !== 'function') throw new Error(`${label}: apply must be a function`);
@@ -341,7 +427,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     if (rule.condition !== undefined && typeof rule.condition !== 'function') throw new Error(`${label}: policy ${i + 1} condition must be a function`);
     if (rule.attributeEquals !== undefined && !rule.attribute) throw new Error(`${label}: policy ${i + 1} attributeEquals needs an attribute`);
     for (const c of rule.columns ?? []) {
-      if (!target.properties[c]) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
+      if (!ownProp(target.properties, c)) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
     }
   }
 }
