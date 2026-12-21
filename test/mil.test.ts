@@ -807,3 +807,24 @@ test("a saved position is snapped to the report grid when the field log is reloa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved altitude, speed and confidence are rounded to report precision when the field log is reloaded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].altM = 120.456789;
+    saved.observations[0].velocityMps = 12.3456;
+    saved.observations[0].confidence = 0.123456;
+    writeFileSync(file, JSON.stringify(saved));
+    const [obs] = new MilStore(file, clock).list();
+    assert.equal(obs.altM, 120.5);
+    assert.equal(obs.velocityMps, 12.3);
+    assert.equal(obs.confidence, 0.12);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
