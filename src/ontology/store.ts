@@ -187,6 +187,7 @@ export class OntologyStore {
   public link(linkType: string, sourceId: string, targetId: string, properties: Record<string, any> = {}): LinkInstance {
     const lt = this.registry.getLinkType(linkType);
     if (!lt) throw new Error(`Unknown link type '${linkType}'`);
+    properties ??= {};
     if (!this.objects.get(lt.sourceType)?.has(sourceId)) throw new Error(`${linkType}: source ${lt.sourceType} '${sourceId}' not found`);
     if (!this.objects.get(lt.targetType)?.has(targetId)) throw new Error(`${linkType}: target ${lt.targetType} '${targetId}' not found`);
     const propErrors = linkPropertyErrors(lt, properties);

@@ -252,3 +252,9 @@ test("constructors and version history: null options are treated as omitted", ()
   assert.deepEqual(registry.versionHistory(null as any), []);
   assert.ok(new OntologyStore(registry, null as any));
 });
+
+test("link: null properties are treated as omitted", () => {
+  const { s } = seeded();
+  const l = s.link("owns", "o1", "r1", null as any);
+  assert.equal(l.properties, undefined);
+});
