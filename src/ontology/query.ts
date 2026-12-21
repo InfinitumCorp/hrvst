@@ -174,9 +174,9 @@ export class OntologyQuery {
     const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? Date.parse(x) : x);
     switch (f.op) {
       case 'eq':
-        return ptype === 'datetime' && present ? num(v) === num(f.value) : v === f.value;
+        return ptype === 'datetime' && present ? num(v) === num(f.value) : (v ?? null) === (f.value ?? null);
       case 'ne':
-        return ptype === 'datetime' && present ? num(v) !== num(f.value) : v !== f.value;
+        return ptype === 'datetime' && present ? num(v) !== num(f.value) : (v ?? null) !== (f.value ?? null);
       case 'gt':
         return present && compare(num(v), num(f.value)) > 0;
       case 'gte':
@@ -187,7 +187,7 @@ export class OntologyQuery {
         return present && compare(num(v), num(f.value)) <= 0;
       case 'in':
         if (ptype === 'datetime' && present) return (f.value as unknown[]).some((x) => typeof x === 'string' && num(x) === num(v));
-        return (f.value as unknown[]).includes(v);
+        return (f.value as unknown[]).some((x) => (x ?? null) === (v ?? null));
       case 'contains':
         return typeof v === 'string' && v.toLowerCase().includes((f.value as string).toLowerCase());
       case 'prefix':

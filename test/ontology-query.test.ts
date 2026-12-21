@@ -278,3 +278,11 @@ test("null limit, offset, sort, direction and depth bounds behave like omitted",
   assert.deepEqual(q.neighbours("Record", "r1", { direction: null as never }), q.neighbours("Record", "r1"));
   assert.deepEqual(q.reachable("Record", "r1", { maxDepth: null as never }), q.reachable("Record", "r1"));
 });
+
+test("search: null filter values match missing properties consistently across eq, ne and in", () => {
+  const { q } = build();
+  const run = (f: { property: string; op: "eq" | "ne" | "in"; value: unknown }) => ids(q.search("Record", { filters: [f as never] }).items);
+  assert.deepEqual(run({ property: "title", op: "eq", value: null }), ["r4"]);
+  assert.deepEqual(run({ property: "title", op: "ne", value: null }), ["r1", "r2", "r3"]);
+  assert.deepEqual(run({ property: "title", op: "in", value: [null, "Pear box"] }), ["r2", "r4"]);
+});
