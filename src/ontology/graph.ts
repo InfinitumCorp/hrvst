@@ -19,7 +19,9 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\
 /** Date.parse rolls impossible dates (2026-02-31) over into the next month; reject them. */
 function isRealCalendarDate(ts: string): boolean {
   const [y, m, d] = ts.slice(0, 10).split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d));
+  // setUTCFullYear: Date.UTC maps years 0-99 to 1900-1999, which would wrongly reject '0050-01-01'.
+  const dt = new Date(0);
+  dt.setUTCFullYear(y, m - 1, d);
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
 }
 

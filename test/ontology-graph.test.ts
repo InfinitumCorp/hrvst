@@ -163,3 +163,11 @@ test("addEdge: whitespace-only types, transformation and field names are rejecte
   assert.throws(() => g.addEdge(edge("e", "a", "b", [{ upstreamField: " ", downstreamField: "y" }])), /field mappings/);
   assert.equal(g.listEdges().length, 0);
 });
+
+test("addEdge: calendar validation handles leap days and years below 100", () => {
+  const g = new LineageGraph();
+  for (const ok of ["2024-02-29", "0050-01-01"]) g.addEdge({ ...edge(ok, "a", "b"), timestamp: ok });
+  for (const bad of ["2026-02-29", "1900-02-29"]) {
+    assert.throws(() => g.addEdge({ ...edge(bad, "a", "b"), timestamp: bad }), /timestamp must be an ISO date/, bad);
+  }
+});
