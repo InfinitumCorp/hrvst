@@ -151,3 +151,12 @@ test("addEdge: whitespace-only ids are rejected", () => {
   assert.throws(() => g.addEdge(edge(" ", "a", "b")), /must not be blank/);
   assert.equal(g.listEdges().length, 0);
 });
+
+test("addEdge: whitespace-only types, transformation and field names are rejected", () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), upstreamType: " " }), /must not be blank/);
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), downstreamType: "\t" }), /must not be blank/);
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), transformation: "  " }), /must not be blank/);
+  assert.throws(() => g.addEdge(edge("e", "a", "b", [{ upstreamField: " ", downstreamField: "y" }])), /field mappings/);
+  assert.equal(g.listEdges().length, 0);
+});
