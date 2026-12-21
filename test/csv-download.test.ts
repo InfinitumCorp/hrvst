@@ -101,3 +101,9 @@ test("toCsv joins cells with commas, ends every line with CRLF, and escapes head
   assert.equal(toCsv(["only"], []), "only\r\n");
   assert.equal(toCsv(["=h"], [["=1+1"]]), "'=h\r\n'=1+1\r\n");
 });
+
+test("toCsv writes rows as given (a short row stays short) and a cell that is only a quote is escaped", async () => {
+  const { toCsv } = await import("../src/export-csv.ts");
+  assert.equal(toCsv(["a", "b"], [["x"], ['"']]), 'a,b\r\nx\r\n""""\r\n');
+  assert.equal(csvCell(""), "");
+});
