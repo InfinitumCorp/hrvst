@@ -336,3 +336,16 @@ test("ABAC attribute rules ignore inherited prototype members", () => {
   const res = ex.execute("guarded", { id: "u9", roles: ["admin"] }, { objectId: "j1" });
   assert.notEqual(res.status, "denied");
 });
+
+test("edit param sources ignore inherited prototype members of params", () => {
+  const { r, ex, store } = setup() as any;
+  r.registerAction({
+    name: "noteJob", version: 1, objectType: "HarvestJob", kind: "update",
+    parameters: { toString: { type: "string" } },
+    edits: { note: { param: "toString" } },
+    policies: [{ role: "admin" }],
+  });
+  const res = ex.execute("noteJob", { id: "u9", roles: ["admin"] }, { objectId: "j1", params: {} });
+  assert.equal(res.status, "applied");
+  assert.notEqual(typeof store.getObject("HarvestJob", "j1").properties.note, "function");
+});

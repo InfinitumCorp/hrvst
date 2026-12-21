@@ -193,7 +193,7 @@ export class ActionExecutor {
     const out: Record<string, unknown> = {};
     for (const [prop, src] of Object.entries(def.edits ?? {})) {
       if ('param' in src) {
-        const v = params[src.param];
+        const v = Object.hasOwn(params, src.param) ? params[src.param] : undefined;
         if (v !== undefined) out[prop] = iso(v);
       } else {
         out[prop] = src.value;
