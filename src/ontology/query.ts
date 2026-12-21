@@ -162,6 +162,8 @@ export class OntologyQuery {
       // An unparseable instant would compare as NaN and silently match nothing.
       if (ptype === 'datetime' && Number.isNaN(Date.parse(f.value as string))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
     }
+    // eq/ne on an unparseable instant would compare as NaN: eq matches nothing, ne matches everything.
+    if (ptype === 'datetime' && (f.op === 'eq' || f.op === 'ne') && typeof f.value === 'string' && Number.isNaN(Date.parse(f.value))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
     if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }
 
