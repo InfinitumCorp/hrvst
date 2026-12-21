@@ -88,6 +88,16 @@ function normalise(type: { properties: Record<string, { type: string }> }, prop:
   return v;
 }
 
+/** Request params for the audit trail; params JSON cannot hold (circular, BigInt) are noted, not thrown on, so the attempt is still logged. */
+function auditable(params: unknown): Record<string, any> {
+  try {
+    JSON.stringify(params ?? {});
+    return (params ?? {}) as Record<string, any>;
+  } catch {
+    return { unserialisableParameters: true };
+  }
+}
+
 function ownValue(o: Record<string, any> | undefined, k: string): unknown {
   return o && Object.hasOwn(o, k) ? o[k] : undefined;
 }
@@ -265,7 +275,7 @@ export class ActionExecutor {
       actionName,
       objectType: result.objectType,
       objectId: result.objectId,
-      parameters: (request.params ?? {}) as Record<string, any>,
+      parameters: auditable(request.params),
       outcome: result.status === 'applied' ? 'applied' : result.status === 'denied' ? 'denied' : 'rejected',
       ...(result.ok ? { changes: { before: result.before ?? undefined, after: result.after ?? undefined } } : { reason: result.errors.join('; ') }),
     });

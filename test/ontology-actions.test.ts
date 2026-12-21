@@ -564,3 +564,14 @@ test("create over an existing id is denied (not 'already exists') for an unautho
   assert.equal(audit.entries().length, 1); // only the real (denied) attempt was logged
   assert.equal(audit.verify().valid, true);
 });
+
+test("an attempt whose params cannot be serialised is rejected and still audited, not thrown", () => {
+  const { ex, audit } = setup();
+  const circular: any = {};
+  circular.self = circular;
+  const res = ex.execute("cancelJob", { id: "root", roles: ["admin"] }, { objectId: "nope", params: { reason: circular } });
+  assert.equal(res.ok, false);
+  assert.equal(audit.length, 1);
+  assert.deepEqual(audit.entries()[0].parameters, { unserialisableParameters: true });
+  assert.ok(audit.verify().valid);
+});
