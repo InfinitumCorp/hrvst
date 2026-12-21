@@ -277,8 +277,8 @@ function revive(row: unknown): FieldObservation {
   return {
     id: item.id,
     owner: item.owner,
-    ...(item.callsign ? { callsign: item.callsign } : {}),
-    ...(item.clientRef ? { clientRef: item.clientRef } : {}),
+    ...(typeof item.callsign === "string" && item.callsign ? { callsign: item.callsign } : {}),
+    ...(typeof item.clientRef === "string" && item.clientRef ? { clientRef: item.clientRef } : {}),
     rawClass: item.rawClass as MilClass,
     note: typeof item.note === "string" ? item.note : "",
     redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
@@ -293,7 +293,7 @@ function revive(row: unknown): FieldObservation {
     observedAt: validTime(item.observedAt),
     createdAt: validTime(item.createdAt),
     status: item.status,
-    ...(item.releasedAt ? { releasedAt: item.releasedAt } : {}),
+    ...(item.status === "released" ? { releasedAt: validTime(item.releasedAt) } : {}),
   };
 }
 

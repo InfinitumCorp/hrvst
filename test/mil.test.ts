@@ -602,3 +602,26 @@ test("a saved report with out-of-range altitude, speed, heading or confidence re
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a reloaded held report carries no releasedAt, and a released one always has a valid one", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "rel00001" });
+    report(store, { clientRef: "rel00002" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    Object.assign(saved.observations[0], { status: "held", releasedAt: "2020-01-01T00:00:00.000Z", callsign: 42 });
+    Object.assign(saved.observations[1], { status: "released", releasedAt: "garbage" });
+    writeFileSync(file, JSON.stringify(saved));
+    const rows = new MilStore(file, clock).list();
+    const held = rows.find((r) => r.status === "held")!;
+    const rel = rows.find((r) => r.status === "released")!;
+    assert.equal("releasedAt" in held, false);
+    assert.equal("callsign" in held, false);
+    assert.ok(Number.isFinite(Date.parse(rel.releasedAt!)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
