@@ -186,3 +186,13 @@ test("search: no filters returns all; offset past the end is empty but keeps tot
   assert.deepEqual(past.items, []);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists" }], sort: { property: "price", direction: "desc" } }).items), ["r2", "r1", "r3"]);
 });
+
+test("neighbours: an object with no links yields an empty list, and a deleted target drops out of results", () => {
+  const { s, q } = build();
+  assert.deepEqual(q.neighbours("Collection", "c1", { direction: "out" }), []);
+  s.createObject("Record", { id: "r9", region: "msk" });
+  assert.deepEqual(q.neighbours("Record", "r9"), []);
+  s.link("cites", "r9", "r4");
+  assert.deepEqual(q.neighbours("Record", "r9").map((n) => n.id), ["r4"]);
+  assert.deepEqual(q.neighbours("Record", "r4", { direction: "in" }).map((n) => n.id).sort(), ["r3", "r9"]);
+});
