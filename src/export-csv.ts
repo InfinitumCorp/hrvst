@@ -69,7 +69,10 @@ export function usageEventsCsv(events: Array<{ app: string; name: string; at: st
  * buyer spent. `from` and `to` (times in ms, both included) cut the rows shown; the running balance still
  * counts everything before them.
  */
-export function statementCsv(entries: CreditEntry[], { from = -Infinity, to = Infinity } = {}): string {
+export function statementCsv(entries: CreditEntry[], range: { from?: number; to?: number } = {}): string {
+  // A NaN bound (e.g. Date.parse of a bad query value) means "unbounded"; otherwise every comparison fails and the statement is silently empty.
+  const from = typeof range.from === "number" && !Number.isNaN(range.from) ? range.from : -Infinity;
+  const to = typeof range.to === "number" && !Number.isNaN(range.to) ? range.to : Infinity;
   let balance = 0;
   const rows: unknown[][] = [];
   for (const e of entries) {
