@@ -352,3 +352,32 @@ test("milAsset serves only the four field files with their content types, and a 
   assert.match(MIL_PAGE_CSP, /frame-ancestors 'none'/);
   assert.doesNotMatch(MIL_PAGE_CSP, /unsafe-/);
 });
+
+function call(store: MilStore, method: string, tail: string[], opts: { query?: string; body?: Record<string, unknown>; caller?: Parameters<typeof dispatchMil>[1]["caller"] } = {}) {
+  return dispatchMil(store, { method, tail, query: new URLSearchParams(opts.query ?? ""), body: opts.body ?? {}, caller: opts.caller ?? { kind: "service" } });
+}
+
+test("the feed rejects a bad since or limit and an unknown feed or deep path", () => {
+  const store = new MilStore(undefined, clock);
+  report(store);
+  for (const q of ["since=not-a-time", "limit=0", "limit=501", "limit=1.5", "limit=abc"]) {
+    assert.throws(() => call(store, "GET", ["feed", "argus"], { query: q }), (e: any) => e.status === 400, q);
+  }
+  assert.doesNotThrow(() => call(store, "GET", ["feed", "argus"], { query: "limit=500&since=2026-12-01T00:00:00Z" }));
+  assert.throws(() => call(store, "GET", ["feed", "nope"]), (e: any) => e.status === 404);
+  assert.throws(() => call(store, "GET", ["feed", "argus", "x", "y"]), (e: any) => e.status === 404);
+});
+
+test("a report body with a non-numeric, non-boolean or non-text field is refused", () => {
+  const store = new MilStore(undefined, clock);
+  const person = { kind: "person" as const, cid: "cid:ada" };
+  const base = { class: "vehicle", lat: 55.75, lon: -77.04 };
+  const post = (extra: Record<string, unknown>) => call(store, "POST", ["observations"], { caller: person, body: { ...base, ...extra } });
+  assert.throws(() => post({ lat: "north" }), (e: any) => e.status === 400);
+  assert.throws(() => post({ spectrumAnomaly: "yes" }), (e: any) => e.status === 400);
+  assert.throws(() => post({ note: 42 }), (e: any) => e.status === 400);
+  assert.throws(() => post({ owner: "cid:bob" }), (e: any) => e.status === 403);
+  assert.throws(() => call(store, "POST", ["observations"], { body: base }), (e: any) => e.status === 400);
+  const ok = post({ lat: "55.75", owner: "cid:ada" });
+  assert.equal((ok as any).status, 201);
+});
