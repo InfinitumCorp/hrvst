@@ -159,6 +159,8 @@ export class OntologyQuery {
     if (['gt', 'gte', 'lt', 'lte'].includes(f.op)) {
       const ok = ptype === 'number' ? typeof f.value === 'number' && Number.isFinite(f.value) : (ptype === 'string' || ptype === 'datetime') && typeof f.value === 'string';
       if (!ok) throw new Error(`Filter '${f.property}' ${f.op}: value does not suit a ${ptype} property`);
+      // An unparseable instant would compare as NaN and silently match nothing.
+      if (ptype === 'datetime' && Number.isNaN(Date.parse(f.value as string))) throw new Error(`Filter '${f.property}' ${f.op}: value is not a valid datetime`);
     }
     if (f.op === 'exists' && f.value !== undefined && typeof f.value !== 'boolean') throw new Error(`Filter '${f.property}' exists: value must be boolean`);
   }
