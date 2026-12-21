@@ -48,7 +48,8 @@ function normalise(schema: Record<string, PropertyDefinition>, props: Record<str
   const out: Record<string, any> = {};
   for (const [k, v] of Object.entries(props)) {
     if (v === undefined) continue;
-    out[k] = v instanceof Date ? v.toISOString() : v;
+    // Cloned so a caller mutating a nested array/object later cannot rewrite stored state.
+    out[k] = v instanceof Date ? v.toISOString() : structuredClone(v);
   }
   if (fillDefaults) {
     for (const [k, def] of Object.entries(schema)) {

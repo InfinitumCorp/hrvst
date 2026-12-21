@@ -374,3 +374,17 @@ test("listObjects refuses a non-object where filter instead of returning everyth
     assert.throws(() => s.listObjects("Owner", bad as any), /where must be an object/);
   }
 });
+
+test("store copies nested json values so later caller mutation cannot rewrite stored state", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Doc", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  const meta = { tags: ["a"] };
+  s.createObject("Doc", { id: "d1", meta });
+  meta.tags.push("b");
+  assert.deepEqual(s.getObject("Doc", "d1")!.properties.meta, { tags: ["a"] });
+  const patch = { tags: ["x"] };
+  s.updateObject("Doc", "d1", { meta: patch });
+  patch.tags.push("y");
+  assert.deepEqual(s.getObject("Doc", "d1")!.properties.meta, { tags: ["x"] });
+});
