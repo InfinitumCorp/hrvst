@@ -126,3 +126,13 @@ test("append ignores a stray hash key on the input so the chain still verifies",
   assert.equal(second.seq, 2);
   assert.deepEqual(log.verify(), { valid: true });
 });
+
+test("append: re-appending a prior entry cannot smuggle its hash, seq or previousHash into the chain", () => {
+  const log = new AuditLog({ now, newId });
+  const first = log.append(input());
+  const second = log.append({ ...first } as never);
+  assert.equal(second.seq, 2);
+  assert.equal(second.previousHash, first.hash);
+  assert.notEqual(second.hash, first.hash);
+  assert.deepEqual(log.verify(), { valid: true });
+});
