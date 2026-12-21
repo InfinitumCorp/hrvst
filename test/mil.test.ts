@@ -625,3 +625,20 @@ test("a reloaded held report carries no releasedAt, and a released one always ha
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved field log with two reports sharing one id is refused as damaged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "dup00001" });
+    report(store, { clientRef: "dup00002" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[1].id = saved.observations[0].id;
+    writeFileSync(file, JSON.stringify(saved));
+    assert.throws(() => new MilStore(file, clock), /damaged/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
