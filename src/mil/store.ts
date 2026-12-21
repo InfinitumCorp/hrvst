@@ -232,7 +232,9 @@ export class MilStore {
       if (Number.isFinite(after) && Date.parse(obs.observedAt) < after) return false;
       return true;
     });
-    rows.sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : 0));
+    // Newest first. Reports seen at the same instant order by creation time, then id, so a feed page does not depend on file order.
+    const newer = (x: string, y: string) => (x < y ? 1 : x > y ? -1 : 0);
+    rows.sort((a, b) => newer(a.observedAt, b.observedAt) || newer(a.createdAt, b.createdAt) || newer(a.id, b.id));
     // A negative limit would make slice drop rows from the end instead of capping the count.
     return rows.slice(0, Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : MAX_OBSERVATIONS);
   }

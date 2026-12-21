@@ -975,3 +975,17 @@ test("a saved observedAt later than the report's creation reloads capped so it c
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("reports seen at the same instant list newest-created first, whatever the file order", () => {
+  let t = NOW;
+  const store = new MilStore(undefined, () => t);
+  const seen = new Date(NOW - 1000).toISOString();
+  const ids: string[] = [];
+  for (const ref of ["tiebreak-01", "tiebreak-02", "tiebreak-03"]) {
+    t += 1000;
+    const { observation } = report(store, { clientRef: ref, observedAt: seen });
+    store.release(observation.id);
+    ids.push(observation.id);
+  }
+  assert.deepEqual(store.released().map((o) => o.id), [...ids].reverse());
+});
