@@ -286,3 +286,9 @@ test("search: null filter values match missing properties consistently across eq
   assert.deepEqual(run({ property: "title", op: "ne", value: null }), ["r1", "r2", "r3"]);
   assert.deepEqual(run({ property: "title", op: "in", value: [null, "Pear box"] }), ["r2", "r4"]);
 });
+
+test("search: in on a datetime property tolerates unparseable list entries (they simply never match)", () => {
+  const { q } = build();
+  assert.deepEqual(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["nope"] }] }).items, []);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [123, "nope", "2026-12-05T00:00:00Z"] }] }).items), ["r2"]);
+});
