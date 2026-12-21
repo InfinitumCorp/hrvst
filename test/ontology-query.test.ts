@@ -340,3 +340,12 @@ test("search: equal sort keys tie-break by id in both directions; prefix is case
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "gt", value: "msk" }] }).items), ["r3", "r4"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "lte", value: "msk" }] }).items), ["r1", "r2"]);
 });
+
+test("select: empty list keeps only the primary key; total ignores paging; sorting by id works", () => {
+  const { q } = build();
+  const res = q.search("Record", { select: [], limit: 2, offset: 1 });
+  assert.equal(res.total, 4);
+  assert.deepEqual(res.items.map((o) => o.properties), [{ id: "r2" }, { id: "r3" }]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "id", direction: "desc" } }).items), ["r4", "r3", "r2", "r1"]);
+  assert.equal(q.search("Record", { filters: [{ property: "region", op: "eq", value: "msk" }], limit: 0 }).total, 2);
+});
