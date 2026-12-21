@@ -404,3 +404,10 @@ test("store copies nested json link properties on write and on read", () => {
   (s.listLinks()[0].properties!.ctx as any).via.push("w");
   assert.deepEqual(s.snapshot().links[0].properties, { ctx: { via: ["x"] } });
 });
+
+test("metrics: group-by orders numeric groups numerically, not as text", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  for (const [id, price] of [["a", 10], ["b", 2], ["c", -5], ["d", 2]] as const) s.createObject("Record", { id, price });
+  s.createObject("Record", { id: "e" });
+  assert.deepEqual(s.aggregate("recordCount", { groupBy: "price" }).map((r) => [r.group, r.count]), [[-5, 1], [2, 2], [10, 1], [null, 1]]);
+});

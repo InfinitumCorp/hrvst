@@ -279,7 +279,11 @@ export class OntologyStore {
       groups.get(key)!.items.push(o);
     }
     return Array.from(groups.entries())
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .sort(([ka, a], [kb, b]) => {
+        // Numbers compare numerically (not as "10" < "2"); a property has one type, so only null can mix in.
+        if (typeof a.group === 'number' && typeof b.group === 'number') return a.group - b.group;
+        return ka < kb ? -1 : ka > kb ? 1 : 0;
+      })
       .map(([, { group, items }]) => ({ group, value: this.compute(metric, items), count: items.length }));
   }
 
