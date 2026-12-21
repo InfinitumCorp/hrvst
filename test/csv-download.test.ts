@@ -83,3 +83,14 @@ test("usageEventsCsv does not throw on props JSON.stringify cannot handle", asyn
   assert.equal(out.split("\r\n")[2], "a,n,t,");
   assert.equal(out.split("\r\n")[3], 'a,n,t,"""x"""');
 });
+
+test("csvCell never throws on hostile values (throwing toString/toJSON, proxies, null-prototype objects)", () => {
+  const nullProto = Object.create(null) as Record<string, unknown>;
+  nullProto.a = 1;
+  assert.equal(csvCell(nullProto), '"{""a"":1}"');
+  assert.equal(csvCell({ toString() { throw new Error("x"); } }), "{}");
+  assert.equal(csvCell({ toJSON() { throw new Error("x"); } }), "");
+  assert.equal(csvCell(new Proxy({}, { get() { throw new Error("p"); } })), "");
+  assert.equal(csvCell(Object.create(null)), "{}");
+  assert.equal(csvCell(-0), "0");
+});
