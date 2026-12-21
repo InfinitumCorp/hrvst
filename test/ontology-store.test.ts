@@ -388,3 +388,19 @@ test("store copies nested json values so later caller mutation cannot rewrite st
   patch.tags.push("y");
   assert.deepEqual(s.getObject("Doc", "d1")!.properties.meta, { tags: ["x"] });
 });
+
+test("store copies nested json link properties on write and on read", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "A", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.registerLinkType({ name: "rel", version: 1, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { ctx: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("A", { id: "a1" });
+  s.createObject("A", { id: "a2" });
+  const ctx = { via: ["x"] };
+  const l = s.link("rel", "a1", "a2", { ctx });
+  ctx.via.push("y");
+  (l.properties!.ctx as any).via.push("z");
+  assert.deepEqual(s.listLinks()[0].properties, { ctx: { via: ["x"] } });
+  (s.listLinks()[0].properties!.ctx as any).via.push("w");
+  assert.deepEqual(s.snapshot().links[0].properties, { ctx: { via: ["x"] } });
+});
