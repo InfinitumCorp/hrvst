@@ -171,3 +171,13 @@ test("addEdge: calendar validation handles leap days and years below 100", () =>
     assert.throws(() => g.addEdge({ ...edge(bad, "a", "b"), timestamp: bad }), /timestamp must be an ISO date/, bad);
   }
 });
+
+test("addEdge: out-of-range time-of-day and zone offsets are rejected, valid offsets accepted", () => {
+  const g = new LineageGraph();
+  const good = ["2026-01-01T10:00+05:30", "2026-01-01T23:59:59.999Z", "2026-01-01T10:00:00-08:00"];
+  good.forEach((ts, i) => g.addEdge({ ...edge(`ok${i}`, "a", "b"), timestamp: ts }));
+  for (const bad of ["2026-01-01T25:00:00Z", "2026-01-01T10:60:00Z", "2026-01-01T10:00+24:00", "2026-01-01T10:00+05:99", "2026-01-01T24:00:01Z"]) {
+    assert.throws(() => g.addEdge({ ...edge(bad, "a", "b"), timestamp: bad }), /timestamp must be an ISO date/, bad);
+  }
+  assert.equal(g.listEdges().length, good.length);
+});
