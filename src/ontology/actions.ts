@@ -47,7 +47,7 @@ export interface PolicyDecision {
 function ruleMatches(rule: PolicyRule, actor: Actor, object: unknown): boolean {
   if (rule.role !== undefined && !(actor.roles ?? []).includes(rule.role)) return false;
   if (rule.attribute !== undefined) {
-    const v = (actor.attributes ?? {})[rule.attribute];
+    const v = Object.hasOwn(actor.attributes ?? {}, rule.attribute) ? actor.attributes![rule.attribute] : undefined;
     if (rule.attributeEquals !== undefined ? v !== rule.attributeEquals : !v) return false;
   }
   if (rule.condition) {

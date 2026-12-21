@@ -364,7 +364,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
       if (kind === 'update' && prop === target.primaryKey) throw new Error(`${label}: cannot edit primary key '${prop}'`);
       if (!src || typeof src !== 'object') throw new Error(`${label}: edit of '${prop}' needs a param or value`);
       if ('param' in src) {
-        const par = params[src.param];
+        const par = Object.hasOwn(params, src.param) ? params[src.param] : undefined;
         if (!par) throw new Error(`${label}: edit of '${prop}' uses undeclared parameter '${src.param}'`);
         if (par.type !== pdef.type) throw new Error(`${label}: parameter '${src.param}' is ${par.type} but '${prop}' is ${pdef.type}`);
       } else if ('value' in src) {

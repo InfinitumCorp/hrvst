@@ -78,6 +78,7 @@ test("registerAction validates kind, edits, policies and create primary key", ()
   assert.throws(() => r.registerAction({ ...base, name: "a1", kind: "move" as any }), /unknown kind/);
   assert.throws(() => r.registerAction({ ...base, name: "a2", edits: { nope: { value: 1 } } }), /unknown property 'nope'/);
   assert.throws(() => r.registerAction({ ...base, name: "a3", edits: { note: { param: "missing" } } }), /undeclared parameter/);
+  assert.throws(() => r.registerAction({ ...base, name: "a3b", edits: { note: { param: "constructor" } } }), /undeclared parameter/);
   assert.throws(() => r.registerAction({ ...base, name: "a4", edits: { note: { param: "n" } } }), /is number but 'note' is string/);
   assert.throws(() => r.registerAction({ ...base, name: "a5", edits: { id: { value: "x" } } }), /primary key/);
   assert.throws(() => r.registerAction({ ...base, name: "a6", edits: { owner: { value: null } } }), /required property 'owner'/);
@@ -143,6 +144,7 @@ test("policy denials: role, row level, ABAC deny, deny-by-default; all audited",
   const sus = ex.execute("cancelJob", { id: "root", roles: ["admin"], attributes: { suspended: true } }, { objectId: "j1", params: { reason: "x" } });
   assert.equal(sus.status, "denied");
   assert.deepEqual(sus.errors, ["account suspended"]);
+  // An inherited prototype member must not satisfy an ABAC attribute rule.
   assert.equal(ex.execute("noPolicy", admin, { objectId: "j1" }).status, "denied");
   assert.equal(ex.execute("cancelJob", { id: "" } as any, { objectId: "j1", params: { reason: "x" } }).status, "denied");
   assert.equal(store.getObject("HarvestJob", "j1")!.properties.status, "queued");
@@ -322,4 +324,15 @@ test("create fills defaults for properties named like Object.prototype members",
   assert.equal(res.status, "applied");
   assert.equal(Object.hasOwn(store.getObject("Odd", "o1")!.properties, "toString"), true);
   assert.equal(store.getObject("Odd", "o1")!.properties.toString, "dflt");
+});
+
+test("ABAC attribute rules ignore inherited prototype members", () => {
+  const { r, ex } = setup();
+  r.registerAction({
+    name: "guarded", version: 1, objectType: "HarvestJob", kind: "update", parameters: {},
+    edits: { status: { value: "queued" } },
+    policies: [{ role: "admin" }, { attribute: "constructor", allowed: false, description: "blocked" }],
+  } as any);
+  const res = ex.execute("guarded", { id: "u9", roles: ["admin"] }, { objectId: "j1" });
+  assert.notEqual(res.status, "denied");
 });
