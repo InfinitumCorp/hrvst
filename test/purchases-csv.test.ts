@@ -133,3 +133,15 @@ test("a fact column named like an Object.prototype member is empty, not that mem
   assert.match(lines[1]!, /,,yes$/);
   assert.match(lines[2]!, /,1,$/);
 });
+
+test("an own fact named __proto__ becomes its own column, and an object-valued fact is written as JSON", () => {
+  const facts = JSON.parse('{"__proto__":"p","box":{"a":1,"b":"x,y"}}');
+  const d = {
+    grant: { id: "g", packetId: "p1", issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id: "p1", placeLabel: "x", severity: 1, observedAt: "", createdAt: "", observation: "o", proof: "", quality: 1, facts },
+    check: "ok",
+  } as never;
+  const lines = purchasesCsv([d]).trim().split("\r\n");
+  assert.match(lines[0]!, /fact:__proto__,fact:box$/);
+  assert.ok(lines[1]!.endsWith(',p,"{""a"":1,""b"":""x,y""}"'), lines[1]);
+});
