@@ -244,3 +244,15 @@ test("null options behave like omitted options", () => {
   assert.deepEqual(q.reachable("Record", "r1", null as never), q.reachable("Record", "r1"));
   assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }, null as never), []);
 });
+
+test("paging and depth bounds: limit 0, invalid depth, depth clamped to MAX_DEPTH", () => {
+  const { q } = build();
+  const none = q.search("Record", { limit: 0 });
+  assert.equal(none.items.length, 0);
+  assert.equal(none.total, 4);
+  assert.deepEqual(q.search("Record", { offset: 100 }).items, []);
+  assert.throws(() => q.reachable("Record", "r1", { maxDepth: 0 }), /maxDepth/);
+  assert.throws(() => q.reachable("Record", "r1", { maxDepth: 1.5 }), /maxDepth/);
+  assert.throws(() => q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r2" }, { maxPaths: 0 }), /maxPaths/);
+  assert.deepEqual(q.reachable("Record", "r1", { maxDepth: MAX_DEPTH * 10 }), q.reachable("Record", "r1", { maxDepth: MAX_DEPTH }));
+});
