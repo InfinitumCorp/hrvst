@@ -865,3 +865,22 @@ test("a saved owner is trimmed on reload so the owner can still act on the repor
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a released report with an unusable saved releasedAt reloads released at its creation time", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    const { observation } = report(store, {});
+    store.release(observation.id);
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].releasedAt = "garbage";
+    writeFileSync(file, JSON.stringify(saved));
+    const rel = new MilStore(file, clock).list()[0];
+    assert.equal(rel.status, "released");
+    assert.equal(rel.releasedAt, rel.createdAt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

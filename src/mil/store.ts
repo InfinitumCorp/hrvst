@@ -262,8 +262,9 @@ function ownerId(owner: string): string {
 }
 
 /** A saved time reloads as canonical ISO (feeds sort times as text); one that does not parse reloads as the epoch. */
-function validTime(value: unknown): string {
+function validTime(value: unknown, fallback?: string): string {
   const t = typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(t) && fallback) return fallback;
   return new Date(Number.isFinite(t) ? t : 0).toISOString();
 }
 
@@ -294,6 +295,7 @@ function revive(row: unknown): FieldObservation {
   // A saved note is filtered again: a file edited by hand must not bring raw personal data back into the log.
   const refiltered = privacyFilter(typeof item.note === "string" ? item.note.slice(0, NOTE_MAX) : "");
   const note = refiltered.text;
+  const createdAt = validTime(item.createdAt);
   return {
     id: item.id,
     owner: item.owner.trim(),
@@ -311,9 +313,10 @@ function revive(row: unknown): FieldObservation {
     spectrumAnomaly: item.spectrumAnomaly === true,
     potentialThreat: item.potentialThreat === true,
     observedAt: validTime(item.observedAt),
-    createdAt: validTime(item.createdAt),
+    createdAt,
     status: item.status,
-    ...(item.status === "released" ? { releasedAt: validTime(item.releasedAt) } : {}),
+    // A released report whose saved release time is unusable was released no earlier than it was created.
+    ...(item.status === "released" ? { releasedAt: validTime(item.releasedAt, createdAt) } : {}),
   };
 }
 
