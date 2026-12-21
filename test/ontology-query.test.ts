@@ -349,3 +349,14 @@ test("select: empty list keeps only the primary key; total ignores paging; sorti
   assert.deepEqual(ids(q.search("Record", { sort: { property: "id", direction: "desc" } }).items), ["r4", "r3", "r2", "r1"]);
   assert.equal(q.search("Record", { filters: [{ property: "region", op: "eq", value: "msk" }], limit: 0 }).total, 2);
 });
+
+test("paths and reachable: from equal to yields no path; an isolated object reaches nothing; same id in different types stays distinct", () => {
+  const { q, s } = build();
+  assert.deepEqual(q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r1" }), []);
+  s.createObject("Collection", { id: "r1" });
+  assert.deepEqual(q.reachable("Collection", "r1"), []);
+  assert.deepEqual(q.neighbours("Collection", "r1"), []);
+  assert.deepEqual(q.paths({ type: "Collection", id: "r1" }, { type: "Record", id: "r1" }, { maxDepth: MAX_DEPTH }), []);
+  // The Record r1 is unaffected by the Collection sharing its id.
+  assert.equal(q.neighbours("Record", "r1").length, 3);
+});
