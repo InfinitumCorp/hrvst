@@ -920,3 +920,15 @@ test("a released report whose saved releasedAt precedes its creation reloads rel
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("released() treats a negative limit as zero rather than dropping the last rows", () => {
+  const store = new MilStore(undefined, clock);
+  for (const ref of ["limitref001", "limitref002", "limitref003"]) {
+    const { observation } = report(store, { clientRef: ref });
+    store.release(observation.id, "cid:ada");
+  }
+  assert.equal(store.released(undefined, -1).length, 0);
+  assert.equal(store.released(undefined, 2).length, 2);
+  assert.equal(store.released(undefined, 2.9).length, 2);
+  assert.equal(store.released(undefined, Number.NaN).length, 3);
+});

@@ -233,7 +233,8 @@ export class MilStore {
       return true;
     });
     rows.sort((a, b) => (a.observedAt < b.observedAt ? 1 : a.observedAt > b.observedAt ? -1 : 0));
-    return rows.slice(0, limit);
+    // A negative limit would make slice drop rows from the end instead of capping the count.
+    return rows.slice(0, Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : MAX_OBSERVATIONS);
   }
 
   private require(id: string, actor?: string): FieldObservation {
