@@ -575,3 +575,20 @@ test("an attempt whose params cannot be serialised is rejected and still audited
   assert.deepEqual(audit.entries()[0].parameters, { unserialisableParameters: true });
   assert.ok(audit.verify().valid);
 });
+
+test("hostile params (__proto__ key, invalid Date) are rejected and audited without changing the object", () => {
+  const { ex, store, audit } = setup();
+  const admin = { id: "root", roles: ["admin"] };
+  const before = JSON.stringify(store.getObject("HarvestJob", "j1")!.properties);
+  const proto = ex.execute("cancelJob", admin, { objectId: "j1", params: JSON.parse('{"__proto__":{"polluted":1},"reason":"r"}') });
+  assert.equal(proto.ok, false);
+  assert.equal(proto.status, "invalid");
+  const badDate = ex.execute("cancelJob", admin, { objectId: "j1", params: { reason: "r", at: new Date(NaN) } });
+  assert.equal(badDate.ok, false);
+  assert.equal(badDate.status, "invalid");
+  assert.equal(({} as any).polluted, undefined);
+  assert.equal(JSON.stringify(store.getObject("HarvestJob", "j1")!.properties), before);
+  assert.equal(audit.length, 2);
+  assert.ok(audit.entries().every((e) => e.outcome === "rejected"));
+  assert.ok(audit.verify().valid);
+});
