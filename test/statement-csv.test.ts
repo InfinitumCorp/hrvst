@@ -128,3 +128,8 @@ test("ledgerFor returns only that account's lines in the order they were posted"
   assert.ok(lines.every((e) => e.account === "cid:led-ann"));
   assert.deepEqual(store.ledgerFor("cid:led-nobody"), []);
 });
+
+test("statementCsv: a reason or payment ref that starts like a formula is neutralised, and commas/quotes are quoted", () => {
+  const out = statementCsv([line("2026-01-01T00:00:00.000Z", 5, '=HYPERLINK("x"), y', "@ref")]);
+  assert.equal(out.split("\r\n")[1], `2026-01-01T00:00:00.000Z,5,5,"'=HYPERLINK(""x""), y",'@ref`);
+});
