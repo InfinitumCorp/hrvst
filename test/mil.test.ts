@@ -397,3 +397,37 @@ test("a report body with a non-numeric, non-boolean or non-text field is refused
   const ok = post({ lat: "55.75", owner: "cid:ada" });
   assert.equal((ok as any).status, 201);
 });
+
+test("record validates time, ranges, owner and ids, and remove frees the clientRef", () => {
+  const store = new MilStore(undefined, clock);
+  const at = (ms: number) => new Date(NOW + ms).toISOString();
+  const bad = (extra: Partial<Parameters<MilStore["record"]>[0]>, pattern: RegExp) =>
+    assert.throws(() => store.record({ owner: "cid:ada", lat: 1, lon: 2, ...extra }), pattern);
+
+  bad({ observedAt: at(3 * 60_000) }, /future/);
+  bad({ observedAt: at(-8 * 86_400_000) }, /7 days/);
+  bad({ observedAt: "not a time" }, /must be a time/);
+  assert.equal(store.record({ owner: "cid:ada", lat: 1, lon: 2, observedAt: at(60_000) }).created, true);
+  bad({ lat: 90.5 }, /lat must be/);
+  bad({ lon: Number.NaN }, /lon must be/);
+  bad({ confidence: 1.5 }, /confidence/);
+  bad({ headingDeg: -1 }, /headingDeg/);
+  bad({ rawClass: "tank" }, /class must be one of/);
+  bad({ callsign: "-bad" }, /callsign/);
+  bad({ clientRef: "short" }, /clientRef/);
+  bad({ note: "x".repeat(501) }, /at most 500/);
+  assert.throws(() => store.record({ owner: "escrow", lat: 1, lon: 2 }), /cannot act/);
+  assert.throws(() => store.record({ owner: "  ", lat: 1, lon: 2 }), /owner is required/);
+
+  const first = store.record({ owner: "cid:ada", lat: 1, lon: 2, clientRef: "dedupe-ref-1", headingDeg: 360 });
+  assert.equal(first.observation.headingDeg, 0);
+  const again = store.record({ owner: "cid:ada", lat: 9, lon: 9, clientRef: "dedupe-ref-1" });
+  assert.equal(again.created, false);
+  assert.equal(again.observation.id, first.observation.id);
+  assert.equal(store.record({ owner: "cid:bob", lat: 1, lon: 2, clientRef: "dedupe-ref-1" }).created, true);
+
+  assert.throws(() => store.remove(first.observation.id, "cid:bob"), /your own/);
+  store.remove(first.observation.id, "cid:ada");
+  assert.throws(() => store.release(first.observation.id), /not found/);
+  assert.equal(store.record({ owner: "cid:ada", lat: 1, lon: 2, clientRef: "dedupe-ref-1" }).created, true);
+});
