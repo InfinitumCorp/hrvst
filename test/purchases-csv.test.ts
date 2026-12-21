@@ -157,3 +157,17 @@ test("a fact key with a comma, quote or formula character is quoted in the heade
   assert.ok(lines[0]!.endsWith(',fact:=cmd,"fact:a,""b"""'), lines[0]);
   assert.ok(lines[1]!.endsWith(",'-5,'=1+1"), lines[1]);
 });
+
+test("purchasesCsv: a fact present on only some licences leaves the other rows' cell empty, and a multi-line fact stays in one quoted cell", () => {
+  const d = (id: string, facts?: Record<string, string>) => ({
+    grant: { id, packetId: id, issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id, placeLabel: "Shop", severity: 1, observedAt: "a", createdAt: "b", quality: 1, observation: "o", proof: "x", ...(facts ? { facts } : {}) },
+    check: "ok",
+  }) as unknown as Parameters<typeof purchasesCsv>[0][number];
+  const csv = purchasesCsv([d("g1", { note: "line1\nline2" }), d("g2")]);
+  const [header, ...rest] = csv.split("\r\n");
+  assert.ok(header!.endsWith(",fact:note"));
+  assert.ok(rest[0]!.includes('ok,"line1\nline2"') || csv.includes('"line1\nline2"'));
+  const last = rest.filter(Boolean).at(-1)!;
+  assert.ok(last.startsWith("g2,g2,") && last.endsWith(",ok,"), "the row without the fact ends in an empty cell");
+});
