@@ -227,3 +227,14 @@ test("object type upgrade refuses changing an existing property's type", () => {
   );
   assert.equal(r.getObjectType("Thing")!.version, 1);
 });
+
+test("upgrading a deprecated object type keeps it deprecated", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Thing", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.deprecateObjectType("Thing", "old");
+  r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, x: { type: "string" } } });
+  const t = r.getObjectType("Thing")!;
+  assert.equal(t.version, 2);
+  assert.equal(t.deprecated, true);
+  assert.equal(t.deprecationReason, "old");
+});

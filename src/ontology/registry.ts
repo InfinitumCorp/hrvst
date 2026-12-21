@@ -144,7 +144,9 @@ export class OntologyRegistry {
         }
       }
     }
-    this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
+    // Upgrading must not silently revive a deprecated type.
+    const keep = existing?.deprecated ? { deprecated: true, deprecationReason: existing.deprecationReason } : {};
+    this.objectTypes.set(def.name, { ...def, ...keep, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
     this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
