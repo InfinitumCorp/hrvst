@@ -320,3 +320,13 @@ test("traversal: a self-citing object never appears as its own reachable node or
   const hops = q.neighbours("Record", "r4", { linkTypes: ["cites"] }).map((n) => `${n.direction}:${n.id}`).sort();
   assert.deepEqual(hops, ["in:r3", "in:r4", "out:r4"]);
 });
+
+test("search: eq and in compare strictly by type; non-finite and -0 values match nothing stored", () => {
+  const { q } = build();
+  const run = (filter: { property: string; op: "eq" | "in"; value: unknown }) => ids(q.search("Record", { filters: [filter as never] }).items);
+  assert.deepEqual(run({ property: "price", op: "in", value: [10, "30"] }), ["r1"]);
+  assert.deepEqual(run({ property: "price", op: "eq", value: "10" }), []);
+  assert.deepEqual(run({ property: "price", op: "eq", value: Number.NaN }), []);
+  assert.deepEqual(run({ property: "price", op: "in", value: [Number.NaN, Number.POSITIVE_INFINITY] }), []);
+  assert.deepEqual(run({ property: "price", op: "eq", value: -0 }), []);
+});
