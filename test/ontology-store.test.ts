@@ -481,3 +481,12 @@ test("objects reject inherited and prototype property names from JSON input", ()
   assert.equal(s.listObjects("Record", JSON.parse('{"__proto__":1}')).length, 0);
   assert.equal(s.listObjects("Record", { constructor: 1 }).length, 0);
 });
+
+test("metrics: min and max stay correct over more objects than a spread call could take", () => {
+  const { s } = seeded();
+  const n = 150_000;
+  for (let i = 0; i < n; i++) s.createObject("Record", { id: `bulk${i}`, price: 100 + (i % 1000) });
+  const one = (m: string) => s.aggregate(m, {})[0].value;
+  assert.equal(one("minPrice"), 5);
+  assert.equal(one("maxPrice"), 1099);
+});
