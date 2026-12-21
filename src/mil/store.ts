@@ -261,9 +261,10 @@ function ownerId(owner: string): string {
   return who;
 }
 
-/** A saved time that does not parse reloads as the epoch, so feeds never see an invalid timestamp. */
+/** A saved time reloads as canonical ISO (feeds sort times as text); one that does not parse reloads as the epoch. */
 function validTime(value: unknown): string {
-  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : new Date(0).toISOString();
+  const t = typeof value === "string" ? Date.parse(value) : NaN;
+  return new Date(Number.isFinite(t) ? t : 0).toISOString();
 }
 
 /** A saved number outside its documented range reloads clamped to it, as a new report would be. */

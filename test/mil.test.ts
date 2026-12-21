@@ -828,3 +828,22 @@ test("a saved altitude, speed and confidence are rounded to report precision whe
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved time is reloaded as canonical ISO so released reports sort correctly", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].observedAt = "2026-01-01T03:00:00+03:00";
+    saved.observations[0].createdAt = "2026-01-01";
+    writeFileSync(file, JSON.stringify(saved));
+    const [obs] = new MilStore(file, clock).list();
+    assert.equal(obs.observedAt, "2026-01-01T00:00:00.000Z");
+    assert.equal(obs.createdAt, "2026-01-01T00:00:00.000Z");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
