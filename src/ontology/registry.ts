@@ -134,7 +134,7 @@ export class OntologyRegistry {
       }
       // Stored objects predate the new version: a newly required property needs a default or they could never be updated.
       for (const [prop, next] of Object.entries(def.properties)) {
-        if (prop !== def.primaryKey && next.required && next.defaultValue === undefined && !existing.properties[prop]?.required) {
+        if (prop !== def.primaryKey && next.required && next.defaultValue === undefined && !(Object.hasOwn(existing.properties, prop) && existing.properties[prop].required)) {
           throw new Error(`ObjectType '${def.name}' v${def.version} makes '${prop}' required without a default; existing objects would become invalid`);
         }
       }
