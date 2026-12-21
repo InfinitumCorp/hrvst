@@ -8,6 +8,7 @@ import { billingEnabled } from "../src/billing.ts";
 import { milEdition } from "../src/mil/edition.ts";
 import { argusCsv, argusJsonl, cotEvents, cotType } from "../src/mil/feed.ts";
 import { dispatchMil } from "../src/mil/http.ts";
+import { MIL_PAGE_CSP, milAsset } from "../src/mil/page.ts";
 import { MilStore } from "../src/mil/store.ts";
 import { createHrvstServer } from "../src/server.ts";
 
@@ -337,4 +338,17 @@ test("cotEvents sets stale six hours after the sighting, escapes attributes, and
   assert.match(xml, /<point lat="1.5" lon="-2.5" hae="3"/);
   assert.match(xml, /<remarks>uas<\/remarks>/);
   assert.equal(cotEvents([]), '<?xml version="1.0" encoding="UTF-8"?>\n<events></events>\n');
+});
+
+test("milAsset serves only the four field files with their content types, and a locked-down CSP", () => {
+  const page = milAsset("/mil");
+  assert.equal(page?.type, "text/html; charset=utf-8");
+  assert.deepEqual(milAsset("/mil/")?.body, page?.body);
+  assert.equal(milAsset("/mil/field.js")?.type, "text/javascript; charset=utf-8");
+  assert.equal(milAsset("/mil/field.css")?.type, "text/css; charset=utf-8");
+  assert.ok((milAsset("/mil/field.js")?.body.length ?? 0) > 0);
+  for (const p of ["/mil/store.ts", "/mil/../server.ts", "/mil/field.html", "/MIL", "/"]) assert.equal(milAsset(p), null, p);
+  assert.match(MIL_PAGE_CSP, /default-src 'none'/);
+  assert.match(MIL_PAGE_CSP, /frame-ancestors 'none'/);
+  assert.doesNotMatch(MIL_PAGE_CSP, /unsafe-/);
 });
