@@ -283,3 +283,17 @@ test("ontology API: traversal depth and paging are bounded, bad shapes are 400",
   assert.equal(call(["aggregate"], {}).status, 400);
   assert.equal(call(["lineage"], { objectType: "Packet", id: packet.id, direction: "sideways" }).status, 400);
 });
+
+test("ontology API: unknown routes and wrong methods fail cleanly without leaking data", () => {
+  const { board } = liveBoard();
+  const audit = new AuditLog();
+  const call = (method: string, path: string[]) => ontologyRoute({ method: method as any, path, body: {}, actor: SERVICE_ACTOR, board, audit });
+  for (const path of [["nope"], ["search", "extra"], ["actions"]]) {
+    const res = call("POST", path);
+    assert.ok(res.status >= 400 && res.status < 500, `POST /${path.join("/")} -> ${res.status}`);
+    assert.ok(!JSON.stringify(res.body).includes("555-0100"));
+  }
+  const get = call("GET", ["search"]);
+  assert.ok(get.status === 404 || get.status === 405);
+  assert.equal(audit.entries().length, 0);
+});
