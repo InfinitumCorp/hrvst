@@ -77,3 +77,9 @@ test("statementCsv: a reason or payment ref that starts like a formula is defuse
   const out = statementCsv([line("2026-01-01T00:00:00.000Z", -3, "=HYPERLINK(\"x\")", "+123")]);
   assert.equal(out.split("\r\n")[1], `2026-01-01T00:00:00.000Z,-3,-3,"'=HYPERLINK(""x"")",'+123`);
 });
+
+test("statementCsv: an inverted range (from after to) lists no lines but still writes the header", () => {
+  const entries = [line("2026-01-05T10:00:00.000Z", 100, "top up"), line("2026-02-01T00:00:00.000Z", -40, "license pkt_1")];
+  const out = statementCsv(entries, { from: Date.parse("2026-03-01T00:00:00.000Z"), to: Date.parse("2026-01-01T00:00:00.000Z") });
+  assert.equal(out, "at,credits,balance,reason,paymentRef\r\n");
+});
