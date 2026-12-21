@@ -222,3 +222,9 @@ test("search: rejects non-array select with a clear error", () => {
   assert.throws(() => q.search("Record", { select: "region" as never }), /select must be an array/);
   assert.throws(() => q.search("Record", { select: {} as never }), /select must be an array/);
 });
+
+test("traversal: rejects non-array linkTypes with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.neighbours("Record", "r1", { linkTypes: "owns" as never }), /linkTypes must be an array/);
+  assert.throws(() => q.reachable("Record", "r1", { linkTypes: 5 as never }), /linkTypes must be an array/);
+});
