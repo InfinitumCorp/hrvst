@@ -145,3 +145,15 @@ test("an own fact named __proto__ becomes its own column, and an object-valued f
   assert.match(lines[0]!, /fact:__proto__,fact:box$/);
   assert.ok(lines[1]!.endsWith(',p,"{""a"":1,""b"":""x,y""}"'), lines[1]);
 });
+
+test("a fact key with a comma, quote or formula character is quoted in the header and cannot run as a formula", () => {
+  const facts = { 'a,"b"': "=1+1", "=cmd": "-5" };
+  const d = {
+    grant: { id: "g", packetId: "p1", issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id: "p1", placeLabel: "x", severity: 1, observedAt: "", createdAt: "", observation: "o", proof: "", quality: 1, facts },
+    check: "ok",
+  } as never;
+  const lines = purchasesCsv([d]).trim().split("\r\n");
+  assert.ok(lines[0]!.endsWith(',fact:=cmd,"fact:a,""b"""'), lines[0]);
+  assert.ok(lines[1]!.endsWith(",'-5,'=1+1"), lines[1]);
+});
