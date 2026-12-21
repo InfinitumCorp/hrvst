@@ -7,6 +7,12 @@
  * HRVST_ONTOLOGY_AUDIT_FILE is set). Reads are: describe, search, traverse, aggregate,
  * lineage/impact and audit. Actions are planned with ActionExecutor.plan() for dry runs,
  * and committed through the domain (HrvstBackend) so the system of record really changes.
+ *
+ * Paths starting with 'me' are the person-scoped surface (/v1/ontology/me/...): the server
+ * passes the caller's own board (HrvstBackend.snapshotFor(cid)) and a person actor, so the
+ * domain's row- and column-level view applies (own silo, own credits and grants, other
+ * people anonymous). Its audit route only returns that person's own entries, and its tool
+ * descriptors point at the /me routes.
  */
 import type { Board } from '../types.ts';
 import type { HrvstBackend } from '../domain.ts';
@@ -165,18 +171,18 @@ function describeAction(a: ActionTypeDefinition) {
 }
 
 /** MCP-style tool descriptors: what an AI agent can call, with the route that serves it. */
-export function ontologyTools(): OntologyTool[] {
+export function ontologyTools(base = '/v1/ontology'): OntologyTool[] {
   return [
     {
       name: 'ontology_describe',
       description: 'Describe the HRVST ontology: object types, link types, governed metrics, action types and the agent tools.',
-      route: { method: 'GET', path: '/v1/ontology' },
+      route: { method: 'GET', path: base },
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     },
     {
       name: 'ontology_search',
       description: 'Filtered search over one ontology object type. All filters must match (AND).',
-      route: { method: 'POST', path: '/v1/ontology/search' },
+      route: { method: 'POST', path: `${base}/search` },
       inputSchema: {
         type: 'object',
         required: ['objectType'],
@@ -205,7 +211,7 @@ export function ontologyTools(): OntologyTool[] {
     {
       name: 'ontology_traverse',
       description: 'Walk typed links from one object: neighbours, reachable set within a depth, or simple paths to a target.',
-      route: { method: 'POST', path: '/v1/ontology/traverse' },
+      route: { method: 'POST', path: `${base}/traverse` },
       inputSchema: {
         type: 'object',
         required: ['objectType', 'id'],
@@ -225,7 +231,7 @@ export function ontologyTools(): OntologyTool[] {
     {
       name: 'ontology_aggregate',
       description: 'Compute a governed metric (one canonical definition), optionally grouped by a property and filtered by exact property values.',
-      route: { method: 'POST', path: '/v1/ontology/aggregate' },
+      route: { method: 'POST', path: `${base}/aggregate` },
       inputSchema: {
         type: 'object',
         required: ['metric'],
@@ -236,7 +242,7 @@ export function ontologyTools(): OntologyTool[] {
     {
       name: 'ontology_lineage',
       description: 'Impact analysis and provenance: everything downstream of an object (or of one field), or everything it was derived from.',
-      route: { method: 'POST', path: '/v1/ontology/lineage' },
+      route: { method: 'POST', path: `${base}/lineage` },
       inputSchema: {
         type: 'object',
         required: ['objectType', 'id'],
@@ -252,7 +258,7 @@ export function ontologyTools(): OntologyTool[] {
     {
       name: 'ontology_action',
       description: 'Run a governed action type on one object. dryRun: true returns the plan without committing; otherwise the change is applied to HRVST and written to the hash-chained audit log.',
-      route: { method: 'POST', path: '/v1/ontology/actions/{name}' },
+      route: { method: 'POST', path: `${base}/actions/{name}` },
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -262,7 +268,7 @@ export function ontologyTools(): OntologyTool[] {
     {
       name: 'ontology_audit',
       description: 'Read the append-only, hash-chained audit log of ontology action attempts, with its chain verification.',
-      route: { method: 'GET', path: '/v1/ontology/audit' },
+      route: { method: 'GET', path: `${base}/audit` },
       inputSchema: {
         type: 'object',
         additionalProperties: false,
@@ -272,7 +278,7 @@ export function ontologyTools(): OntologyTool[] {
   ];
 }
 
-function describe(ontology: OntologyRuntime): Record<string, unknown> {
+function describe(ontology: OntologyRuntime, base = '/v1/ontology'): Record<string, unknown> {
   const { registry } = ontology;
   return {
     name: 'hrvst-ontology',
@@ -281,7 +287,7 @@ function describe(ontology: OntologyRuntime): Record<string, unknown> {
     linkTypes: registry.listLinkTypes().map(describeLink),
     metrics: registry.listMetrics().map(describeMetric),
     actions: registry.listActions().map(describeAction),
-    tools: ontologyTools(),
+    tools: ontologyTools(base),
   };
 }
 
@@ -334,14 +340,18 @@ export function hrvstCommit(backend: HrvstBackend, plan: ActionResult): void {
 export function ontologyRoute(req: OntologyApiRequest): OntologyApiResponse {
   const method = (req.method || 'GET').toUpperCase();
   const body = req.body ?? {};
-  const [sub, name, extra] = req.path;
+  // 'me/...' is the person-scoped surface; the board it projects is already that person's view.
+  const personal = req.path[0] === 'me';
+  const [sub, name, extra] = personal ? req.path.slice(1) : req.path;
   try {
+    if (personal && !req.actor.roles?.includes('person')) return bad(403, 'the personal ontology is for a signed-in person');
     const ontology = projectOntology(req.board, req.audit);
     const { registry, store, lineage, query, actions } = ontology;
 
     if (!sub) {
       if (method !== 'GET') return bad(405, 'method not allowed');
-      return { status: 200, body: describe(ontology) };
+      const model = describe(ontology, personal ? '/v1/ontology/me' : '/v1/ontology');
+      return { status: 200, body: personal ? { ...model, scope: { view: 'person', actor: req.actor.id } } : model };
     }
 
     if (sub === 'search') {
@@ -400,6 +410,8 @@ export function ontologyRoute(req: OntologyApiRequest): OntologyApiResponse {
       if (method !== 'POST') return bad(405, 'method not allowed');
       const objectType = requireString(body.objectType, 'objectType');
       const id = requireString(body.id, 'id');
+      // An unknown object (or one outside a person's view) is not found, never an empty answer.
+      if (!store.getObject(objectType, id)) throw new Error(`${objectType} '${id}' not found`);
       const ref = node(objectType, id);
       const direction = body.direction === undefined ? 'downstream' : body.direction;
       if (direction !== 'downstream' && direction !== 'upstream') throw new Error('direction must be downstream or upstream');
@@ -418,7 +430,8 @@ export function ontologyRoute(req: OntologyApiRequest): OntologyApiResponse {
       const entries = req.audit.entries({
         ...(q?.get('objectType') ? { objectType: q.get('objectType')! } : {}),
         ...(q?.get('objectId') ? { objectId: q.get('objectId')! } : {}),
-        ...(q?.get('actor') ? { actor: q.get('actor')! } : {}),
+        // A person only ever sees their own attempts; the service may filter by any actor.
+        ...(personal ? { actor: req.actor.id } : q?.get('actor') ? { actor: q.get('actor')! } : {}),
         ...(q?.get('actionName') ? { actionName: q.get('actionName')! } : {}),
       });
       return { status: 200, body: { entries, head: req.audit.head(), verify: req.audit.verify() } };
