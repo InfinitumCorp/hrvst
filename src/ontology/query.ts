@@ -152,6 +152,8 @@ export class OntologyQuery {
     if (!FILTER_OPS.has(f.op)) throw new Error(`Unknown filter operator '${String(f.op)}'`);
     if (f.property !== 'id' && !Object.hasOwn(def.properties, f.property)) throw new Error(`'${type}' has no property '${String(f.property)}'`);
     const ptype = f.property === 'id' ? 'string' : def.properties[f.property].type;
+    // Objects compare by reference, so eq would match nothing and ne everything.
+    if ((f.op === 'eq' || f.op === 'ne') && f.value !== null && typeof f.value === 'object') throw new Error(`Filter '${f.property}' ${f.op}: value must be a scalar`);
     if (f.op === 'in' && !Array.isArray(f.value)) throw new Error(`Filter '${f.property}' in: value must be an array`);
     if ((f.op === 'contains' || f.op === 'prefix') && (ptype !== 'string' || typeof f.value !== 'string')) {
       throw new Error(`Filter '${f.property}' ${f.op}: needs a string property and a string value`);

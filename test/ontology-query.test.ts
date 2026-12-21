@@ -292,3 +292,10 @@ test("search: in on a datetime property tolerates unparseable list entries (they
   assert.deepEqual(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["nope"] }] }).items, []);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: [123, "nope", "2026-12-05T00:00:00Z"] }] }).items), ["r2"]);
 });
+
+test("search: eq and ne reject object values instead of silently matching nothing or everything", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { filters: [{ property: "meta", op: "eq", value: { a: 1 } }] }), /value must be a scalar/);
+  assert.throws(() => q.search("Record", { filters: [{ property: "meta", op: "ne", value: { a: 1 } }] }), /value must be a scalar/);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "meta", op: "exists" }] }).items), ["r4"]);
+});
