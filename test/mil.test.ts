@@ -532,3 +532,25 @@ test("posting a report: a person cannot act as another cid, a service must name 
   if (viaService.kind !== "json") assert.fail("json");
   assert.equal(viaService.status, 201);
 });
+
+test("the argus.jsonl feed route serves one released report per line as a downloadable file, and is service-only", () => {
+  const store = new MilStore(undefined, clock);
+  const { observation } = report(store);
+  const held = call(store, "GET", ["feed", "argus.jsonl"]);
+  assert.equal(held.kind, "file");
+  if (held.kind === "file") assert.equal(held.body, "");
+  store.release(observation.id, "cid:ada");
+  const res = call(store, "GET", ["feed", "argus.jsonl"]);
+  assert.equal(res.kind, "file");
+  if (res.kind !== "file") return;
+  assert.equal(res.contentType, "application/x-ndjson; charset=utf-8");
+  assert.equal(res.filename, "hrvst-mil-argus.jsonl");
+  assert.ok(res.body.endsWith("\n"));
+  const lines = res.body.trimEnd().split("\n");
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]!).detection_id, observation.id);
+  assert.throws(
+    () => call(store, "GET", ["feed", "argus.jsonl"], { caller: { kind: "person", cid: "cid:ada" } }),
+    (e: any) => e.status === 403,
+  );
+});
