@@ -88,3 +88,31 @@ test("file: blank lines and CRLF are tolerated; a torn or non-JSON line is refus
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("file: reopening continues the chain; edited, dropped or reordered lines are refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "onto-audit3-"));
+  try {
+    const file = join(dir, "nested", "a.jsonl");
+    const first = new AuditLog({ file, now, newId });
+    first.append(input());
+    first.append(input({ objectId: "o2" }));
+    const reopened = new AuditLog({ file, now, newId });
+    assert.equal(reopened.head(), first.head());
+    const third = reopened.append(input({ objectId: "o3" }));
+    assert.equal(third.seq, 3);
+    assert.equal(third.previousHash, first.head());
+    assert.equal(new AuditLog({ file }).verify().valid, true);
+
+    const lines = readFileSync(file, "utf8").trim().split("\n");
+    const edited = JSON.parse(lines[1]);
+    edited.actor = "mallory";
+    writeFileSync(file, [lines[0], JSON.stringify(edited), lines[2]].join("\n") + "\n");
+    assert.throws(() => new AuditLog({ file }), /failed verification at entry 2: hash does not match/);
+    writeFileSync(file, [lines[0], lines[2]].join("\n") + "\n");
+    assert.throws(() => new AuditLog({ file }), /failed verification at entry 2: expected seq 2/);
+    writeFileSync(file, [lines[1], lines[0], lines[2]].join("\n") + "\n");
+    assert.throws(() => new AuditLog({ file }), /failed verification at entry 1/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
