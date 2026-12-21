@@ -61,3 +61,10 @@ test("csvCell writes objects as JSON and dates as ISO, never [object Object]", (
 test("csvCell writes arrays holding objects as JSON, not [object Object]", () => {
   assert.equal(csvCell([{ a: 1 }, "x"]), '"[{""a"":1},""x""]"');
 });
+
+test("csvCell keeps bigints nested inside objects instead of dropping the whole cell", () => {
+  assert.equal(csvCell({ n: 5n }), '"{""n"":""5""}"');
+  const loop: Record<string, unknown> = {};
+  loop.self = loop;
+  assert.equal(csvCell(loop), "");
+});

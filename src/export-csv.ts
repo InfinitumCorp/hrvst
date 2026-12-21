@@ -16,7 +16,7 @@ function cellText(value: unknown): string {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? "" : value.toISOString();
   const hasObject = Array.isArray(value) && value.some((v) => v !== null && typeof v === "object");
   if (value !== null && typeof value === "object" && (!Array.isArray(value) || hasObject)) {
-    try { return JSON.stringify(value) ?? ""; } catch { return ""; }
+    try { return JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) ?? ""; } catch { return ""; }
   }
   return String(value);
 }
