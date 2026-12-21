@@ -330,3 +330,13 @@ test("search: eq and in compare strictly by type; non-finite and -0 values match
   assert.deepEqual(run({ property: "price", op: "in", value: [Number.NaN, Number.POSITIVE_INFINITY] }), []);
   assert.deepEqual(run({ property: "price", op: "eq", value: -0 }), []);
 });
+
+test("search: equal sort keys tie-break by id in both directions; prefix is case-sensitive; string ranges compare lexically", () => {
+  const { q } = build();
+  // r1/r2 share region msk and r3/r4 share spb; ties keep ascending id order even when descending.
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "region" } }).items), ["r1", "r2", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "region", direction: "desc" } }).items), ["r3", "r4", "r1", "r2"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "prefix", value: "Apple" }] }).items), ["r1"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "gt", value: "msk" }] }).items), ["r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "region", op: "lte", value: "msk" }] }).items), ["r1", "r2"]);
+});
