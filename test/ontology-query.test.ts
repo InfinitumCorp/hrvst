@@ -406,3 +406,13 @@ test("search: rejects non-object options, sort and filter entries with a clear e
   assert.throws(() => q.search("Record", { sort: [] as never }), /sort must be an object/);
   assert.throws(() => q.search("Record", { filters: [[] as never] }), /Filter must be an object/);
 });
+
+test("sorting a json property with mixed scalar types ranks numbers, then strings", () => {
+  const { q, s } = build() as any;
+  s.createObject("Record", { id: "m1", meta: "5" });
+  s.createObject("Record", { id: "m2", meta: 10 });
+  s.createObject("Record", { id: "m3", meta: 2 });
+  s.createObject("Record", { id: "m4", meta: "10" });
+  const ids = q.search("Record", { filters: [{ property: "id", op: "prefix", value: "m" }], sort: { property: "meta" } }).items.map((o: any) => o.id);
+  assert.deepEqual(ids, ["m3", "m2", "m4", "m1"]);
+});

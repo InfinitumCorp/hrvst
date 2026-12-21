@@ -81,6 +81,10 @@ function compare(a: unknown, b: unknown): number {
   if (a === undefined || a === null) return 1; // missing values sort last
   if (b === undefined || b === null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
+  // Mixed scalar types (json properties) rank by type first, else text comparison is not a consistent order.
+  const ra = typeof a === 'number' ? 0 : typeof a === 'string' ? 1 : 2;
+  const rb = typeof b === 'number' ? 0 : typeof b === 'string' ? 1 : 2;
+  if (ra !== rb) return ra - rb;
   const sa = typeof a === 'string' ? a : JSON.stringify(a);
   const sb = typeof b === 'string' ? b : JSON.stringify(b);
   return sa < sb ? -1 : sa > sb ? 1 : 0;
