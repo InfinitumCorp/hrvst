@@ -472,3 +472,12 @@ test("links: a required link property named like a prototype member is reported 
   s.createObject("A", { id: "b" });
   assert.throws(() => s.link("rel", "a", "b", {}), /Missing required link property 'toString'/);
 });
+
+test("objects reject inherited and prototype property names from JSON input", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  for (const raw of ['{"id":"p1","__proto__":{"x":1}}', '{"id":"p2","constructor":1}']) {
+    assert.throws(() => s.createObject("Record", JSON.parse(raw)), /Unknown property/);
+  }
+  assert.equal(s.listObjects("Record", JSON.parse('{"__proto__":1}')).length, 0);
+  assert.equal(s.listObjects("Record", { constructor: 1 }).length, 0);
+});
