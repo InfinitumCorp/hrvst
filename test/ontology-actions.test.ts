@@ -548,3 +548,19 @@ test("execute: non-object params are rejected as invalid, and a string roles val
   assert.equal(ex.execute("a", { ...admin, attributes: null as any }, { objectId: "1", params: { x: "a" } }).status, "applied");
   assert.equal(s.getObject("J", "1")!.properties.n, "a");
 });
+
+test("create over an existing id is denied (not 'already exists') for an unauthorised actor, so existence is not leaked", () => {
+  const { store, audit, ex } = setup();
+  const other = { id: "u9", roles: ["collector"] };
+  // j1 exists: a collector creating it for someone else is denied by policy, revealing nothing.
+  const denied = ex.execute("queueJob", other, { params: { id: "j1", owner: "u1" } });
+  assert.equal(denied.status, "denied");
+  assert.doesNotMatch(denied.errors.join(";"), /already exists/);
+  // An authorised actor does learn it, in a dry run too, and nothing changes.
+  const dry = ex.execute("queueJob", { id: "u1", roles: ["collector"] }, { params: { id: "j1", owner: "u1" } }, { dryRun: true });
+  assert.equal(dry.status, "invalid");
+  assert.match(dry.errors[0], /already exists/);
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.region, "msk");
+  assert.equal(audit.entries().length, 1); // only the real (denied) attempt was logged
+  assert.equal(audit.verify().valid, true);
+});
