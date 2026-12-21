@@ -93,3 +93,15 @@ test("purchasesFor walks the proof chain once, and each purchase matches its sin
   assert.ok(all.every((d) => d.check === "verified"));
   assert.deepEqual(all[7], s.delivery(all[7]!.grant.id, "cid:bob"));
 });
+
+test("purchasesCsv writes boolean facts as true/false and guards formula-like fact text", () => {
+  const d = (facts: Record<string, boolean | number | string>) => ({
+    grant: { id: "g1", packetId: "p1", issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id: "p1", placeLabel: "Shop", severity: 1, observedAt: "a", createdAt: "b", quality: 1, observation: "o", proof: "x", facts },
+    check: "ok",
+  }) as unknown as Parameters<typeof purchasesCsv>[0][number];
+  const csv = purchasesCsv([d({ open: true, closed: false, note: "=HYPERLINK(1)", temp: -4 })]);
+  const [header, row] = csv.trim().split("\r\n");
+  assert.ok(header!.endsWith("fact:closed,fact:note,fact:open,fact:temp"));
+  assert.ok(row!.endsWith("false,'=HYPERLINK(1),true,-4"));
+});
