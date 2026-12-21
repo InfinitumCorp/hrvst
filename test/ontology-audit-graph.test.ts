@@ -535,3 +535,14 @@ test('fieldImpact reports each downstream field once and stays linear on a long 
   assert.equal(new Set(out.map((r) => r.objectId)).size, out.length);
   assert.ok(out.every((r) => r.field === 'f'));
 });
+
+test('parallel edges between the same pair list the node once and fieldImpact merges their mappings', () => {
+  const g = new LineageGraph();
+  g.addEdge({ ...edge('1', 'a', 'b'), fieldLevel: [{ upstreamField: 'x', downstreamField: 'p' }] });
+  g.addEdge({ ...edge('2', 'a', 'b'), fieldLevel: [{ upstreamField: 'x', downstreamField: 'q' }] });
+  const r = g.impactAnalysis('a');
+  assert.deepEqual(r.affectedObjectIds, ['b']);
+  assert.equal(r.totalAffected, 1);
+  assert.deepEqual(r.paths, [['a', 'b'], ['a', 'b']]);
+  assert.deepEqual(g.fieldImpact('a', 'x'), [{ objectId: 'b', field: 'p' }, { objectId: 'b', field: 'q' }]);
+});
