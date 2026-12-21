@@ -174,7 +174,7 @@ export class OntologyQuery {
   }
 
   private matches(o: ObjectInstance, f: Filter, ptype: string): boolean {
-    const v = f.property === 'id' ? o.id : o.properties[f.property];
+    const v = f.property === 'id' ? o.id : Object.hasOwn(o.properties, f.property) ? o.properties[f.property] : undefined;
     const present = v !== undefined && v !== null;
     // Datetimes compare as instants, not as text.
     const num = (x: unknown) => (ptype === 'datetime' && typeof x === 'string' ? Date.parse(x) : x);
@@ -238,7 +238,7 @@ export class OntologyQuery {
       const sign = direction === 'desc' ? -1 : 1;
       const isDate = property !== 'id' && def.properties[property].type === 'datetime';
       const get = (o: ObjectInstance) => {
-        const v = property === 'id' ? o.id : o.properties[property];
+        const v = property === 'id' ? o.id : Object.hasOwn(o.properties, property) ? o.properties[property] : undefined;
         // Datetimes sort as instants, not as text (offsets differ); unparseable values fall back to text.
         if (isDate && typeof v === 'string') {
           const t = Date.parse(v);

@@ -158,7 +158,7 @@ export class ActionExecutor {
     const changed =
       kind === 'delete'
         ? Object.keys(existing!.properties)
-        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(existing?.properties[k], after![k]));
+        : Object.keys({ ...(existing?.properties ?? {}), ...(after ?? {}) }).filter((k) => !same(existing && Object.hasOwn(existing.properties, k) ? existing.properties[k] : undefined, Object.hasOwn(after!, k) ? after![k] : undefined));
     changed.sort();
     if (decision.columns) {
       if (kind === 'delete') return fail('denied', ['column-restricted policy cannot delete objects']);

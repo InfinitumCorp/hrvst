@@ -416,3 +416,16 @@ test("sorting a json property with mixed scalar types ranks numbers, then string
   const ids = q.search("Record", { filters: [{ property: "id", op: "prefix", value: "m" }], sort: { property: "meta" } }).items.map((o: any) => o.id);
   assert.deepEqual(ids, ["m3", "m2", "m4", "m1"]);
 });
+
+test("search: a property named like a prototype member is absent, not inherited, on objects that lack it", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Odd", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  s.createObject("Odd", { id: "a" });
+  s.createObject("Odd", { id: "b", constructor: "x" });
+  const q = new OntologyQuery(r, s);
+  const ids = (filters: never[]) => q.search("Odd", { filters, sort: { property: "id" } }).items.map((o: { id: string }) => o.id);
+  assert.deepEqual(ids([{ property: "constructor", op: "exists" }] as never), ["b"]);
+  assert.deepEqual(ids([{ property: "constructor", op: "exists", value: false }] as never), ["a"]);
+  assert.deepEqual(ids([{ property: "constructor", op: "eq", value: null }] as never), ["a"]);
+});
