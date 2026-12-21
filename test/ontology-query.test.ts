@@ -587,3 +587,11 @@ test("paths: a dense layered graph stays bounded by the frontier cap and still r
     assert.equal(p[p.length - 1].id, "goal");
   }
 });
+
+test("traversal: an empty linkTypes list matches no links (not 'all links'), and a link type filter ignores unrelated ones", () => {
+  const { q } = build();
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: [] }), []);
+  assert.deepEqual(q.reachable("Record", "r1", { linkTypes: [] }), []);
+  assert.deepEqual(q.paths({ type: "Owner", id: "o1" }, { type: "Record", id: "r1" }, { linkTypes: [] }), []);
+  assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: ["fromSource"] }).map((n) => n.id), ["s1"]);
+});
