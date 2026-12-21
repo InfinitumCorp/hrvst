@@ -75,6 +75,7 @@ export class AuditLog {
   private file?: string;
 
   constructor(options: AuditLogOptions = {}) {
+    options ??= {};
     this.now = options.now ?? (() => new Date());
     this.newId = options.newId ?? (() => randomUUID());
     this.file = options.file;

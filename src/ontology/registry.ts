@@ -81,6 +81,7 @@ export class OntologyRegistry {
   private now: () => Date;
 
   constructor(options: { now?: () => Date } = {}) {
+    options ??= {};
     this.now = options.now ?? (() => new Date());
   }
 
@@ -249,6 +250,7 @@ export class OntologyRegistry {
 
   /** Registrations, upgrades and deprecations in order (optionally for one definition). */
   public versionHistory(filter: { kind?: DefinitionKind; name?: string } = {}): VersionRecord[] {
+    filter ??= {};
     return this.history.filter((h) => (!filter.kind || h.kind === filter.kind) && (!filter.name || h.name === filter.name)).map((h) => ({ ...h }));
   }
 

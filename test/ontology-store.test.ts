@@ -246,3 +246,9 @@ test("store filters: null where/filter/options are treated as omitted", () => {
   assert.deepEqual(store.listLinks(null as any), []);
   assert.deepEqual(store.listObjects("Nope", null as any), []);
 });
+
+test("constructors and version history: null options are treated as omitted", () => {
+  const registry = new OntologyRegistry(null as any);
+  assert.deepEqual(registry.versionHistory(null as any), []);
+  assert.ok(new OntologyStore(registry, null as any));
+});

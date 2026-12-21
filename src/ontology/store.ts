@@ -78,6 +78,7 @@ export class OntologyStore {
   }
 
   constructor(registry: OntologyRegistry, options: StoreOptions = {}) {
+    options ??= {};
     this.registry = registry;
     this.now = options.now ?? (() => new Date());
     this.custom = { ...(options.customComputations ?? {}) };
