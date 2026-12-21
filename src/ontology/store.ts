@@ -262,9 +262,9 @@ export class OntologyStore {
     const w = options.where;
     if (w !== undefined && w !== null && (typeof w !== 'object' || Array.isArray(w))) throw new Error(`Metric '${metricName}': where must be an object`);
     for (const k of Object.keys(options.where ?? {})) {
-      if (k !== 'id' && !type.properties[k]) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
+      if (k !== 'id' && !Object.hasOwn(type.properties, k)) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
     }
-    if (options.groupBy !== undefined && !type.properties[options.groupBy]) {
+    if (options.groupBy !== undefined && !Object.hasOwn(type.properties, options.groupBy)) {
       throw new Error(`Metric '${metricName}': cannot group by unknown property '${options.groupBy}'`);
     }
     const rows = this.matching(metric.objectType, options.where ?? {});
