@@ -177,3 +177,12 @@ test("query results survive a persistence round-trip", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("search: no filters returns all; offset past the end is empty but keeps total; sort desc", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", {}).items), ["r1", "r2", "r3", "r4"]);
+  const past = q.search("Record", { offset: 50 });
+  assert.equal(past.total, 4);
+  assert.deepEqual(past.items, []);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "price", op: "exists" }], sort: { property: "price", direction: "desc" } }).items), ["r2", "r1", "r3"]);
+});
