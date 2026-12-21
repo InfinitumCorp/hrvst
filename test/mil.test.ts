@@ -772,6 +772,24 @@ test("a saved note is privacy-filtered again when the field log is reloaded", ()
   }
 });
 
+test("a saved note is filtered before it is cut, so a cut cannot leave part of an email behind", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].note = `${"x".repeat(490)} ivan@mail.ru`;
+    writeFileSync(file, JSON.stringify(saved));
+    const [obs] = new MilStore(file, clock).list();
+    assert.ok(!obs.note.includes("ivan"));
+    assert.ok(obs.note.length <= 500);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a saved redaction label that is not a short word is dropped when the field log is reloaded", () => {
   const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
   const file = join(dir, "mil.json");

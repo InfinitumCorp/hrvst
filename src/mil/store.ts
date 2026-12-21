@@ -297,8 +297,9 @@ function revive(row: unknown): FieldObservation {
   if (item.status !== "held" && item.status !== "released") throw new Error("HRVST MIL data file is damaged");
   if (!(MIL_CLASSES as readonly string[]).includes(item.rawClass ?? "")) throw new Error("HRVST MIL data file is damaged");
   // A saved note is filtered again: a file edited by hand must not bring raw personal data back into the log.
-  const refiltered = privacyFilter(typeof item.note === "string" ? item.note.slice(0, NOTE_MAX) : "");
-  const note = refiltered.text;
+  // It is filtered whole and cut after, so the cut cannot leave half an email or number that the filter no longer matches.
+  const refiltered = privacyFilter(typeof item.note === "string" ? item.note : "");
+  const note = refiltered.text.slice(0, NOTE_MAX);
   const createdAt = validTime(item.createdAt);
   return {
     id: item.id,
