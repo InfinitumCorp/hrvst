@@ -679,3 +679,22 @@ test("a saved note longer than the report limit reloads truncated to it", () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved callsign or clientRef that breaks the report format reloads without it", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "fmt00001" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    Object.assign(saved.observations[0], { callsign: "bad callsign!", clientRef: "x" });
+    writeFileSync(file, JSON.stringify(saved));
+    const again = new MilStore(file, clock);
+    const row = again.list()[0] as Record<string, unknown>;
+    assert.equal("callsign" in row, false);
+    assert.equal("clientRef" in row, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

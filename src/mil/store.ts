@@ -284,8 +284,8 @@ function revive(row: unknown): FieldObservation {
   return {
     id: item.id,
     owner: item.owner,
-    ...(typeof item.callsign === "string" && item.callsign ? { callsign: item.callsign } : {}),
-    ...(typeof item.clientRef === "string" && item.clientRef ? { clientRef: item.clientRef } : {}),
+    ...(typeof item.callsign === "string" && CALLSIGN.test(item.callsign) ? { callsign: item.callsign } : {}),
+    ...(typeof item.clientRef === "string" && CLIENT_REF.test(item.clientRef) ? { clientRef: item.clientRef } : {}),
     rawClass: item.rawClass as MilClass,
     note: typeof item.note === "string" ? item.note.slice(0, NOTE_MAX) : "",
     redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
