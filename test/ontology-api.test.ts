@@ -261,3 +261,25 @@ test("ontology HTTP: service token only, real reads, dry run then committed acti
     await new Promise((r) => server.close(r));
   }
 });
+
+test("ontology API: traversal depth and paging are bounded, bad shapes are 400", () => {
+  const { board, packet } = liveBoard();
+  const audit = new AuditLog();
+  const call = (path: string[], body: Record<string, unknown>) => ontologyRoute({ method: "POST", path, body, actor: SERVICE_ACTOR, board, audit });
+  const base = { objectType: "Packet", id: packet.id, mode: "reachable" };
+  assert.equal(call(["traverse"], { ...base, maxDepth: 2 }).status, 200);
+  // An oversized depth is clamped to the engine maximum, never unbounded.
+  const huge = call(["traverse"], { ...base, maxDepth: 1000 });
+  assert.equal(huge.status, 200);
+  assert.ok((huge.body as any).items.every((n: any) => n.depth <= 6));
+  assert.equal(call(["traverse"], { ...base, maxDepth: 0 }).status, 400);
+  assert.equal(call(["traverse"], { ...base, mode: "teleport" }).status, 400);
+  assert.equal(call(["traverse"], { objectType: "Packet", id: packet.id, mode: "paths" }).status, 400);
+  assert.equal(call(["search"], { objectType: "Packet", limit: -1 }).status, 400);
+  const big = call(["search"], { objectType: "Packet", limit: 1e9 });
+  assert.equal(big.status, 200);
+  assert.ok((big.body as any).items.length <= 1000);
+  assert.equal(call(["search"], { objectType: "Packet", offset: "x" }).status, 400);
+  assert.equal(call(["aggregate"], {}).status, 400);
+  assert.equal(call(["lineage"], { objectType: "Packet", id: packet.id, direction: "sideways" }).status, 400);
+});
