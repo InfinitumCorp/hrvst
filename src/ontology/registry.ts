@@ -122,6 +122,22 @@ export class OntologyRegistry {
         }
       }
     }
+    if (existing) {
+      if (existing.primaryKey !== def.primaryKey) {
+        throw new Error(`ObjectType '${def.name}' v${def.version} cannot change its primary key; register a new object type`);
+      }
+      for (const a of this.actions.values()) {
+        if (a.objectType !== def.name) continue;
+        for (const prop of Object.keys(a.edits ?? {})) {
+          if (!def.properties[prop]) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${prop}', edited by action '${a.name}'`);
+        }
+        for (const rule of a.policies ?? []) {
+          for (const c of rule.columns ?? []) {
+            if (!def.properties[c]) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${c}', used by a policy of action '${a.name}'`);
+          }
+        }
+      }
+    }
     this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
     this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }

@@ -194,3 +194,26 @@ test("validateObject treats null options as omitted", () => {
   assert.deepEqual(r.validateObject("Source", { url: "x" }, null as never).errors, expected);
   assert.deepEqual(r.validateObject("Source", { url: "x" }, null as never), r.validateObject("Source", { url: "x" }));
 });
+
+test("object type upgrades cannot drop properties used by actions or change the primary key", () => {
+  const r = registry();
+  r.registerAction({
+    name: "SetStatus",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: { status: { type: "string" } },
+    edits: { status: { param: "status" } },
+    policies: [{ columns: ["records"] }],
+  } as any);
+  const { status, ...noStatus } = harvestJob.properties;
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: noStatus }), /drops 'status', edited by action 'SetStatus'/);
+  const { records, ...noRecords } = harvestJob.properties;
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: noRecords }), /drops 'records', used by a policy of action 'SetStatus'/);
+  assert.throws(
+    () => r.registerObjectType({ ...harvestJob, version: 2, primaryKey: "status", properties: { ...harvestJob.properties } }),
+    /cannot change its primary key/,
+  );
+  assert.equal(r.getObjectType("HarvestJob")!.version, 1);
+  r.registerObjectType({ ...harvestJob, version: 2, properties: { ...harvestJob.properties, extra: { type: "string" } } });
+  assert.equal(r.getObjectType("HarvestJob")!.version, 2);
+});
