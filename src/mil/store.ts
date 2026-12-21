@@ -279,6 +279,9 @@ function revive(row: unknown): FieldObservation {
   if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon) || Math.abs(item.lat) > 90 || Math.abs(item.lon) > 180) {
     throw new Error("HRVST MIL data file is damaged");
   }
+  if (!item.owner.trim() || item.owner.length > 120 || item.owner === "escrow" || item.owner === "platform") {
+    throw new Error("HRVST MIL data file is damaged");
+  }
   if (item.status !== "held" && item.status !== "released") throw new Error("HRVST MIL data file is damaged");
   if (!(MIL_CLASSES as readonly string[]).includes(item.rawClass ?? "")) throw new Error("HRVST MIL data file is damaged");
   return {
