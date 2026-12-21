@@ -595,3 +595,17 @@ test("traversal: an empty linkTypes list matches no links (not 'all links'), and
   assert.deepEqual(q.paths({ type: "Owner", id: "o1" }, { type: "Record", id: "r1" }, { linkTypes: [] }), []);
   assert.deepEqual(q.neighbours("Record", "r1", { linkTypes: ["fromSource"] }).map((n) => n.id), ["s1"]);
 });
+
+test("search: total ignores paging, offset past the end is empty, and bad limit/offset values are refused", () => {
+  const { q } = build();
+  const page = q.search("Record", { filters: [{ property: "region", op: "eq", value: "msk" }], sort: { property: "id" }, limit: 1, offset: 1 });
+  assert.equal(page.total, 2);
+  assert.deepEqual(ids(page.items), ["r2"]);
+  const past = q.search("Record", { filters: [{ property: "region", op: "eq", value: "msk" }], offset: 5 });
+  assert.equal(past.total, 2);
+  assert.deepEqual(past.items, []);
+  for (const bad of [-1, 1.5, NaN, Infinity, "2" as unknown as number]) {
+    assert.throws(() => q.search("Record", { limit: bad }), /limit/);
+    assert.throws(() => q.search("Record", { offset: bad }), /offset/);
+  }
+});
