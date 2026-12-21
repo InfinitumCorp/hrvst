@@ -668,3 +668,14 @@ test("revision increases on every successful change and is untouched by failed o
   stay(() => s.aggregate("revenue"));
   stay(() => s.listObjects("Record"));
 });
+
+test("a json property holding a nested function is rejected by validation, not by a raw clone error", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  r.registerObjectType({ name: "Doc", version: 1, primaryKey: "id", properties: { id: { type: "string" }, meta: { type: "json" } } });
+  const s = new OntologyStore(r, { now: fixedNow });
+  assert.throws(() => s.createObject("Doc", { id: "d1", meta: { f() {} } }), /Invalid Doc: .*meta.*JSON-serialisable/);
+  assert.equal(s.countObjects("Doc"), 0);
+  s.createObject("Doc", { id: "d2", meta: { a: [1, { b: null }] } });
+  assert.throws(() => s.updateObject("Doc", "d2", { meta: { f() {} } }), /Invalid Doc: .*meta.*JSON-serialisable/);
+  assert.deepEqual(s.getObject("Doc", "d2")!.properties.meta, { a: [1, { b: null }] });
+});

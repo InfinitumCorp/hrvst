@@ -84,7 +84,9 @@ function valueError(name: string, def: PropertyDefinition, val: unknown): string
       return `property '${name}' must be a Date or ISO 8601 string`;
     case 'json':
       try {
-        return JSON.stringify(val) === undefined ? `property '${name}' must be JSON-serialisable` : undefined;
+        if (JSON.stringify(val) === undefined) return `property '${name}' must be JSON-serialisable`;
+        structuredClone(val); // the store clones json values; a function nested inside would throw a raw DataCloneError
+        return undefined;
       } catch {
         return `property '${name}' must be JSON-serialisable`;
       }
