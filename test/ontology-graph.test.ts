@@ -133,3 +133,13 @@ test("stored edges are immutable: callers cannot rewrite recorded lineage", () =
   assert.throws(() => { got.fieldLevel!.push({ upstreamField: "q", downstreamField: "r" }); }, TypeError);
   assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
 });
+
+test("addEdge: an unparseable timestamp and malformed field mappings are rejected without storing the edge", () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), timestamp: "not-a-date" }), /timestamp must be an ISO date/);
+  assert.throws(() => g.addEdge(edge("e", "a", "b", [{ upstreamField: "x", downstreamField: "" }])), /need upstreamField and downstreamField/);
+  assert.throws(() => g.addEdge(edge("e", "a", "b", [null as never])), /need upstreamField and downstreamField/);
+  assert.equal(g.listEdges().length, 0);
+  g.addEdge(edge("e", "a", "b"));
+  assert.equal(g.listEdges().length, 1);
+});
