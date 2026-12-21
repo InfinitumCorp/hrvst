@@ -152,11 +152,11 @@ Privacy: the projection never copies a capture note, a packet observation, check
 facts, a mission brief or answers, photos, or an area. Agents see metadata, links and
 numbers only.
 
-## HTTP and agent surface (`/v1/ontology`, service token only)
+## HTTP and agent surface (`/v1/ontology`, service token)
 
-All routes need the HRVST service token (`Authorization: Bearer <HRVST_API_TOKEN>`);
-a person's Cumulus ID token gets 403. Each request projects the live board; the audit
-log is shared across requests.
+These routes need the HRVST service token (`Authorization: Bearer <HRVST_API_TOKEN>`);
+a person's Cumulus ID token gets 403 (a person uses the `/v1/ontology/me` surface
+below). Each request projects the live board; the audit log is shared across requests.
 
 | Route | Body / query | Returns |
 | --- | --- | --- |
@@ -172,7 +172,8 @@ log is shared across requests.
 (needs `to: { objectType, id }`, plus `maxDepth`, `maxPaths`).
 
 Status codes: 200 planned/applied, 400 invalid request, 403 policy denial, 404 unknown
-object type/metric/object/action, 409 failed pre-condition, 405 wrong method.
+object type/metric/object/action (and a lineage query for an object that does not
+exist), 409 failed pre-condition, 405 wrong method.
 
 Actions with `dryRun: true` return the plan and change nothing. Without it, an
 applied action is committed to `HrvstBackend` first (and saved like any write), then
@@ -192,6 +193,34 @@ curl -s -H "authorization: Bearer $HRVST_API_TOKEN" -H "content-type: applicatio
   http://localhost:8787/v1/ontology/actions/listPacket
 ```
 
+### Person-scoped surface (`/v1/ontology/me`, signed-in Cumulus ID)
+
+The same model is served per person under `/v1/ontology/me/...`. The server projects
+`HrvstBackend.snapshotFor(cid)` instead of the whole board, so the domain's existing
+row- and column-level view applies: the person's own account, captures, packets,
+missions (open ones and their own), grants and credit lines. Other people appear as
+`anonymous` (never as an Account object; links and lineage edges whose other end was
+hidden are skipped, so no hidden id leaks through them) and a third party never sees a
+claimed mission that is not theirs. Nothing private (notes, observations, briefs,
+answers, photos) is projected, exactly as on the service surface.
+
+- `GET /v1/ontology/me` — the model description plus `scope: { view: "person", actor: cid }`;
+  its `tools` point at the `/me` routes.
+- `POST /v1/ontology/me/search | traverse | aggregate | lineage` — same bodies as above,
+  over the person's slice only. Another person's object is 0 rows / 404, never an empty
+  success that hides whether it exists. Metrics count only the person's rows (their
+  packets, their balance, their grants).
+- `POST /v1/ontology/me/actions/:name` — the person actor runs the governed actions and
+  the existing policies decide: their own packet can be listed or kept, a buyer can
+  cancel their own mission, a claimer or a licensee cannot touch someone else's object,
+  service-only actions are denied, and an object outside their view is `not_found`. An
+  applied action commits to `HrvstBackend` and is saved like any write.
+- `GET /v1/ontology/me/audit` — only the caller's own audit entries; the `actor` query
+  parameter is ignored. The chain still verifies over the whole log.
+
+The service token is refused on `/me` (403), and a person's token is refused on the
+service routes (403); neither surface can be asked to act as someone else.
+
 ## Extending it
 
 1. Register the definition on the registry (`registerObjectType`, `registerLinkType`,
@@ -207,5 +236,5 @@ curl -s -H "authorization: Bearer $HRVST_API_TOKEN" -H "content-type: applicatio
 
 `npm test` runs `test/ontology-registry.test.ts`, `test/ontology-store.test.ts`,
 `test/ontology-actions.test.ts`, `test/ontology-query.test.ts`,
-`test/ontology-hrvst.test.ts` and `test/ontology-api.test.ts`; `npm run typecheck`
-checks the types.
+`test/ontology-hrvst.test.ts`, `test/ontology-api.test.ts` and
+`test/ontology-person.test.ts`; `npm run typecheck` checks the types.

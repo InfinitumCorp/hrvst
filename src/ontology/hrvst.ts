@@ -16,6 +16,7 @@ import { OntologyQuery } from './query.ts';
 import { AuditLog } from './audit.ts';
 import { ActionExecutor } from './actions.ts';
 import type { Board } from '../types.ts';
+import { ANONYMOUS } from '../domain.ts';
 import type { LineageEdge, PolicyRule } from './types.ts';
 
 export const HRVST_ONTOLOGY_VERSION = 1;
@@ -262,15 +263,27 @@ export interface ProjectionStats {
 /**
  * Loads board into store and lineage. The store should be empty (the projection is a full
  * rebuild, not a merge). Links whose other end is gone (an erased capture or packet) are skipped.
+ *
+ * The board may also be one person's view (HrvstBackend.snapshotFor(cid)): the row- and
+ * column-level policies of the domain have already been applied there (other people are
+ * `anonymous`, other people's captures, packets and credit lines are absent). The projection
+ * keeps that slice consistent: the anonymous placeholder is never an Account, and links and
+ * lineage edges whose other end was hidden are skipped, so no hidden id leaks through them.
  */
 export function projectBoard(board: Board, registry: OntologyRegistry, store: OntologyStore, lineage: LineageGraph): ProjectionStats {
   const before = { objects: store.countObjects(), links: store.listLinks().length, edges: lineage.listEdges().length };
   const accounts = new Set<string>();
   const addAccount = (id: string | undefined) => {
-    if (typeof id === 'string' && id && !accounts.has(id)) {
+    if (typeof id === 'string' && id && id !== ANONYMOUS && !accounts.has(id)) {
       accounts.add(id);
       store.createObject('Account', { id, kind: HOUSE_ACCOUNTS.has(id) ? id : 'person', balance: board.balances?.[id] ?? 0 });
     }
+  };
+  // Links are made only when both ends were projected (a hidden end is not an error).
+  const linkIf = (linkType: string, sourceId: string, targetId: string) => {
+    const lt = registry.getLinkType(linkType);
+    if (!lt || !store.getObject(lt.sourceType, sourceId) || !store.getObject(lt.targetType, targetId)) return;
+    store.link(linkType, sourceId, targetId);
   };
   for (const id of Object.keys(board.balances ?? {})) addAccount(id);
   for (const c of board.captures) addAccount(c.owner);
@@ -285,6 +298,9 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
   const edge = (up: string, upType: string, down: string, downType: string, transformation: string, timestamp: string, fieldLevel?: LineageEdge['fieldLevel']) => {
     const id = `${transformation}:${up}->${down}`;
     if (lineage.getEdge(id)) return;
+    // Only edges between projected nodes: a person's view carries no hidden upstream or downstream ids.
+    const shown = (n: string, type: string) => type === 'Metric' || (n.startsWith(`${type}:`) && !!store.getObject(type, n.slice(type.length + 1)));
+    if (!shown(up, upType) || !shown(down, downType)) return;
     lineage.addEdge({ id, upstreamId: up, upstreamType: upType, downstreamId: down, downstreamType: downType, transformation, fieldLevel, timestamp });
   };
   const toMetrics = (type: string, id: string, at: string) => {
@@ -313,7 +329,7 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
         observedAt: when(c.observedAt),
       }),
     );
-    store.link('captured', c.owner, c.id);
+    linkIf('captured', c.owner, c.id);
     edge(node('Account', c.owner), 'Account', node('Capture', c.id), 'Capture', 'capture', c.capturedAt);
     toMetrics('Capture', c.id, c.capturedAt);
   }
@@ -345,9 +361,9 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
         observedAt: when(p.observedAt),
       }),
     );
-    store.link('owns', p.owner, p.id);
+    linkIf('owns', p.owner, p.id);
     if (captureIds.has(p.captureId)) {
-      store.link('refinedInto', p.captureId, p.id);
+      linkIf('refinedInto', p.captureId, p.id);
       edge(node('Capture', p.captureId), 'Capture', node('Packet', p.id), 'Packet', 'refine', p.createdAt, [
         { upstreamField: 'note', downstreamField: 'observation' },
         { upstreamField: 'placeLabel', downstreamField: 'placeLabel' },
@@ -362,7 +378,7 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
   for (const p of board.packets) {
     const prev = p.followsUp?.packetId;
     if (prev && prev !== p.id && packets.has(prev)) {
-      store.link('followsUp', p.id, prev);
+      linkIf('followsUp', p.id, prev);
       edge(node('Packet', prev), 'Packet', node('Packet', p.id), 'Packet', 'follow_up', p.createdAt);
     }
   }
@@ -386,10 +402,10 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
         deadline: when(m.deadline),
       }),
     );
-    store.link('posted', m.buyer, m.id);
-    if (m.claimer) store.link('claimed', m.claimer, m.id);
+    linkIf('posted', m.buyer, m.id);
+    if (m.claimer) linkIf('claimed', m.claimer, m.id);
     if (m.packetId && packets.has(m.packetId)) {
-      store.link('submittedFor', m.packetId, m.id);
+      linkIf('submittedFor', m.packetId, m.id);
       edge(node('Packet', m.packetId), 'Packet', node('Mission', m.id), 'Mission', 'submit', m.submittedAt ?? m.createdAt);
     }
     toMetrics('Mission', m.id, m.createdAt);
@@ -397,9 +413,9 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
 
   for (const g of board.grants) {
     store.createObject('Grant', compact({ ...g, followUpAskedAt: undefined }));
-    store.link('licensee', g.licensee, g.id);
+    linkIf('licensee', g.licensee, g.id);
     if (packets.has(g.packetId)) {
-      store.link('licensedAs', g.packetId, g.id);
+      linkIf('licensedAs', g.packetId, g.id);
       edge(node('Packet', g.packetId), 'Packet', node('Grant', g.id), 'Grant', 'license', g.issuedAt, [
         { upstreamField: 'priceCredits', downstreamField: 'priceCredits' },
         { upstreamField: 'priceCredits', downstreamField: 'contributorCredits' },
@@ -412,14 +428,14 @@ export function projectBoard(board: Board, registry: OntologyRegistry, store: On
 
   for (const e of board.ledger) {
     store.createObject('CreditEntry', compact({ id: e.id, account: e.account, delta: e.delta, reason: e.reason, at: e.at }));
-    store.link('ledgerOf', e.account, e.id);
+    linkIf('ledgerOf', e.account, e.id);
     toMetrics('CreditEntry', e.id, e.at);
   }
 
   for (const s of board.signals) {
     store.createObject('Signal', { id: s.id, packetId: s.packetId, type: s.type, delivered: !!s.delivered, createdAt: s.createdAt });
     if (packets.has(s.packetId)) {
-      store.link('signalled', s.packetId, s.id);
+      linkIf('signalled', s.packetId, s.id);
       edge(node('Packet', s.packetId), 'Packet', node('Signal', s.id), 'Signal', 'signal', s.createdAt);
     }
     toMetrics('Signal', s.id, s.createdAt);

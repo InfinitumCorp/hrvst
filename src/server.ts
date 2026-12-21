@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { timingSafeEqual } from "node:crypto";
 import { isIPv6 } from "node:net";
 import { coarseArea, ESCROW, getBackend, HrvstError, isGtin, MISSION_REF, numberFrom, textFrom, type MarketFilter, type MarketSort, type PlaceClass } from "./domain.ts";
-import { CATEGORIES, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
+import { CATEGORIES, type Board, type Category, type Details, type FollowUpStatus, type Mission } from "./types.ts";
 import { firmSuite } from "./firm.ts";
 import { clientAddress, formatGeoLog, geoRoutingNote, headerHost, openGeoHook, type GeoHook } from "./geo-hook.ts";
 import { applyGeoRoutingFlag, formatGeoSwitch, loadSettings, saveSettings, settingsPath, type HrvstSettings } from "./settings.ts";
@@ -1334,17 +1334,29 @@ export function createHrvstServer(
       }
 
       // The ontology: governed query, traversal, metrics, lineage and actions for AI agents.
-      // Service token only: the projection holds metadata and numbers, never private words.
+      // Service token: the whole board, metadata and numbers only (never private words).
+      // A signed-in person: /v1/ontology/me/... over their own slice (snapshotFor), never anyone else's.
       if (resource === "ontology") {
-        serviceOnly(who);
+        const personal = parts[2] === "me";
+        let actor: { id: string; roles: string[] };
+        let board: Board;
+        if (personal) {
+          if (who.kind !== "person") throw new HrvstError("the personal ontology is for a signed-in person", 403);
+          actor = { id: who.profile.cid, roles: ["person"] };
+          board = store.snapshotFor(who.profile.cid);
+        } else {
+          serviceOnly(who);
+          actor = { id: "service", roles: ["service"] };
+          board = store.snapshot();
+        }
         const body = req.method === "POST" ? await readBody(req) : {};
         const result = ontologyRoute({
           method: req.method ?? "GET",
           path: parts.slice(2),
           body,
           query: url.searchParams,
-          actor: { id: "service", roles: ["service"] },
-          board: store.snapshot(),
+          actor,
+          board,
           audit: ontologyAudit,
           commit: (plan) => hrvstCommit(store, plan),
         });
