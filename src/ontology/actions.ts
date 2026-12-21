@@ -147,9 +147,9 @@ export class ActionExecutor {
       after = {};
       for (const [k, v] of Object.entries(patch)) if (v !== null) after[k] = v;
       for (const [k, p] of Object.entries(type.properties)) {
-        if (after[k] === undefined && p.defaultValue !== undefined) after[k] = iso(structuredClone(p.defaultValue));
+        if (!Object.hasOwn(after, k) && p.defaultValue !== undefined) after[k] = iso(structuredClone(p.defaultValue));
       }
-      base.objectId = after[type.primaryKey] === undefined ? '' : String(after[type.primaryKey]);
+      base.objectId = !Object.hasOwn(after, type.primaryKey) ? '' : String(after[type.primaryKey]);
       // For create, row-level conditions see the object to be created.
       decision = evaluatePolicies(def.policies, actor, after);
       if (!decision.allowed) return fail('denied', [decision.reason!]);
