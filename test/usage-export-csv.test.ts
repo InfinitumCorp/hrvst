@@ -27,6 +27,11 @@ test("a formula-looking value cannot run in a spreadsheet", () => {
   assert.ok(csv.split("\r\n")[1].includes("'=HYPERLINK"), "a leading = is prefixed with an apostrophe");
 });
 
+test("a bare numeric props value stays a number, not apostrophe-prefixed text", () => {
+  const csv = usageEventsCsv([{ app: "veil", name: "temp", at: "2026-12-05T10:00:00.000Z", props: -5 }]);
+  assert.equal(csv.split("\r\n")[1], "veil,temp,2026-12-05T10:00:00.000Z,-5");
+});
+
 test("an app the person never used gives only the header", () => {
   const u = new UsageLedger();
   const out = u.exportApp("cid:nobody", "veil");
