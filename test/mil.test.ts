@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { billingEnabled } from "../src/billing.ts";
 import { milEdition } from "../src/mil/edition.ts";
-import { argusCsv, argusJsonl, cotEvents, cotType } from "../src/mil/feed.ts";
+import { ARGUS_SENSOR, argusCsv, argusJsonl, cotEvents, cotType, toArgusObservation } from "../src/mil/feed.ts";
 import { dispatchMil } from "../src/mil/http.ts";
 import { MIL_PAGE_CSP, milAsset } from "../src/mil/page.ts";
 import { MilStore } from "../src/mil/store.ts";
@@ -283,6 +283,22 @@ test("a saved MIL file round-trips the observation id", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("toArgusObservation maps the report fields and does not carry the observer's identity", () => {
+  const store = new MilStore(undefined, clock);
+  const { observation: obs } = report(store);
+  const out = toArgusObservation(obs);
+  assert.equal(out.detection_id, obs.id);
+  assert.equal(out.sensor, ARGUS_SENSOR);
+  assert.equal(out.timestamp, obs.observedAt);
+  assert.equal(out.raw_class, "vehicle");
+  assert.equal(out.lat, obs.lat);
+  assert.equal(out.lon, obs.lon);
+  assert.equal(out.remarks, obs.note);
+  const text = JSON.stringify(out);
+  assert.ok(!text.includes("cid:ada") && !text.includes("ZEBRA91") && !text.includes("clientref01"));
+  assert.ok(!text.includes("ivan@mail.ru"));
 });
 
 test("argusCsv keeps a negative longitude numeric, writes booleans, and guards a formula in remarks", () => {
