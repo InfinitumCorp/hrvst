@@ -65,7 +65,9 @@ export function statementCsv(entries: CreditEntry[], { from = -Infinity, to = In
   for (const e of entries) {
     balance += e.delta;
     const at = Date.parse(e.at);
-    if (at >= from && at <= to) rows.push([e.at, e.delta, balance, e.reason, e.ref]);
+    // An unparseable time compares false against any bound; without a range it must still be listed, or the
+    // statement would omit a line that the running balance already counts.
+    if ((from === -Infinity && to === Infinity) || (at >= from && at <= to)) rows.push([e.at, e.delta, balance, e.reason, e.ref]);
   }
   return toCsv(["at", "credits", "balance", "reason", "paymentRef"], rows);
 }

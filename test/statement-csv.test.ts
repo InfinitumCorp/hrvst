@@ -51,3 +51,12 @@ test("GET /v1/me/statement.csv gives a person only their own lines", async () =>
     await new Promise((r) => server.close(r));
   }
 });
+
+test("statementCsv: without a range every line is listed, even one whose time cannot be parsed", () => {
+  const entries = [
+    { id: "1", account: "a", delta: 10, reason: "x", at: "2026-01-01T00:00:00.000Z" },
+    { id: "2", account: "a", delta: 5, reason: "y", at: "not a date" },
+  ] as CreditEntry[];
+  assert.equal(statementCsv(entries).trim().split("\r\n").length, 3);
+  assert.equal(statementCsv(entries, { from: 0 }).trim().split("\r\n").length, 2, "a range still needs a valid time");
+});
