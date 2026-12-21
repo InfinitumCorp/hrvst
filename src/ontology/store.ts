@@ -342,10 +342,18 @@ export class OntologyStore {
       if (!staging.objects.get(lt.sourceType)?.has(l.sourceId) || !staging.objects.get(lt.targetType)?.has(l.targetId)) {
         throw new Error(`Snapshot link '${l.id}' points at a missing object`);
       }
-      const errs = linkPropertyErrors(lt, l.properties ?? {});
+      // Links carry no version, so for an upgraded link type shed properties a newer version dropped.
+      let link = l;
+      const lp = l.properties;
+      if (lt.version > 1 && lp && typeof lp === 'object' && !Array.isArray(lp)) {
+        const kept = Object.fromEntries(Object.entries(lp).filter(([k]) => Object.hasOwn(lt.properties ?? {}, k)));
+        link = { ...l, ...(Object.keys(kept).length ? { properties: kept } : { properties: undefined }) };
+        if (!link.properties) delete link.properties;
+      }
+      const errs = linkPropertyErrors(lt, link.properties ?? {});
       if (errs.length) throw new Error(`Snapshot link '${l.id}': ${errs.join('; ')}`);
       staging.checkCardinality(lt, l.sourceId, l.targetId);
-      staging.links.set(l.id, clone(l));
+      staging.links.set(l.id, clone(link));
     }
     this.objects = staging.objects;
     this.links = staging.links;

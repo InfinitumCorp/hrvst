@@ -337,3 +337,17 @@ test("restoring a snapshot sheds properties dropped by a newer type version, but
   bad.objects[0].version = 2;
   assert.throws(() => s.restore(bad), /Unknown property 'bogus'/);
 });
+
+test("restoring a snapshot sheds link properties dropped by a newer link type version", () => {
+  const r = new OntologyRegistry();
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  r.registerObjectType({ name: "A", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.registerLinkType({ name: "rel", version: 1, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { old: { type: "string" }, w: { type: "number" } } });
+  s.createObject("A", { id: "a1" });
+  s.createObject("A", { id: "a2" });
+  s.link("rel", "a1", "a2", { old: "x", w: 2 });
+  const snap = s.snapshot();
+  r.registerLinkType({ name: "rel", version: 2, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number" } } });
+  s.restore(snap);
+  assert.deepEqual(s.listLinks()[0].properties, { w: 2 });
+});
