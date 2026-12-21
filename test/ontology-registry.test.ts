@@ -85,6 +85,8 @@ test("link types: cardinality and endpoints are checked, and endpoints cannot ch
   r.registerLinkType({ name: "feeds", version: 2, sourceType: "Source", targetType: "HarvestJob", cardinality: "many-to-many" });
   assert.equal(r.getLinkType("feeds")!.cardinality, "many-to-many");
   assert.deepEqual(r.linkTypesFor("HarvestJob").map((l) => l.name), ["feeds"]);
+  r.registerLinkType({ name: "tagged", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "many-to-many", properties: { weight: { type: "number" } } });
+  assert.throws(() => r.registerLinkType({ name: "tagged", version: 2, sourceType: "Source", targetType: "HarvestJob", cardinality: "many-to-many", properties: { weight: { type: "string" } } }), /cannot change the type of 'weight' from number to string/);
 });
 
 test("metrics: one canonical computation per name, over a real number property", () => {

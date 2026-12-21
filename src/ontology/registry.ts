@@ -193,6 +193,15 @@ export class OntologyRegistry {
       throw new Error(`LinkType '${def.name}' cannot change its source or target type; register a new link type`);
     }
     const upgrade = this.bump('linkType', 'LinkType', def.name, def.version, existing);
+    if (existing) {
+      // Stored link properties were validated against the old types; a retyped one would orphan them.
+      for (const [prop, old] of Object.entries(existing.properties ?? {})) {
+        const next = def.properties?.[prop];
+        if (next && next.type !== old.type) {
+          throw new Error(`LinkType '${def.name}' v${def.version} cannot change the type of '${prop}' from ${old.type} to ${next.type}`);
+        }
+      }
+    }
     this.linkTypes.set(def.name, { ...def });
     this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
