@@ -215,25 +215,33 @@ export class ActionExecutor {
   /**
    * Runs an action. With dryRun the planned change is returned and nothing is committed or
    * logged. Otherwise the attempt is written to the audit log whatever the outcome.
+   * With `commit`, the planned change is handed to that function (the system of record)
+   * instead of the ontology store; if it throws, the action is rejected and logged so.
    */
-  public execute(actionName: string, actor: Actor, request: ActionRequest = {}, options: { dryRun?: boolean } = {}): ActionResult {
+  public execute(actionName: string, actor: Actor, request: ActionRequest = {}, options: { dryRun?: boolean; commit?: (plan: ActionResult) => void } = {}): ActionResult {
     const planned = this.plan(actionName, actor, request);
     if (options.dryRun) return planned;
     const result: ActionResult = { ...planned, dryRun: false };
     if (planned.ok) {
       try {
-        if (planned.kind === 'update') {
-          const patch: Record<string, unknown> = {};
-          for (const k of planned.changedFields) patch[k] = planned.after![k] === undefined ? null : planned.after![k];
-          if (Object.keys(patch).length) this.store.updateObject(planned.objectType, planned.objectId, patch);
-        } else if (planned.kind === 'create') {
-          this.store.createObject(planned.objectType, planned.after!);
+        if (options.commit) {
+          options.commit(planned);
+          result.status = 'applied';
+          result.after = planned.after;
         } else {
-          this.store.deleteObject(planned.objectType, planned.objectId);
+          if (planned.kind === 'update') {
+            const patch: Record<string, unknown> = {};
+            for (const k of planned.changedFields) patch[k] = planned.after![k] === undefined ? null : planned.after![k];
+            if (Object.keys(patch).length) this.store.updateObject(planned.objectType, planned.objectId, patch);
+          } else if (planned.kind === 'create') {
+            this.store.createObject(planned.objectType, planned.after!);
+          } else {
+            this.store.deleteObject(planned.objectType, planned.objectId);
+          }
+          result.status = 'applied';
+          const stored = planned.kind === 'delete' ? null : this.store.getObject(planned.objectType, planned.objectId)?.properties ?? null;
+          result.after = stored;
         }
-        result.status = 'applied';
-        const stored = planned.kind === 'delete' ? null : this.store.getObject(planned.objectType, planned.objectId)?.properties ?? null;
-        result.after = stored;
       } catch (e) {
         result.ok = false;
         result.status = 'invalid';

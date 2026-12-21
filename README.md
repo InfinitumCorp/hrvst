@@ -374,6 +374,10 @@ Each packet's proof is a SHA-256 over the previous packet's proof, the capture's
 
 On start, a data file whose chain does not hold is logged as a warning.
 
+## Ontology (Databricks-style)
+
+A governed semantic layer over the board, for AI agents: typed object types (Account, Capture, Packet, Mission, Grant, CreditEntry, Signal), typed links with cardinality, governed metrics with one canonical computation each, lineage and impact analysis (object- and field-level), governed action types with RBAC/ABAC row and column policies, pre-conditions, dry-run planning and an append-only, SHA-256 hash-chained audit log. Served under `/v1/ontology` with the service token (describe + MCP-style tool descriptors, search, traverse, aggregate, lineage, actions, audit); committed actions change the real backend. The projection never copies notes, observations, briefs, answers, photos or areas. Set `HRVST_ONTOLOGY_AUDIT_FILE` to persist the action audit log as JSON Lines (re-verified on start). See [docs/ONTOLOGY.md](docs/ONTOLOGY.md).
+
 ## Storage
 
 Set `HRVST_DATA_FILE` (for example `data/hrvst.json`) to keep captures, packets, missions, grants, the credit ledger and the proof-chain tip across restarts. Each successful change is written before the reply goes out, to a temporary file that is flushed to disk and then renamed over the old one, with owner-only permissions. A save that fails (a full disk) leaves the old file as it was. A new data file starts empty; set `HRVST_SEED=1` once to load the demo data. Without `HRVST_DATA_FILE` everything lives in memory with the demo data, and a restart loses it. The file holds personal data, so keep it out of git (`data/` is ignored) and on an encrypted disk. One process per data file.
