@@ -14,7 +14,8 @@ import type { CreditEntry, Delivery } from "./types.ts";
 /** Text for a non-string cell: a Date as ISO, a plain object as JSON (never "[object Object]"), the rest as String. */
 function cellText(value: unknown): string {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? "" : value.toISOString();
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+  const hasObject = Array.isArray(value) && value.some((v) => v !== null && typeof v === "object");
+  if (value !== null && typeof value === "object" && (!Array.isArray(value) || hasObject)) {
     try { return JSON.stringify(value) ?? ""; } catch { return ""; }
   }
   return String(value);
