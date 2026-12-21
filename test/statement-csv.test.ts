@@ -72,3 +72,8 @@ test("statementCsv: bounds are inclusive, a one-sided range works, and the balan
   assert.deepEqual(rows({ to: Date.parse("2026-01-02T00:00:00.000Z") }), ["10", "15"]);
   assert.deepEqual(rows({ from: Date.parse("2026-01-02T00:00:00.000Z"), to: Date.parse("2026-01-02T00:00:00.000Z") }), ["15"]);
 });
+
+test("statementCsv: a reason or payment ref that starts like a formula is defused, negative credits stay numeric", () => {
+  const out = statementCsv([line("2026-01-01T00:00:00.000Z", -3, "=HYPERLINK(\"x\")", "+123")]);
+  assert.equal(out.split("\r\n")[1], `2026-01-01T00:00:00.000Z,-3,-3,"'=HYPERLINK(""x"")",'+123`);
+});
