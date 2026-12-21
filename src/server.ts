@@ -26,6 +26,8 @@ import { dailyCsv, dashboardCsv } from "./harvest-daily.ts";
 import { DAILY_KEEP_DAYS, DAILY_MIN_PEOPLE } from "./harvest-daily.ts";
 import { billingEnabled, checkRevenueUrl, createRevenueClient, planCard, returnNotice, startBuyerAccess, BUYER_PLAN, type RevenueClient } from "./billing.ts";
 import { BACKUP_MAX_DAYS, backupAtStart, backupDataFile } from "./backup.ts";
+import { hrvstCommit, ontologyRoute } from "./ontology/api.ts";
+import { AuditLog } from "./ontology/audit.ts";
 import { dispatchMil } from "./mil/http.ts";
 import { milAsset, MIL_PAGE_CSP } from "./mil/page.ts";
 import { openMilStore } from "./mil/store.ts";
@@ -653,6 +655,9 @@ export function createHrvstServer(
   // Answers go to Google's free Gemini tier first when GEMINI_API_KEY is set, then the existing AI_BASE_URL / OmniRoute.
   const search = searchRoutesFromEnv(process.env, { prefix: "/v1/search", chat: searchAnswerChat(process.env) });
   const stats: ServerStats = { startedAt: Date.now(), requests: 0, byStatus: { "2xx": 0, "3xx": 0, "4xx": 0, "5xx": 0 }, rateLimited: 0, saves: 0, lastSaveMs: 0, maxSaveMs: 0 };
+  // Ontology action audit log: append-only and hash-chained. Kept in memory unless
+  // HRVST_ONTOLOGY_AUDIT_FILE names a JSON Lines file (re-verified when the server starts).
+  const ontologyAudit = new AuditLog({ file: env.HRVST_ONTOLOGY_AUDIT_FILE?.trim() || undefined });
   const accessLog = options?.accessLog ?? null;
   // Each reply waits until its change is on disk; changes made meanwhile share one save.
   const commit = createCommitter(() => {
@@ -1326,6 +1331,26 @@ export function createHrvstServer(
         const body = await readBody(req);
         const scoreId = body.architectScoreId === undefined ? undefined : text(body, "architectScoreId");
         return await saved(200, store.markDelivered(id, scoreId));
+      }
+
+      // The ontology: governed query, traversal, metrics, lineage and actions for AI agents.
+      // Service token only: the projection holds metadata and numbers, never private words.
+      if (resource === "ontology") {
+        serviceOnly(who);
+        const body = req.method === "POST" ? await readBody(req) : {};
+        const result = ontologyRoute({
+          method: req.method ?? "GET",
+          path: parts.slice(2),
+          body,
+          query: url.searchParams,
+          actor: { id: "service", roles: ["service"] },
+          board: store.snapshot(),
+          audit: ontologyAudit,
+          commit: (plan) => hrvstCommit(store, plan),
+        });
+        // Only an applied action changed the board: save it before replying, as for any write.
+        const applied = typeof result.body === "object" && result.body !== null && (result.body as { status?: unknown }).status === "applied";
+        return applied ? await saved(result.status, result.body) : json(res, result.status, result.body);
       }
 
       // Operations: counts and timings for monitoring. No personal data.
