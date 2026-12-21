@@ -268,6 +268,10 @@ function validTime(value: unknown, fallback?: string): string {
   return new Date(Number.isFinite(t) ? t : 0).toISOString();
 }
 
+function laterOf(a: string, b: string): string {
+  return Date.parse(a) < Date.parse(b) ? b : a;
+}
+
 /** A saved number outside its documented range reloads clamped to it, as a new report would be. */
 function savedNumber(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -316,7 +320,8 @@ function revive(row: unknown): FieldObservation {
     createdAt,
     status: item.status,
     // A released report whose saved release time is unusable was released no earlier than it was created.
-    ...(item.status === "released" ? { releasedAt: validTime(item.releasedAt, createdAt) } : {}),
+    // A release time before the creation time is impossible, so it reloads as the creation time.
+    ...(item.status === "released" ? { releasedAt: laterOf(validTime(item.releasedAt, createdAt), createdAt) } : {}),
   };
 }
 

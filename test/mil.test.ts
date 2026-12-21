@@ -884,3 +884,21 @@ test("a released report with an unusable saved releasedAt reloads released at it
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a released report whose saved releasedAt precedes its creation reloads released at its creation time", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    const { observation } = report(store, {});
+    store.release(observation.id);
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].releasedAt = "1999-01-01T00:00:00.000Z";
+    writeFileSync(file, JSON.stringify(saved));
+    const rel = new MilStore(file, clock).list()[0];
+    assert.equal(rel.releasedAt, rel.createdAt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
