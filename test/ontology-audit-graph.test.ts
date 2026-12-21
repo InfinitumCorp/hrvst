@@ -516,3 +516,22 @@ test('object ids that look like Object.prototype members are ordinary nodes', ()
   assert.equal(g.getEdge('__proto__')?.downstreamId, 'constructor');
   assert.equal(g.getEdge('valueOf'), undefined);
 });
+
+test('fieldImpact reports each downstream field once and stays linear on a long chain of diamonds', () => {
+  const g = new LineageGraph();
+  const mk = (id: string, up: string, down: string): LineageEdge => ({
+    id, upstreamId: up, upstreamType: 'T', downstreamId: down, downstreamType: 'T', transformation: 'x',
+    timestamp: '2026-01-01T00:00:00Z', fieldLevel: [{ upstreamField: 'f', downstreamField: 'f' }],
+  });
+  const n = 40;
+  for (let i = 0; i < n; i++) {
+    g.addEdge(mk(`l${i}`, `n${i}`, `l${i}`));
+    g.addEdge(mk(`r${i}`, `n${i}`, `r${i}`));
+    g.addEdge(mk(`lj${i}`, `l${i}`, `n${i + 1}`));
+    g.addEdge(mk(`rj${i}`, `r${i}`, `n${i + 1}`));
+  }
+  const out = g.fieldImpact('n0', 'f'); // 2^40 routes, 3n distinct fields
+  assert.equal(out.length, 3 * n);
+  assert.equal(new Set(out.map((r) => r.objectId)).size, out.length);
+  assert.ok(out.every((r) => r.field === 'f'));
+});
