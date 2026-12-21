@@ -83,3 +83,9 @@ test("statementCsv: an inverted range (from after to) lists no lines but still w
   const out = statementCsv(entries, { from: Date.parse("2026-03-01T00:00:00.000Z"), to: Date.parse("2026-01-01T00:00:00.000Z") });
   assert.equal(out, "at,credits,balance,reason,paymentRef\r\n");
 });
+
+test("statementCsv: a non-finite delta does not poison the running balance", () => {
+  const entries = [line("2026-01-01T00:00:00.000Z", 100, "top up"), line("2026-01-02T00:00:00.000Z", NaN, "corrupt"), line("2026-01-03T00:00:00.000Z", -40, "license")];
+  const rows = statementCsv(entries).trim().split("\r\n");
+  assert.equal(rows[3].split(",")[2], "60");
+});

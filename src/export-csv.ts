@@ -73,7 +73,7 @@ export function statementCsv(entries: CreditEntry[], { from = -Infinity, to = In
   let balance = 0;
   const rows: unknown[][] = [];
   for (const e of entries) {
-    balance += e.delta;
+    if (Number.isFinite(e.delta)) balance += e.delta; // a corrupt delta must not turn every later balance into NaN
     const at = Date.parse(e.at);
     // An unparseable time compares false against any bound; without a range it must still be listed, or the
     // statement would omit a line that the running balance already counts.
