@@ -211,7 +211,7 @@ export class OntologyQuery {
 
     let candidates = this.objectsByType.get(type) ?? [];
     // Narrow with the equality index when a scalar eq filter is present.
-    const eq = filters.find((f) => f.op === 'eq' && f.property !== 'id' && f.value !== null && typeof f.value !== 'object' && def.properties[f.property].type !== 'datetime');
+    const eq = filters.find((f) => f.op === 'eq' && f.property !== 'id' && f.value !== undefined && f.value !== null && typeof f.value !== 'object' && def.properties[f.property].type !== 'datetime');
     if (eq) {
       const ids = this.eqIndex.get(type)?.get(eq.property)?.get(JSON.stringify(eq.value)) ?? new Set<string>();
       candidates = candidates.filter((o) => ids.has(o.id));

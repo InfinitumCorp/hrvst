@@ -177,3 +177,8 @@ test("query results survive a persistence round-trip", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("search: eq without a value matches objects missing the property (index is not used)", () => {
+  const { q } = build();
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "eq" }] }).items), ["r4"]);
+});
