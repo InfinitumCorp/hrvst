@@ -93,6 +93,7 @@ export class ActionExecutor {
 
   /** Works out what the action would do without changing anything or writing the audit log. */
   public plan(actionName: string, actor: Actor, request: ActionRequest = {}): ActionResult {
+    request ??= {};
     const def = this.registry.getAction(actionName);
     const kind = def?.kind ?? 'update';
     const base: ActionResult = {
@@ -217,8 +218,9 @@ export class ActionExecutor {
    * logged. Otherwise the attempt is written to the audit log whatever the outcome.
    */
   public execute(actionName: string, actor: Actor, request: ActionRequest = {}, options: { dryRun?: boolean } = {}): ActionResult {
+    request ??= {};
     const planned = this.plan(actionName, actor, request);
-    if (options.dryRun) return planned;
+    if (options?.dryRun) return planned;
     const result: ActionResult = { ...planned, dryRun: false };
     if (planned.ok) {
       try {

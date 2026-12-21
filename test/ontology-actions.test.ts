@@ -229,3 +229,14 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("null request and options are treated as omitted instead of throwing", () => {
+  const { store, ex } = setup();
+  const res = ex.execute("purgeJob", admin, null as any, null as any);
+  assert.equal(res.ok, false);
+  assert.equal(res.status, "invalid");
+  assert.match(res.errors.join(), /objectId is required/);
+  assert.equal(ex.plan("purgeJob", admin, null as any).status, "invalid");
+  assert.equal(store.getObject("HarvestJob", "j1")?.id, "j1");
+  assert.equal(ex.execute("purgeJob", admin, { objectId: "j1" }, null as any).status, "applied");
+});
