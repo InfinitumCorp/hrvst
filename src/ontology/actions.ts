@@ -203,7 +203,7 @@ export class ActionExecutor {
       const computed = def.apply(object ? structuredClone(object) : null, structuredClone(params));
       if (!computed || typeof computed !== 'object' || Array.isArray(computed)) throw new Error(`Action '${def.name}': apply must return an object`);
       for (const [k, v] of Object.entries(computed)) {
-        if (!type.properties[k]) throw new Error(`Action '${def.name}': apply set unknown property '${k}'`);
+        if (!Object.hasOwn(type.properties, k)) throw new Error(`Action '${def.name}': apply set unknown property '${k}'`);
         if ((def.kind ?? 'update') === 'update' && k === type.primaryKey && String(v) !== String(object?.[k])) {
           throw new Error(`Action '${def.name}': cannot change primary key '${k}'`);
         }

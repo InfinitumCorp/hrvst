@@ -117,7 +117,7 @@ export class OntologyRegistry {
     if (existing) {
       // A new version may add properties but not drop one that links, metrics or actions still use.
       for (const m of this.metrics.values()) {
-        if (m.objectType === def.name && m.property && !def.properties[m.property]) {
+        if (m.objectType === def.name && m.property && !Object.hasOwn(def.properties, m.property)) {
           throw new Error(`ObjectType '${def.name}' v${def.version} drops '${m.property}', used by metric '${m.name}'`);
         }
       }
@@ -141,7 +141,7 @@ export class OntologyRegistry {
       for (const a of this.actions.values()) {
         if (a.objectType !== def.name) continue;
         for (const prop of Object.keys(a.edits ?? {})) {
-          if (!def.properties[prop]) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${prop}', edited by action '${a.name}'`);
+          if (!Object.hasOwn(def.properties, prop)) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${prop}', edited by action '${a.name}'`);
           const src = a.edits?.[prop];
           if (def.properties[prop].required && src && 'value' in src && src.value === null) {
             throw new Error(`ObjectType '${def.name}' v${def.version} makes '${prop}' required, but action '${a.name}' clears it`);
@@ -149,7 +149,7 @@ export class OntologyRegistry {
         }
         for (const rule of a.policies ?? []) {
           for (const c of rule.columns ?? []) {
-            if (!def.properties[c]) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${c}', used by a policy of action '${a.name}'`);
+            if (!Object.hasOwn(def.properties, c)) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${c}', used by a policy of action '${a.name}'`);
           }
         }
       }
@@ -255,9 +255,9 @@ export class OntologyRegistry {
     } else if (def.computation !== 'count') {
       if (!def.property) throw new Error(`Metric '${def.name}': ${def.computation} needs a property`);
       const prop = type.properties[def.property];
-      if (!prop) throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
+      if (!Object.hasOwn(type.properties, def.property) || !prop) throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
       if (prop.type !== 'number') throw new Error(`Metric '${def.name}': ${def.computation} needs a number property, '${def.property}' is ${prop.type}`);
-    } else if (def.property && !type.properties[def.property]) {
+    } else if (def.property && !Object.hasOwn(type.properties, def.property)) {
       throw new Error(`Metric '${def.name}': '${def.objectType}' has no property '${def.property}'`);
     }
     // One canonical computation per metric name: changing it needs a version bump.
@@ -394,7 +394,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     if (rule.condition !== undefined && typeof rule.condition !== 'function') throw new Error(`${label}: policy ${i + 1} condition must be a function`);
     if (rule.attributeEquals !== undefined && !rule.attribute) throw new Error(`${label}: policy ${i + 1} attributeEquals needs an attribute`);
     for (const c of rule.columns ?? []) {
-      if (!target.properties[c]) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
+      if (!Object.hasOwn(target.properties, c)) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
     }
   }
 }

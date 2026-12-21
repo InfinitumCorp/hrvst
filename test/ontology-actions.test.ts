@@ -247,6 +247,7 @@ test("pre-conditions, apply misuse and duplicate creates are rejected and audite
   r.registerAction({ ...base, name: "throws", preConditions: [() => { throw new Error("boom"); }], edits: { status: { value: "x" } } });
   r.registerAction({ ...base, name: "truthy", preConditions: [(() => 1) as any], edits: { status: { value: "x" } } });
   r.registerAction({ ...base, name: "badProp", apply: () => ({ nope: 1 }) as any });
+  r.registerAction({ ...base, name: "protoProp", apply: () => ({ toString: 1 }) as any });
   r.registerAction({ ...base, name: "badKey", apply: () => ({ id: "other" }) });
   r.registerAction({ ...base, name: "notObject", apply: (() => [1]) as any });
   r.registerAction({ ...base, name: "dup", kind: "create", parameters: { id: { type: "string", required: true }, owner: { type: "string", required: true } }, edits: { id: { param: "id" }, owner: { param: "owner" } } });
@@ -258,6 +259,7 @@ test("pre-conditions, apply misuse and duplicate creates are rejected and audite
   // Only a strict `true` passes a pre-condition.
   assert.equal(ex.execute("truthy", admin, { objectId: "j1" }).status, "precondition_failed");
   assert.match(ex.execute("badProp", admin, { objectId: "j1" }).errors[0], /unknown property 'nope'/);
+  assert.match(ex.execute("protoProp", admin, { objectId: "j1" }).errors[0], /unknown property 'toString'/);
   assert.match(ex.execute("badKey", admin, { objectId: "j1" }).errors[0], /cannot change primary key/);
   assert.match(ex.execute("notObject", admin, { objectId: "j1" }).errors[0], /must return an object/);
   const d = ex.execute("dup", admin, { params: { id: "j1", owner: "u9" } });
@@ -266,7 +268,7 @@ test("pre-conditions, apply misuse and duplicate creates are rejected and audite
 
   assert.deepEqual(store.getObject("HarvestJob", "j1")!.properties, before);
   const entries = audit.entries();
-  assert.equal(entries.length, 6);
+  assert.equal(entries.length, 7);
   assert.ok(entries.every((e) => e.outcome === "rejected" && e.reason));
   assert.equal(verifyChain(entries).valid, true);
 });
