@@ -142,6 +142,10 @@ export class OntologyRegistry {
         if (a.objectType !== def.name) continue;
         for (const prop of Object.keys(a.edits ?? {})) {
           if (!def.properties[prop]) throw new Error(`ObjectType '${def.name}' v${def.version} drops '${prop}', edited by action '${a.name}'`);
+          const src = a.edits?.[prop];
+          if (def.properties[prop].required && src && 'value' in src && src.value === null) {
+            throw new Error(`ObjectType '${def.name}' v${def.version} makes '${prop}' required, but action '${a.name}' clears it`);
+          }
         }
         for (const rule of a.policies ?? []) {
           for (const c of rule.columns ?? []) {

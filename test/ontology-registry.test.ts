@@ -267,3 +267,16 @@ test("link type upgrade refuses a newly required property without a default", ()
   r.registerLinkType({ name: "rel", version: 2, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number" }, n: { type: "string", required: true, defaultValue: "x" } } });
   assert.equal(r.getLinkType("rel")!.version, 2);
 });
+
+test("object type upgrades cannot make required a property that an action clears", () => {
+  const r = registry();
+  r.registerAction({
+    name: "ClearRecords",
+    version: 1,
+    objectType: "HarvestJob",
+    parameters: {},
+    edits: { records: { value: null } },
+  } as any);
+  const props = { ...harvestJob.properties, records: { ...harvestJob.properties.records, required: true, defaultValue: 0 } };
+  assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: props }), /makes 'records' required, but action 'ClearRecords' clears it/);
+});
