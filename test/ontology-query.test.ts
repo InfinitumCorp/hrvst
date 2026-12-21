@@ -194,3 +194,15 @@ test("search: eq without a value matches objects missing the property (index is 
   const { q } = build();
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "title", op: "eq" }] }).items), ["r4"]);
 });
+
+test("search: malformed filters are rejected with clear errors", () => {
+  const { q } = build();
+  const bad = (filter: object, re: RegExp) => assert.throws(() => q.search("Record", { filters: [filter as never] }), re);
+  bad({ property: "region", op: "in", value: "eu" }, /in: value must be an array/);
+  bad({ property: "price", op: "contains", value: "1" }, /needs a string property and a string value/);
+  bad({ property: "title", op: "prefix", value: 5 }, /needs a string property and a string value/);
+  bad({ property: "title", op: "exists", value: "yes" }, /exists: value must be boolean/);
+  bad({ property: "price", op: "gt", value: "5" }, /does not suit a number property/);
+  bad({ property: "title", op: "bogus", value: "x" }, /Unknown filter operator/);
+  bad({ property: "nope", op: "eq", value: "x" }, /has no property/);
+});
