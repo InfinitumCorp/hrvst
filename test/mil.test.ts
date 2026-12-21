@@ -496,3 +496,18 @@ test("cotEvents escapes markup in remarks so a note cannot inject XML elements",
   assert.match(xml, /<remarks>person: &lt;\/remarks&gt;&lt;event uid=&quot;x&quot;\/&gt;&amp;&apos;<\/remarks>/);
   assert.equal(xml.match(/<event /g)?.length, 1);
 });
+
+test("cotEvents emits one event per row in order, and an unparseable time still yields an ISO stale", () => {
+  const base = {
+    sensor: "HRVST-SOLDIER" as const, lat: 1, lon: 2, alt_m: 3, velocity_mps: 0, heading_deg: 0,
+    raw_class: "friendly" as const, confidence: 0.5, spectrum_anomaly: false, is_potential_threat: false, remarks: "",
+  };
+  const xml = cotEvents([
+    { ...base, detection_id: "a", timestamp: "2026-12-13T09:00:00.000Z" },
+    { ...base, detection_id: "b", timestamp: "not a time" },
+  ]);
+  assert.equal(xml.match(/<event /g)?.length, 2);
+  assert.ok(xml.indexOf('uid="a"') < xml.indexOf('uid="b"'));
+  const stale = /uid="b"[^>]*stale="([^"]+)"/.exec(xml)?.[1];
+  assert.ok(stale && !Number.isNaN(Date.parse(stale)) && new Date(stale).toISOString() === stale);
+});
