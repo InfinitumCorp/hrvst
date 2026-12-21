@@ -953,3 +953,25 @@ test("a saved callsign and clientRef with stray spaces reload trimmed so retries
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved observedAt later than the report's creation reloads capped so it cannot pin the feed", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    const { observation } = report(store, { clientRef: "future0001" });
+    store.release(observation.id);
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].observedAt = "2999-01-01T00:00:00.000Z";
+    writeFileSync(file, JSON.stringify(saved));
+    const row = new MilStore(file, clock).released()[0];
+    assert.equal(row.observedAt, new Date(NOW + 2 * 60_000).toISOString());
+
+    saved.observations[0].observedAt = new Date(NOW + 60_000).toISOString();
+    writeFileSync(file, JSON.stringify(saved));
+    assert.equal(new MilStore(file, clock).list()[0].observedAt, saved.observations[0].observedAt);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -273,6 +273,17 @@ function laterOf(a: string, b: string): string {
   return Date.parse(a) < Date.parse(b) ? b : a;
 }
 
+/**
+ * record() never accepts an observation more than 2 minutes after the report was created.
+ * A saved one later than that is a hand edit that would pin the report to the top of the newest-first feeds, so it reloads capped.
+ * With no usable creation time there is nothing to compare against, so the saved time stands.
+ */
+function observedBy(observedAt: string, rawCreatedAt: unknown, createdAt: string): string {
+  if (typeof rawCreatedAt !== "string" || !Number.isFinite(Date.parse(rawCreatedAt))) return observedAt;
+  const latest = new Date(Date.parse(createdAt) + 2 * 60_000).toISOString();
+  return Date.parse(observedAt) > Date.parse(latest) ? latest : observedAt;
+}
+
 /** A saved number outside its documented range reloads clamped to it, as a new report would be. */
 function savedNumber(value: unknown, fallback: number, min: number, max: number): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -321,7 +332,7 @@ function revive(row: unknown): FieldObservation {
     confidence: Math.round(savedNumber(item.confidence, 0.7, 0, 1) * 100) / 100,
     spectrumAnomaly: item.spectrumAnomaly === true,
     potentialThreat: item.potentialThreat === true,
-    observedAt: validTime(item.observedAt),
+    observedAt: observedBy(validTime(item.observedAt), item.createdAt, createdAt),
     createdAt,
     status: item.status,
     // A released report whose saved release time is unusable was released no earlier than it was created.
