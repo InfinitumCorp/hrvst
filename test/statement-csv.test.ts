@@ -60,3 +60,15 @@ test("statementCsv: without a range every line is listed, even one whose time ca
   assert.equal(statementCsv(entries).trim().split("\r\n").length, 3);
   assert.equal(statementCsv(entries, { from: 0 }).trim().split("\r\n").length, 2, "a range still needs a valid time");
 });
+
+test("statementCsv: bounds are inclusive, a one-sided range works, and the balance counts lines before `from`", () => {
+  const entries = [
+    line("2026-01-01T00:00:00.000Z", 10, "a"),
+    line("2026-01-02T00:00:00.000Z", 5, "b"),
+    line("2026-01-03T00:00:00.000Z", -3, "c"),
+  ];
+  const rows = (opts: { from?: number; to?: number }) => statementCsv(entries, opts).trim().split("\r\n").slice(1).map((l) => l.split(",")[2]);
+  assert.deepEqual(rows({ from: Date.parse("2026-01-02T00:00:00.000Z") }), ["15", "12"]);
+  assert.deepEqual(rows({ to: Date.parse("2026-01-02T00:00:00.000Z") }), ["10", "15"]);
+  assert.deepEqual(rows({ from: Date.parse("2026-01-02T00:00:00.000Z"), to: Date.parse("2026-01-02T00:00:00.000Z") }), ["15"]);
+});
