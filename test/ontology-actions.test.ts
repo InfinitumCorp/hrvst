@@ -270,3 +270,29 @@ test("pre-conditions, apply misuse and duplicate creates are rejected and audite
   assert.ok(entries.every((e) => e.outcome === "rejected" && e.reason));
   assert.equal(verifyChain(entries).valid, true);
 });
+
+test("null from apply clears optional properties, is refused for required ones, and no-op updates change nothing", () => {
+  const { r, store, audit, ex } = setup();
+  const base = { version: 1, objectType: "HarvestJob", parameters: {}, policies: [{ role: "admin" }] };
+  r.registerAction({ ...base, name: "clearRegion", apply: () => ({ region: null }) as any });
+  r.registerAction({ ...base, name: "clearOwner", apply: () => ({ owner: null }) as any });
+  r.registerAction({ ...base, name: "sameStatus", apply: (o) => ({ status: o!.status }) });
+
+  const cleared = ex.execute("clearRegion", admin, { objectId: "j1" });
+  assert.equal(cleared.status, "applied");
+  assert.deepEqual(cleared.changedFields, ["region"]);
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.region, undefined);
+
+  const req = ex.execute("clearOwner", admin, { objectId: "j1" });
+  assert.equal(req.ok, false);
+  assert.equal(req.status, "invalid");
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.owner, "u1");
+
+  const rev = store.getObject("HarvestJob", "j1")!.revision;
+  const noop = ex.execute("sameStatus", admin, { objectId: "j1" });
+  assert.equal(noop.status, "applied");
+  assert.deepEqual(noop.changedFields, []);
+  assert.equal(store.getObject("HarvestJob", "j1")!.revision, rev);
+  assert.equal(audit.entries().length, 3);
+  assert.equal(verifyChain(audit.entries()).valid, true);
+});
