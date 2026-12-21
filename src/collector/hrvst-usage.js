@@ -293,13 +293,13 @@
         // Signed out or erased while it was on its way: the batch is dropped with everything else that waited.
         if (sentAfter !== cleared) return;
         // A batch the server refused as malformed is dropped; anything else (offline, busy, signed out)
-        // goes back to the front and is tried again later, still at most 100 waiting.
+        // goes back to the front and is tried again later, still at most 100 waiting (the oldest give way, as in track).
         if (error && (error.status === 400 || error.status === 413)) return persist();
         sendFailures++;
         const wait = retryDelay(sendFailures, random);
         sendRetryAt = Date.now() + wait;
         queue.unshift(...events);
-        if (queue.length > 100) queue.splice(100);
+        if (queue.length > 100) queue.splice(0, queue.length - 100);
         persist();
         arm(wait);
       });
