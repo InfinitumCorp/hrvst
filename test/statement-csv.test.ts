@@ -96,3 +96,10 @@ test("statementCsv: a NaN bound is treated as unbounded rather than hiding every
   const onlyTo = statementCsv(entries, { from: NaN, to: Date.parse("2026-01-15T00:00:00.000Z") }).trim().split("\r\n");
   assert.equal(onlyTo.length, 2);
 });
+
+test("statementCsv: an infinite delta is still listed but leaves the running balance unchanged", () => {
+  const entries = [line("2026-01-01T00:00:00.000Z", 100, "top up"), line("2026-01-02T00:00:00.000Z", Infinity, "corrupt")];
+  const rows = statementCsv(entries).trim().split("\r\n");
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2].split(",")[2], "100");
+});
