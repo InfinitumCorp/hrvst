@@ -511,3 +511,24 @@ test("cotEvents emits one event per row in order, and an unparseable time still 
   const stale = /uid="b"[^>]*stale="([^"]+)"/.exec(xml)?.[1];
   assert.ok(stale && !Number.isNaN(Date.parse(stale)) && new Date(stale).toISOString() === stale);
 });
+
+test("posting a report: a person cannot act as another cid, a service must name the owner, and a person cannot delete another's report", () => {
+  const store = new MilStore(undefined, clock);
+  const post = (caller: Parameters<typeof dispatchMil>[1]["caller"], body: Record<string, unknown>) =>
+    dispatchMil(store, { method: "POST", tail: ["observations"], query: new URLSearchParams(), body, caller });
+  const base = { class: "vehicle", lat: 55.7, lon: 37.6 };
+  assert.throws(() => post({ kind: "person", cid: "cid:ada" }, { ...base, owner: "cid:bob" }), (e: any) => e.status === 403);
+  assert.throws(() => post({ kind: "service" }, base), (e: any) => e.status === 400);
+  assert.throws(() => post({ kind: "person" }, base), (e: any) => e.status === 400);
+  const own = post({ kind: "person", cid: "cid:ada" }, { ...base, owner: "cid:ada" });
+  if (own.kind !== "json") assert.fail("json");
+  assert.equal(own.status, 201);
+  const id = (own.body as { observation: { id: string } }).observation.id;
+  assert.throws(
+    () => dispatchMil(store, { method: "DELETE", tail: ["observations", id], query: new URLSearchParams(), body: {}, caller: { kind: "person", cid: "cid:bob" } }),
+    /own observation/,
+  );
+  const viaService = post({ kind: "service" }, { ...base, owner: "cid:carl" });
+  if (viaService.kind !== "json") assert.fail("json");
+  assert.equal(viaService.status, 201);
+});
