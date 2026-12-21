@@ -214,7 +214,7 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
     const first = setup(file);
     first.ex.execute("cancelJob", u1, { objectId: "j1", params: { reason: "a" } });
     first.ex.execute("purgeJob", u1, { objectId: "j1" });
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     const reopened = new AuditLog({ file, now: fixedNow, newId });
     assert.equal(reopened.length, 2);
     assert.equal(reopened.head(), first.audit.head());
@@ -239,4 +239,34 @@ test("null request and options are treated as omitted instead of throwing", () =
   assert.equal(ex.plan("purgeJob", admin, null as any).status, "invalid");
   assert.equal(store.getObject("HarvestJob", "j1")?.id, "j1");
   assert.equal(ex.execute("purgeJob", admin, { objectId: "j1" }, null as any).status, "applied");
+});
+
+test("pre-conditions, apply misuse and duplicate creates are rejected and audited", () => {
+  const { r, store, audit, ex } = setup();
+  const base = { version: 1, objectType: "HarvestJob", parameters: {}, policies: [{ role: "admin" }] };
+  r.registerAction({ ...base, name: "throws", preConditions: [() => { throw new Error("boom"); }], edits: { status: { value: "x" } } });
+  r.registerAction({ ...base, name: "truthy", preConditions: [(() => 1) as any], edits: { status: { value: "x" } } });
+  r.registerAction({ ...base, name: "badProp", apply: () => ({ nope: 1 }) as any });
+  r.registerAction({ ...base, name: "badKey", apply: () => ({ id: "other" }) });
+  r.registerAction({ ...base, name: "notObject", apply: (() => [1]) as any });
+  r.registerAction({ ...base, name: "dup", kind: "create", parameters: { id: { type: "string", required: true }, owner: { type: "string", required: true } }, edits: { id: { param: "id" }, owner: { param: "owner" } } });
+  const before = store.getObject("HarvestJob", "j1")!.properties;
+
+  const t = ex.execute("throws", admin, { objectId: "j1" });
+  assert.equal(t.status, "precondition_failed");
+  assert.match(t.errors[0], /pre-condition 1 threw: boom/);
+  // Only a strict `true` passes a pre-condition.
+  assert.equal(ex.execute("truthy", admin, { objectId: "j1" }).status, "precondition_failed");
+  assert.match(ex.execute("badProp", admin, { objectId: "j1" }).errors[0], /unknown property 'nope'/);
+  assert.match(ex.execute("badKey", admin, { objectId: "j1" }).errors[0], /cannot change primary key/);
+  assert.match(ex.execute("notObject", admin, { objectId: "j1" }).errors[0], /must return an object/);
+  const d = ex.execute("dup", admin, { params: { id: "j1", owner: "u9" } });
+  assert.equal(d.status, "invalid");
+  assert.match(d.errors[0], /already exists/);
+
+  assert.deepEqual(store.getObject("HarvestJob", "j1")!.properties, before);
+  const entries = audit.entries();
+  assert.equal(entries.length, 6);
+  assert.ok(entries.every((e) => e.outcome === "rejected" && e.reason));
+  assert.equal(verifyChain(entries).valid, true);
 });
