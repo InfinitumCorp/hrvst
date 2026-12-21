@@ -327,7 +327,10 @@ export function reportCsv(report: unknown): string {
   else if (report && typeof report === "object") for (const [k, v] of Object.entries(report)) if (Array.isArray(v)) sections.push([k, v]);
   const rows: unknown[][] = [];
   const keys = new Set<string>();
-  for (const [, list] of sections) for (const r of list) if (r && typeof r === "object") for (const k of Object.keys(r)) keys.add(k);
+  for (const [, list] of sections) for (const r of list) {
+    if (r && typeof r === "object") for (const k of Object.keys(r)) keys.add(k);
+    else keys.add("value"); // a bare scalar row is written under a "value" column
+  }
   const header = [...(sections.length > 1 ? ["section"] : []), ...keys];
   for (const [section, list] of sections) {
     for (const r of list) {
