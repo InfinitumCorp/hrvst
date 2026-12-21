@@ -360,3 +360,10 @@ test("updateObject refuses a non-object patch with a clear error", () => {
   }
   assert.equal(s.getObject("Owner", "o1")!.properties.name, "A");
 });
+
+test("aggregate refuses a non-object where filter with a clear error", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  for (const bad of ["x", 5, []]) {
+    assert.throws(() => s.aggregate("recordCount", { where: bad as any }), /where must be an object/);
+  }
+});

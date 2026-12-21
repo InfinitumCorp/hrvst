@@ -257,6 +257,8 @@ export class OntologyStore {
     const metric = this.registry.getMetric(metricName);
     if (!metric) throw new Error(`Unknown metric '${metricName}'`);
     const type = this.registry.getObjectType(metric.objectType)!;
+    const w = options.where;
+    if (w !== undefined && w !== null && (typeof w !== 'object' || Array.isArray(w))) throw new Error(`Metric '${metricName}': where must be an object`);
     for (const k of Object.keys(options.where ?? {})) {
       if (k !== 'id' && !type.properties[k]) throw new Error(`Metric '${metricName}': '${metric.objectType}' has no property '${k}'`);
     }
