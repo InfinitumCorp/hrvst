@@ -216,3 +216,9 @@ test("search: rejects bad sort direction, non-array filters, null filters and pr
   assert.throws(() => q.search("Record", { sort: { property: "toString" } }), /unknown property 'toString'/);
   assert.throws(() => q.search("Record", { select: ["__proto__"] }), /unknown property '__proto__'/);
 });
+
+test("search: rejects non-array select with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { select: "region" as never }), /select must be an array/);
+  assert.throws(() => q.search("Record", { select: {} as never }), /select must be an array/);
+});
