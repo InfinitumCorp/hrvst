@@ -240,3 +240,18 @@ test("upgrading a deprecated object type keeps it deprecated", () => {
   assert.equal(t.deprecated, true);
   assert.equal(t.deprecationReason, "old");
 });
+
+test("object type upgrade refuses a newly required property without a default", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Thing", version: 1, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" } } });
+  assert.throws(
+    () => r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number", required: true } } }),
+    /makes 'size' required without a default/,
+  );
+  assert.throws(
+    () => r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" }, tag: { type: "string", required: true } } }),
+    /makes 'tag' required without a default/,
+  );
+  r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" }, tag: { type: "string", required: true, defaultValue: "x" } } });
+  assert.equal(r.getObjectType("Thing")!.version, 2);
+});
