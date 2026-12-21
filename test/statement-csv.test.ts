@@ -103,3 +103,11 @@ test("statementCsv: an infinite delta is still listed but leaves the running bal
   assert.equal(rows.length, 3);
   assert.equal(rows[2].split(",")[2], "100");
 });
+
+test("statementCsv: a line with an unparseable time is listed without a range but hidden by one, and still counts toward the balance", () => {
+  const entries = [line("not-a-date", 100, "legacy"), line("2026-01-02T00:00:00.000Z", -40, "license")];
+  assert.equal(statementCsv(entries).trim().split("\r\n").length, 3);
+  const ranged = statementCsv(entries, { from: Date.parse("2026-01-01T00:00:00.000Z") }).trim().split("\r\n");
+  assert.equal(ranged.length, 2);
+  assert.equal(ranged[1].split(",")[2], "60");
+});
