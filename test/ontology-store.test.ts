@@ -449,3 +449,16 @@ test("metrics: custom expressions named like prototype members have no implement
   assert.equal(s.aggregate("m___proto__")[0].value, 7);
   assert.equal(({} as any).call, undefined);
 });
+
+test("metrics: groupBy a property named like a prototype member groups missing values under null", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "Item", version: 1, primaryKey: "id", properties: { id: { type: "string" }, constructor: { type: "string" } } });
+  r.registerMetric({ name: "n", version: 1, objectType: "Item", computation: "count" });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("Item", { id: "a" });
+  s.createObject("Item", { id: "b", constructor: "x" });
+  assert.deepEqual(s.aggregate("n", { groupBy: "constructor" }), [
+    { group: "x", value: 1, count: 1 },
+    { group: null, value: 1, count: 1 },
+  ]);
+});
