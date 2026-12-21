@@ -228,3 +228,11 @@ test("traversal: rejects non-array linkTypes with a clear error", () => {
   assert.throws(() => q.neighbours("Record", "r1", { linkTypes: "owns" as never }), /linkTypes must be an array/);
   assert.throws(() => q.reachable("Record", "r1", { linkTypes: 5 as never }), /linkTypes must be an array/);
 });
+
+test("traversal: rejects malformed object references with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.paths(null as never, { type: "Record", id: "r1" }), /from and to object references/);
+  assert.throws(() => q.paths({ type: "Record", id: "r1" }, undefined as never), /from and to object references/);
+  assert.throws(() => q.neighbours("Record", 5 as never), /string type and a string id/);
+  assert.throws(() => q.reachable(undefined as never, "r1"), /string type and a string id/);
+});

@@ -276,6 +276,7 @@ export class OntologyQuery {
   }
 
   private requireObject(type: string, id: string): void {
+    if (typeof type !== 'string' || typeof id !== 'string') throw new Error('Object reference needs a string type and a string id');
     this.typeOrThrow(type);
     if (!this.store.getObject(type, id)) throw new Error(`${type} '${id}' not found`);
   }
@@ -318,6 +319,7 @@ export class OntologyQuery {
    * links long, shortest first, capped at maxPaths.
    */
   public paths(from: NodeRef, to: NodeRef, options: PathOptions = {}): PathStep[][] {
+    if (!from || typeof from !== 'object' || !to || typeof to !== 'object') throw new Error('paths needs from and to object references');
     this.requireObject(from.type, from.id);
     this.requireObject(to.type, to.id);
     const { linkTypes, direction } = this.checkTraverse(options);
