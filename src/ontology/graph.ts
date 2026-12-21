@@ -46,7 +46,9 @@ export class LineageGraph {
         throw new Error(`Invalid lineage edge '${edge.id}': field mappings need upstreamField and downstreamField`);
       }
     }
-    this.edges.set(edge.id, { ...edge, fieldLevel: edge.fieldLevel?.map((f) => ({ ...f })) });
+    // Frozen: getEdge/listEdges hand out the stored objects, and the audit trail must not be rewritable.
+    const fieldLevel = edge.fieldLevel?.map((f) => Object.freeze({ ...f }));
+    this.edges.set(edge.id, Object.freeze({ ...edge, fieldLevel: fieldLevel && Object.freeze(fieldLevel) as typeof fieldLevel }));
   }
 
   public getEdge(id: string): LineageEdge | undefined {

@@ -123,3 +123,13 @@ test("addEdge: non-string ids, types, transformation and field names are rejecte
   assert.throws(() => g.addEdge(edge("e", "a", "b", [{ upstreamField: 1, downstreamField: "x" }] as never)), /field mappings need/);
   assert.equal(g.listEdges().length, 0);
 });
+
+test("stored edges are immutable: callers cannot rewrite recorded lineage", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e", "a", "b", [{ upstreamField: "x", downstreamField: "y" }]));
+  const got = g.getEdge("e")!;
+  assert.throws(() => { got.downstreamId = "z"; }, TypeError);
+  assert.throws(() => { got.fieldLevel![0].downstreamField = "z"; }, TypeError);
+  assert.throws(() => { got.fieldLevel!.push({ upstreamField: "q", downstreamField: "r" }); }, TypeError);
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
+});
