@@ -82,3 +82,27 @@ test("fieldImpact: fields with the same name on different objects are distinct",
   g.addEdge(edge("2", "a", "c", [{ upstreamField: "id", downstreamField: "id" }]));
   assert.deepEqual(g.fieldImpact("a", "id"), [{ objectId: "b", field: "id" }, { objectId: "c", field: "id" }]);
 });
+
+test("provenance walks upstream: a diamond lists each ancestor once with both paths, and the start is never its own ancestor", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b"));
+  g.addEdge(edge("2", "a", "c"));
+  g.addEdge(edge("3", "b", "d"));
+  g.addEdge(edge("4", "c", "d"));
+  const r = g.provenance("d");
+  assert.deepEqual(r.affectedObjectIds, ["b", "c", "a"]);
+  assert.equal(r.totalAffected, 3);
+  assert.deepEqual(r.paths.filter((p) => p.at(-1) === "a").map((p) => p.join(">")).sort(), ["d>b>a", "d>c>a"]);
+  assert.deepEqual(g.provenance("a"), { affectedObjectIds: [], totalAffected: 0, paths: [] });
+  assert.deepEqual(g.impactAnalysis("unknown").paths, []);
+});
+
+test("impactAnalysis and provenance terminate on a cycle and exclude the start node", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b"));
+  g.addEdge(edge("2", "b", "c"));
+  g.addEdge(edge("3", "c", "a"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b", "c"]);
+  assert.deepEqual(g.provenance("a").affectedObjectIds, ["c", "b"]);
+  assert.ok(g.impactAnalysis("a").paths.every((p) => new Set(p).size === p.length));
+});
