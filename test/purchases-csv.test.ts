@@ -105,3 +105,19 @@ test("purchasesCsv writes boolean facts as true/false and guards formula-like fa
   assert.ok(header!.endsWith("fact:closed,fact:note,fact:open,fact:temp"));
   assert.ok(row!.endsWith("false,'=HYPERLINK(1),true,-4"));
 });
+
+test("purchasesCsv with no licences writes only the fixed header, and a standalone packet is its own thread", () => {
+  const empty = purchasesCsv([]).trim().split("\r\n");
+  assert.equal(empty.length, 1);
+  assert.ok(empty[0]!.startsWith("grantId,packetId,issuedAt") && !empty[0]!.includes("fact:"));
+
+  const s = new HrvstBackend();
+  s.credit("cid:bob", 500, "top up");
+  const cap = s.capture({ owner: "cid:ann", note: "Plain note", placeLabel: "Yard", placeClass: "retail" });
+  const p = s.refine(cap.id, false, "cid:ann").packet!;
+  s.decide(p.id, "list", 40, "cid:ann");
+  s.license(p.id, "cid:bob");
+  const row = purchasesCsv(s.purchasesFor("cid:bob")).trim().split("\r\n")[1]!;
+  assert.ok(row.includes(`,other,`), "a packet without a category is written as other");
+  assert.ok(row.includes(`,,${p.id},`), "no follow-up: the thread column is the packet itself");
+});
