@@ -365,6 +365,15 @@ test("cotEvents drops control characters that are not legal in XML", () => {
   assert.match(cotEvents([obs]), /<remarks>uas: abc\td\ne<\/remarks>/);
 });
 
+test("cotEvents drops a lone surrogate but keeps a valid surrogate pair", () => {
+  const obs = {
+    detection_id: "o1", sensor: "HRVST-SOLDIER" as const, timestamp: "2026-12-13T09:00:00.000Z",
+    lat: 1, lon: 2, alt_m: 3, velocity_mps: 0, heading_deg: 0, raw_class: "uas" as const,
+    confidence: 0.5, spectrum_anomaly: false, is_potential_threat: false, remarks: "a\uD800b\uDC00c\u{1F680}",
+  };
+  assert.match(cotEvents([obs]), /<remarks>uas: abc\u{1F680}<\/remarks>/u);
+});
+
 test("milAsset serves only the four field files with their content types, and a locked-down CSP", () => {
   const page = milAsset("/mil");
   assert.equal(page?.type, "text/html; charset=utf-8");

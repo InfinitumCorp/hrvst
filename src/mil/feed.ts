@@ -66,7 +66,7 @@ export function cotType(rawClass: MilClass): string {
 
 function xmlText(value: string): string {
   // Characters outside the XML 1.0 Char production make the whole document ill-formed.
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "").replace(/[&<>"']/g, (ch) => {
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").replace(/[&<>"']/g, (ch) => {
     if (ch === "&") return "&amp;";
     if (ch === "<") return "&lt;";
     if (ch === ">") return "&gt;";
