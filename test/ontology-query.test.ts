@@ -299,3 +299,15 @@ test("search: eq and ne reject object values instead of silently matching nothin
   assert.throws(() => q.search("Record", { filters: [{ property: "meta", op: "ne", value: { a: 1 } }] }), /value must be a scalar/);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "meta", op: "exists" }] }).items), ["r4"]);
 });
+
+test("search returns copies: mutating a result does not change the store or later searches", () => {
+  const { q } = build();
+  const first = q.search("Record", { sort: { property: "price" } }).items[0];
+  first.properties.region = "tampered";
+  first.properties.price = -1;
+  const again = q.search("Record", { sort: { property: "price" } }).items[0];
+  assert.equal(again.id, first.id);
+  assert.notEqual(again.properties.region, "tampered");
+  assert.notEqual(again.properties.price, -1);
+  assert.equal(q.search("Record", { filters: [{ property: "region", op: "eq", value: "tampered" }] }).total, 0);
+});
