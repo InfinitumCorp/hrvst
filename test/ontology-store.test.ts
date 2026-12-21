@@ -311,3 +311,14 @@ test("deprecated object types take no new links, existing links stay", () => {
   assert.throws(() => s.link("owns", "o1", "r2"), /deprecated, no new links/);
   assert.equal(s.listLinks({ linkType: "owns" }).length, 1);
 });
+
+test("updating an object sheds properties a newer type version dropped", () => {
+  const r = new OntologyRegistry();
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  r.registerObjectType({ name: "Gadget", version: 1, primaryKey: "id", properties: { id: { type: "string" }, old: { type: "string" }, n: { type: "number" } } });
+  s.createObject("Gadget", { id: "g1", old: "x", n: 1 });
+  r.registerObjectType({ name: "Gadget", version: 2, primaryKey: "id", properties: { id: { type: "string" }, n: { type: "number" } } });
+  const u = s.updateObject("Gadget", "g1", { n: 2 });
+  assert.deepEqual(u.properties, { id: "g1", n: 2 });
+  assert.equal(u.version, 2);
+});

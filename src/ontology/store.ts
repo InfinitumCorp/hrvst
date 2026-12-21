@@ -123,7 +123,8 @@ export class OntologyStore {
     }
     const check = this.registry.validateObject(type, patch, { partial: true });
     if (!check.valid) throw new Error(`Invalid ${type}: ${check.errors.join('; ')}`);
-    const merged: Record<string, any> = { ...inst.properties };
+    // Properties dropped by a newer type version are shed, or the object could never be updated again.
+    const merged: Record<string, any> = Object.fromEntries(Object.entries(inst.properties).filter(([k]) => k in def.properties));
     for (const [k, v] of Object.entries(patch)) {
       if (v === null) {
         if (def.properties[k]?.required) throw new Error(`Invalid ${type}: property '${k}' is required`);
