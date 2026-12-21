@@ -431,3 +431,27 @@ test("record validates time, ranges, owner and ids, and remove frees the clientR
   assert.throws(() => store.release(first.observation.id), /not found/);
   assert.equal(store.record({ owner: "cid:ada", lat: 1, lon: 2, clientRef: "dedupe-ref-1" }).created, true);
 });
+
+test("released lists newest first, honours since and limit, and release/hold keep releasedAt consistent", () => {
+  const store = new MilStore(undefined, clock);
+  const at = (ms: number) => new Date(NOW + ms).toISOString();
+  const make = (ms: number) => store.record({ owner: "cid:ada", lat: 1, lon: 2, observedAt: at(ms) }).observation;
+  const old = make(-3 * 3_600_000);
+  const mid = make(-2 * 3_600_000);
+  const recent = make(-3_600_000);
+  const heldOnly = make(-60_000);
+  for (const obs of [old, mid, recent]) store.release(obs.id, "cid:ada");
+
+  assert.deepEqual(store.released().map((o) => o.id), [recent.id, mid.id, old.id]);
+  assert.deepEqual(store.released(at(-2 * 3_600_000)).map((o) => o.id), [recent.id, mid.id]);
+  assert.deepEqual(store.released(undefined, 1).map((o) => o.id), [recent.id]);
+  assert.equal(store.released("garbage").length, 3);
+
+  const stamp = store.release(mid.id).releasedAt;
+  assert.ok(stamp);
+  assert.equal(store.release(mid.id).releasedAt, stamp);
+  assert.equal(store.hold(mid.id).releasedAt, undefined);
+  assert.equal(store.released().some((o) => o.id === mid.id), false);
+  assert.equal(heldOnly.status, "held");
+  assert.deepEqual(store.list("cid:ada", "held").map((o) => o.id), [mid.id, heldOnly.id]);
+});
