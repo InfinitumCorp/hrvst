@@ -288,3 +288,16 @@ test("deprecating an already deprecated object type keeps the first reason and h
   assert.equal(r.getObjectType("Source")!.deprecationReason, "first");
   assert.equal(r.versionHistory({ name: "Source" }).filter((h) => h.change === "deprecated").length, 1);
 });
+
+test("inherited names are not primary keys or editable properties", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  assert.throws(
+    () => r.registerObjectType({ name: "Odd", version: 1, primaryKey: "constructor", properties: { id: { type: "string" } } }),
+    /primary key 'constructor' is not a property/,
+  );
+  r.registerObjectType(source);
+  assert.throws(
+    () => r.registerAction({ name: "Bad", version: 1, objectType: "Source", kind: "update", parameters: { x: { type: "string" } }, edits: { constructor: { param: "x" } } } as any),
+    /edits unknown property 'constructor'/,
+  );
+});

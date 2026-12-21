@@ -104,7 +104,7 @@ export class OntologyRegistry {
     checkName('ObjectType', def.name);
     checkVersion('ObjectType', def.name, def.version);
     checkProperties(`ObjectType '${def.name}'`, def.properties);
-    const pk = def.properties[def.primaryKey];
+    const pk = Object.hasOwn(def.properties, def.primaryKey) ? def.properties[def.primaryKey] : undefined;
     if (!pk) throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' is not a property`);
     if (pk.type !== 'string' && pk.type !== 'number') {
       throw new Error(`ObjectType '${def.name}': primary key '${def.primaryKey}' must be string or number`);
@@ -127,7 +127,7 @@ export class OntologyRegistry {
         throw new Error(`ObjectType '${def.name}' v${def.version} cannot change its primary key; register a new object type`);
       }
       for (const [prop, old] of Object.entries(existing.properties)) {
-        const next = def.properties[prop];
+        const next = Object.hasOwn(def.properties, prop) ? def.properties[prop] : undefined;
         if (next && next.type !== old.type) {
           throw new Error(`ObjectType '${def.name}' v${def.version} cannot change the type of '${prop}' from ${old.type} to ${next.type}`);
         }
@@ -359,7 +359,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
     if (!def.edits || typeof def.edits !== 'object' || Array.isArray(def.edits)) throw new Error(`${label}: edits must be an object`);
     if (kind === 'delete' && Object.keys(def.edits).length) throw new Error(`${label}: a delete action cannot edit properties`);
     for (const [prop, src] of Object.entries(def.edits)) {
-      const pdef = target.properties[prop];
+      const pdef = Object.hasOwn(target.properties, prop) ? target.properties[prop] : undefined;
       if (!pdef) throw new Error(`${label}: edits unknown property '${prop}' of '${target.name}'`);
       if (kind === 'update' && prop === target.primaryKey) throw new Error(`${label}: cannot edit primary key '${prop}'`);
       if (!src || typeof src !== 'object') throw new Error(`${label}: edit of '${prop}' needs a param or value`);
