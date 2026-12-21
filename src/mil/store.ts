@@ -258,6 +258,11 @@ function validTime(value: unknown): string {
   return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : new Date(0).toISOString();
 }
 
+/** A saved number outside its documented range reloads clamped to it, as a new report would be. */
+function savedNumber(value: unknown, fallback: number, min: number, max: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
 function revive(row: unknown): FieldObservation {
   if (!row || typeof row !== "object") throw new Error("HRVST MIL data file is damaged");
   const item = row as Partial<FieldObservation>;
@@ -279,10 +284,10 @@ function revive(row: unknown): FieldObservation {
     redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
     lat: item.lat,
     lon: item.lon,
-    altM: typeof item.altM === "number" ? item.altM : 0,
-    velocityMps: typeof item.velocityMps === "number" ? item.velocityMps : 0,
-    headingDeg: typeof item.headingDeg === "number" ? item.headingDeg : 0,
-    confidence: typeof item.confidence === "number" ? item.confidence : 0.7,
+    altM: savedNumber(item.altM, 0, -500, 20_000),
+    velocityMps: savedNumber(item.velocityMps, 0, 0, 200),
+    headingDeg: Number.isFinite(item.headingDeg) ? headingOf(item.headingDeg as number) : 0,
+    confidence: savedNumber(item.confidence, 0.7, 0, 1),
     spectrumAnomaly: item.spectrumAnomaly === true,
     potentialThreat: item.potentialThreat === true,
     observedAt: validTime(item.observedAt),

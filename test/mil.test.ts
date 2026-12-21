@@ -582,3 +582,23 @@ test("a saved report with a latitude or longitude out of range is refused as dam
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved report with out-of-range altitude, speed, heading or confidence reloads clamped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "clamp0001" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    Object.assign(saved.observations[0], { altM: 1e9, velocityMps: -5, headingDeg: 725, confidence: 7 });
+    writeFileSync(file, JSON.stringify(saved));
+    const row = new MilStore(file, clock).list()[0];
+    assert.equal(row.altM, 20_000);
+    assert.equal(row.velocityMps, 0);
+    assert.equal(row.headingDeg, 5);
+    assert.equal(row.confidence, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
