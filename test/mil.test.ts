@@ -554,3 +554,22 @@ test("the argus.jsonl feed route serves one released report per line as a downlo
     (e: any) => e.status === 403,
   );
 });
+
+test("a saved report with a latitude or longitude out of range is refused as damaged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { clientRef: "range0001" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    for (const [key, bad] of [["lat", 91], ["lon", -181]] as const) {
+      const copy = structuredClone(saved);
+      copy.observations[0][key] = bad;
+      writeFileSync(file, JSON.stringify(copy));
+      assert.throws(() => new MilStore(file, clock), /damaged/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
