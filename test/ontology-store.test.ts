@@ -351,3 +351,12 @@ test("restoring a snapshot sheds link properties dropped by a newer link type ve
   s.restore(snap);
   assert.deepEqual(s.listLinks()[0].properties, { w: 2 });
 });
+
+test("updateObject refuses a non-object patch with a clear error", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  s.createObject("Owner", { id: "o1", name: "A" });
+  for (const bad of [null, undefined, "x", 5, []]) {
+    assert.throws(() => s.updateObject("Owner", "o1", bad as any), /Properties must be an object/);
+  }
+  assert.equal(s.getObject("Owner", "o1")!.properties.name, "A");
+});
