@@ -932,3 +932,24 @@ test("released() treats a negative limit as zero rather than dropping the last r
   assert.equal(store.released(undefined, 2.9).length, 2);
   assert.equal(store.released(undefined, Number.NaN).length, 3);
 });
+
+test("a saved callsign and clientRef with stray spaces reload trimmed so retries still dedupe", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, { callsign: "ALPHA", clientRef: "trimref0001" });
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].callsign = " ALPHA ";
+    saved.observations[0].clientRef = " trimref0001 ";
+    writeFileSync(file, JSON.stringify(saved));
+    const reloaded = new MilStore(file, clock);
+    const row = reloaded.list()[0];
+    assert.equal(row.callsign, "ALPHA");
+    assert.equal(row.clientRef, "trimref0001");
+    assert.equal(report(reloaded, { callsign: "ALPHA", clientRef: "trimref0001" }).created, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

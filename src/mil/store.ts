@@ -302,11 +302,14 @@ function revive(row: unknown): FieldObservation {
   const refiltered = privacyFilter(typeof item.note === "string" ? item.note : "");
   const note = refiltered.text.slice(0, NOTE_MAX);
   const createdAt = validTime(item.createdAt);
+  // record() trims these two before saving, so a saved one with stray spaces is a hand edit; trim it as the owner is.
+  const callsign = typeof item.callsign === "string" ? item.callsign.trim() : "";
+  const clientRef = typeof item.clientRef === "string" ? item.clientRef.trim() : "";
   return {
     id: item.id,
     owner: item.owner.trim(),
-    ...(typeof item.callsign === "string" && CALLSIGN.test(item.callsign) ? { callsign: item.callsign } : {}),
-    ...(typeof item.clientRef === "string" && CLIENT_REF.test(item.clientRef) ? { clientRef: item.clientRef } : {}),
+    ...(CALLSIGN.test(callsign) ? { callsign } : {}),
+    ...(CLIENT_REF.test(clientRef) ? { clientRef } : {}),
     rawClass: item.rawClass as MilClass,
     note,
     redactions: [...new Set([...(Array.isArray(item.redactions) ? item.redactions.slice(0, 50).filter((r) => typeof r === "string" && REDACTION_LABEL.test(r)) : []), ...refiltered.redactions])],
