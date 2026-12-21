@@ -356,6 +356,15 @@ test("cotEvents sets stale six hours after the sighting, escapes attributes, and
   assert.equal(cotEvents([]), '<?xml version="1.0" encoding="UTF-8"?>\n<events></events>\n');
 });
 
+test("cotEvents drops control characters that are not legal in XML", () => {
+  const obs = {
+    detection_id: "o1", sensor: "HRVST-SOLDIER" as const, timestamp: "2026-12-13T09:00:00.000Z",
+    lat: 1, lon: 2, alt_m: 3, velocity_mps: 0, heading_deg: 0, raw_class: "uas" as const,
+    confidence: 0.5, spectrum_anomaly: false, is_potential_threat: false, remarks: "a\u0000b\u000bc\td\ne",
+  };
+  assert.match(cotEvents([obs]), /<remarks>uas: abc\td\ne<\/remarks>/);
+});
+
 test("milAsset serves only the four field files with their content types, and a locked-down CSP", () => {
   const page = milAsset("/mil");
   assert.equal(page?.type, "text/html; charset=utf-8");
