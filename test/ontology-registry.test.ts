@@ -255,3 +255,15 @@ test("object type upgrade refuses a newly required property without a default", 
   r.registerObjectType({ name: "Thing", version: 2, primaryKey: "id", properties: { id: { type: "string" }, size: { type: "number" }, tag: { type: "string", required: true, defaultValue: "x" } } });
   assert.equal(r.getObjectType("Thing")!.version, 2);
 });
+
+test("link type upgrade refuses a newly required property without a default", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "A", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.registerLinkType({ name: "rel", version: 1, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number" } } });
+  assert.throws(
+    () => r.registerLinkType({ name: "rel", version: 2, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number", required: true } } }),
+    /makes 'w' required without a default/,
+  );
+  r.registerLinkType({ name: "rel", version: 2, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { w: { type: "number" }, n: { type: "string", required: true, defaultValue: "x" } } });
+  assert.equal(r.getLinkType("rel")!.version, 2);
+});

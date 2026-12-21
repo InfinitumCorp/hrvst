@@ -207,6 +207,12 @@ export class OntologyRegistry {
           throw new Error(`LinkType '${def.name}' v${def.version} cannot change the type of '${prop}' from ${old.type} to ${next.type}`);
         }
       }
+      // Stored links predate the new version: a newly required property needs a default.
+      for (const [prop, next] of Object.entries(def.properties ?? {})) {
+        if (next.required && next.defaultValue === undefined && !existing.properties?.[prop]?.required) {
+          throw new Error(`LinkType '${def.name}' v${def.version} makes '${prop}' required without a default; existing links would become invalid`);
+        }
+      }
     }
     this.linkTypes.set(def.name, { ...def });
     this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
