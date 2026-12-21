@@ -106,3 +106,11 @@ test("impactAnalysis and provenance terminate on a cycle and exclude the start n
   assert.deepEqual(g.provenance("a").affectedObjectIds, ["c", "b"]);
   assert.ok(g.impactAnalysis("a").paths.every((p) => new Set(p).size === p.length));
 });
+
+test("addEdge: a non-array fieldLevel is rejected with a clear error", () => {
+  const g = new LineageGraph();
+  for (const bad of ["ab", 5, {}]) {
+    assert.throws(() => g.addEdge(edge("e", "a", "b", bad as never)), /fieldLevel must be an array/);
+  }
+  assert.equal(g.listEdges().length, 0);
+});

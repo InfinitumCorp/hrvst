@@ -33,6 +33,9 @@ export class LineageGraph {
       // Lineage is an audit trail: an edge, once recorded, is not rewritten.
       throw new Error(`Lineage edge '${edge.id}' already exists`);
     }
+    if (edge.fieldLevel != null && !Array.isArray(edge.fieldLevel)) {
+      throw new Error(`Invalid lineage edge '${edge.id}': fieldLevel must be an array`);
+    }
     for (const f of edge.fieldLevel ?? []) {
       if (!f || !f.upstreamField || !f.downstreamField) {
         throw new Error(`Invalid lineage edge '${edge.id}': field mappings need upstreamField and downstreamField`);
