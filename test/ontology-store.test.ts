@@ -462,3 +462,13 @@ test("metrics: groupBy a property named like a prototype member groups missing v
     { group: null, value: 1, count: 1 },
   ]);
 });
+
+test("links: a required link property named like a prototype member is reported missing", () => {
+  const r = new OntologyRegistry();
+  r.registerObjectType({ name: "A", version: 1, primaryKey: "id", properties: { id: { type: "string" } } });
+  r.registerLinkType({ name: "rel", version: 1, sourceType: "A", targetType: "A", cardinality: "many-to-many", properties: { toString: { type: "string", required: true } } });
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  s.createObject("A", { id: "a" });
+  s.createObject("A", { id: "b" });
+  assert.throws(() => s.link("rel", "a", "b", {}), /Missing required link property 'toString'/);
+});
