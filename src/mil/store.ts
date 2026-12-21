@@ -286,14 +286,17 @@ function revive(row: unknown): FieldObservation {
   }
   if (item.status !== "held" && item.status !== "released") throw new Error("HRVST MIL data file is damaged");
   if (!(MIL_CLASSES as readonly string[]).includes(item.rawClass ?? "")) throw new Error("HRVST MIL data file is damaged");
+  // A saved note is filtered again: a file edited by hand must not bring raw personal data back into the log.
+  const refiltered = privacyFilter(typeof item.note === "string" ? item.note.slice(0, NOTE_MAX) : "");
+  const note = refiltered.text;
   return {
     id: item.id,
     owner: item.owner,
     ...(typeof item.callsign === "string" && CALLSIGN.test(item.callsign) ? { callsign: item.callsign } : {}),
     ...(typeof item.clientRef === "string" && CLIENT_REF.test(item.clientRef) ? { clientRef: item.clientRef } : {}),
     rawClass: item.rawClass as MilClass,
-    note: typeof item.note === "string" ? item.note.slice(0, NOTE_MAX) : "",
-    redactions: Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : [],
+    note,
+    redactions: [...new Set([...(Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : []), ...refiltered.redactions])],
     lat: item.lat,
     lon: item.lon,
     altM: savedNumber(item.altM, 0, -500, 20_000),

@@ -753,3 +753,21 @@ test("a saved field log holding more reports than the log limit is refused as da
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved note is privacy-filtered again when the field log is reloaded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].note = "contact ivan@mail.ru at the gate";
+    writeFileSync(file, JSON.stringify(saved));
+    const [obs] = new MilStore(file, clock).list();
+    assert.ok(!obs.note.includes("ivan@mail.ru"));
+    assert.ok(obs.redactions.includes("email"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
