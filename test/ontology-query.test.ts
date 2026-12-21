@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OntologyRegistry } from "../src/ontology/registry.ts";
 import { OntologyStore } from "../src/ontology/store.ts";
-import { OntologyQuery, MAX_DEPTH, MAX_LIMIT } from "../src/ontology/query.ts";
+import { OntologyQuery, MAX_DEPTH, MAX_LIMIT, MAX_PATHS } from "../src/ontology/query.ts";
 
 const fixedNow = () => new Date("2026-12-20T12:00:00.000Z");
 
@@ -359,4 +359,19 @@ test("paths and reachable: from equal to yields no path; an isolated object reac
   assert.deepEqual(q.paths({ type: "Collection", id: "r1" }, { type: "Record", id: "r1" }, { maxDepth: MAX_DEPTH }), []);
   // The Record r1 is unaffected by the Collection sharing its id.
   assert.equal(q.neighbours("Record", "r1").length, 3);
+});
+
+test("paths: maxPaths is clamped to MAX_PATHS and a dense layered graph still terminates with shortest-first results", () => {
+  const { s, q } = build();
+  const W = 25;
+  const layer = (n: number) => Array.from({ length: W }, (_, i) => `L${n}_${i}`);
+  const layers = [1, 2, 3].map(layer);
+  for (const id of ["start", "target", ...layers.flat()]) s.createObject("Record", { id });
+  for (const id of layers[0]) s.link("cites", "start", id);
+  for (let k = 0; k < 2; k++) for (const a of layers[k]) for (const b of layers[k + 1]) s.link("cites", a, b);
+  for (const id of layers[2]) s.link("cites", id, "target");
+  const found = q.paths({ type: "Record", id: "start" }, { type: "Record", id: "target" }, { direction: "out", maxDepth: 4, maxPaths: MAX_PATHS * 10 });
+  assert.equal(found.length, MAX_PATHS);
+  assert.ok(found.every((p) => p.length === 5 && p[0].id === "start" && p[4].id === "target"));
+  assert.equal(new Set(found.map((p) => p.map((x) => x.id).join(">"))).size, MAX_PATHS);
 });
