@@ -788,3 +788,22 @@ test("a saved redaction label that is not a short word is dropped when the field
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved position is snapped to the report grid when the field log is reloaded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].lat = 50.123456789;
+    saved.observations[0].lon = -30.987654321;
+    writeFileSync(file, JSON.stringify(saved));
+    const [obs] = new MilStore(file, clock).list();
+    assert.equal(obs.lat, 50.1235);
+    assert.equal(obs.lon, -30.9877);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
