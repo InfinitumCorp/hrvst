@@ -187,7 +187,7 @@ test("persistence: save/load round-trips objects, links and metric results", () 
     s.link("cites", "r1", "r2");
     const file = join(dir, "nested", "ontology.json");
     s.save(file);
-    assert.equal(statSync(file).mode & 0o777, 0o600);
+    if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(readdirSync(join(dir, "nested")), ["ontology.json"]);
     const raw = JSON.parse(readFileSync(file, "utf8"));
     assert.equal(raw.format, STORE_FORMAT);
@@ -257,4 +257,34 @@ test("link: null properties are treated as omitted", () => {
   const { s } = seeded();
   const l = s.link("owns", "o1", "r1", null as any);
   assert.equal(l.properties, undefined);
+});
+
+test("revision: bumps on every successful change and never on a refused or no-op one", () => {
+  const { s } = seeded();
+  let rev = s.revision;
+  const expectBump = (label: string, fn: () => unknown) => {
+    fn();
+    assert.equal(s.revision, rev + 1, label);
+    rev = s.revision;
+  };
+  const expectSame = (label: string, fn: () => unknown, pattern?: RegExp) => {
+    if (pattern) assert.throws(fn, pattern, label);
+    else fn();
+    assert.equal(s.revision, rev, label);
+  };
+
+  expectBump("create", () => s.createObject("Record", { id: "r9" }));
+  expectBump("update", () => s.updateObject("Record", "r9", { price: 1 }));
+  let linkId = "";
+  expectBump("link", () => (linkId = s.link("owns", "o1", "r9").id));
+  expectBump("unlink", () => assert.equal(s.unlink(linkId), true));
+  expectBump("delete", () => s.deleteObject("Record", "r9"));
+  expectBump("restore", () => s.restore(s.snapshot()));
+
+  expectSame("duplicate create", () => s.createObject("Record", { id: "r1" }), /already exists/);
+  expectSame("invalid update", () => s.updateObject("Record", "r1", { price: "x" as any }), /finite number/);
+  expectSame("missing delete", () => s.deleteObject("Record", "nope"), /not found/);
+  expectSame("bad link", () => s.link("owns", "o1", "nope"), /not found/);
+  expectSame("unlink unknown id", () => assert.equal(s.unlink("nope"), false));
+  expectSame("bad restore", () => s.restore({ format: "wrong" } as any), /Not an ontology store snapshot/);
 });
