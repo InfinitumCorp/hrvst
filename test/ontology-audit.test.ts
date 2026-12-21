@@ -116,3 +116,13 @@ test("file: reopening continues the chain; edited, dropped or reordered lines ar
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("append ignores a stray hash key on the input so the chain still verifies", () => {
+  const log = new AuditLog({ now, newId });
+  const first = log.append(input());
+  // Re-appending a prior entry spread into the input must not leak its hash into the new entry's contents.
+  const second = log.append({ ...first, ...input({ objectId: "o2" }) } as any);
+  assert.notEqual(second.hash, first.hash);
+  assert.equal(second.seq, 2);
+  assert.deepEqual(log.verify(), { valid: true });
+});
