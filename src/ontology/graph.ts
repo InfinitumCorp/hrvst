@@ -16,6 +16,13 @@ export interface ImpactResult {
 /** Date.parse alone accepts junk like '1' or 'March 3'; an audit timestamp must be ISO-8601. */
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 
+/** Date.parse rolls impossible dates (2026-02-31) over into the next month; reject them. */
+function isRealCalendarDate(ts: string): boolean {
+  const [y, m, d] = ts.slice(0, 10).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export class LineageGraph {
   private edges = new Map<string, LineageEdge>();
 
@@ -40,7 +47,7 @@ export class LineageGraph {
     if (edge.upstreamId === edge.downstreamId) {
       throw new Error(`Invalid lineage edge '${edge.id}': an object cannot be its own upstream`);
     }
-    if (typeof edge.timestamp !== 'string' || !ISO_DATE.test(edge.timestamp) || Number.isNaN(Date.parse(edge.timestamp))) {
+    if (typeof edge.timestamp !== 'string' || !ISO_DATE.test(edge.timestamp) || Number.isNaN(Date.parse(edge.timestamp)) || !isRealCalendarDate(edge.timestamp)) {
       throw new Error(`Invalid lineage edge '${edge.id}': timestamp must be an ISO date`);
     }
     if (this.edges.has(edge.id)) {
