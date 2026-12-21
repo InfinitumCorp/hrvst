@@ -143,3 +143,11 @@ test("addEdge: an unparseable timestamp and malformed field mappings are rejecte
   g.addEdge(edge("e", "a", "b"));
   assert.equal(g.listEdges().length, 1);
 });
+
+test("addEdge: whitespace-only ids are rejected", () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge("e1", "  ", "b")), /must not be blank/);
+  assert.throws(() => g.addEdge(edge("e1", "a", "\t")), /must not be blank/);
+  assert.throws(() => g.addEdge(edge(" ", "a", "b")), /must not be blank/);
+  assert.equal(g.listEdges().length, 0);
+});

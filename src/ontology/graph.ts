@@ -28,6 +28,9 @@ export class LineageGraph {
         throw new Error(`Invalid lineage edge '${String(edge.id)}': ${k} must be a string`);
       }
     }
+    if (!edge.id.trim() || !edge.upstreamId.trim() || !edge.downstreamId.trim()) {
+      throw new Error(`Invalid lineage edge '${edge.id}': id, upstreamId and downstreamId must not be blank`);
+    }
     if (edge.upstreamId === edge.downstreamId) {
       throw new Error(`Invalid lineage edge '${edge.id}': an object cannot be its own upstream`);
     }
