@@ -397,3 +397,12 @@ test("search: the id pseudo-property supports in, prefix, range and exists filte
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "prefix", value: "r" }, { property: "id", op: "exists" }] }).items), ["r1", "r2", "r3", "r4"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "id", op: "exists", value: false }] }).items), []);
 });
+
+test("search: rejects non-object options, sort and filter entries with a clear error", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", "x" as never), /options must be an object/);
+  assert.throws(() => q.search("Record", [] as never), /options must be an object/);
+  assert.throws(() => q.search("Record", { sort: "price" as never }), /sort must be an object/);
+  assert.throws(() => q.search("Record", { sort: [] as never }), /sort must be an object/);
+  assert.throws(() => q.search("Record", { filters: [[] as never] }), /Filter must be an object/);
+});

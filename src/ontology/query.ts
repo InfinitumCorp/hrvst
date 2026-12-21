@@ -148,7 +148,7 @@ export class OntologyQuery {
 
   private checkFilter(type: string, f: Filter): void {
     const def = this.typeOrThrow(type);
-    if (!f || typeof f !== 'object') throw new Error('Filter must be an object');
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw new Error('Filter must be an object');
     if (!FILTER_OPS.has(f.op)) throw new Error(`Unknown filter operator '${String(f.op)}'`);
     if (f.property !== 'id' && !Object.hasOwn(def.properties, f.property)) throw new Error(`'${type}' has no property '${String(f.property)}'`);
     const ptype = f.property === 'id' ? 'string' : def.properties[f.property].type;
@@ -203,10 +203,12 @@ export class OntologyQuery {
   public search(type: string, options: SearchOptions = {}): SearchResult {
     const def = this.typeOrThrow(type);
     options ??= {};
+    if (typeof options !== 'object' || Array.isArray(options)) throw new Error('options must be an object');
     const filters = options.filters ?? [];
     if (!Array.isArray(filters)) throw new Error('filters must be an array');
     for (const f of filters) this.checkFilter(type, f);
     if (options.sort === null) options = { ...options, sort: undefined };
+    if (options.sort != null && (typeof options.sort !== 'object' || Array.isArray(options.sort))) throw new Error('sort must be an object');
     if (options.sort && options.sort.property !== 'id' && !Object.hasOwn(def.properties, options.sort.property)) {
       throw new Error(`Cannot sort '${type}' by unknown property '${String(options.sort.property)}'`);
     }
