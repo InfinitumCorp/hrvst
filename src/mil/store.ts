@@ -53,6 +53,7 @@ export interface FieldReportInput {
 const MAX_OBSERVATIONS = 10_000;
 const NOTE_MAX = 500;
 const CLIENT_REF = /^[A-Za-z0-9_-]{8,64}$/;
+const SAVED_ID = /^mil_[0-9a-f]{20}$/;
 const CALLSIGN = /^[A-Za-z0-9][A-Za-z0-9-]{0,23}$/;
 
 function snap(n: number): number {
@@ -279,6 +280,7 @@ function revive(row: unknown): FieldObservation {
   if (!Number.isFinite(item.lat) || !Number.isFinite(item.lon) || Math.abs(item.lat) > 90 || Math.abs(item.lon) > 180) {
     throw new Error("HRVST MIL data file is damaged");
   }
+  if (!SAVED_ID.test(item.id)) throw new Error("HRVST MIL data file is damaged");
   if (!item.owner.trim() || item.owner.length > 120 || item.owner === "escrow" || item.owner === "platform") {
     throw new Error("HRVST MIL data file is damaged");
   }

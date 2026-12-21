@@ -717,3 +717,22 @@ test("a saved report with an empty, oversized or platform-reserved owner is refu
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved report whose id is not one HRVST issues is refused as damaged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    for (const id of ["", "obs1", "mil_xyz", "mil_" + "A".repeat(20)]) {
+      const copy = structuredClone(saved);
+      copy.observations[0].id = id;
+      writeFileSync(file, JSON.stringify(copy));
+      assert.throws(() => new MilStore(file, clock), /damaged/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
