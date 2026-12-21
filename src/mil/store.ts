@@ -253,6 +253,11 @@ function ownerId(owner: string): string {
   return who;
 }
 
+/** A saved time that does not parse reloads as the epoch, so feeds never see an invalid timestamp. */
+function validTime(value: unknown): string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : new Date(0).toISOString();
+}
+
 function revive(row: unknown): FieldObservation {
   if (!row || typeof row !== "object") throw new Error("HRVST MIL data file is damaged");
   const item = row as Partial<FieldObservation>;
@@ -277,8 +282,8 @@ function revive(row: unknown): FieldObservation {
     confidence: typeof item.confidence === "number" ? item.confidence : 0.7,
     spectrumAnomaly: item.spectrumAnomaly === true,
     potentialThreat: item.potentialThreat === true,
-    observedAt: typeof item.observedAt === "string" ? item.observedAt : new Date(0).toISOString(),
-    createdAt: typeof item.createdAt === "string" ? item.createdAt : new Date(0).toISOString(),
+    observedAt: validTime(item.observedAt),
+    createdAt: validTime(item.createdAt),
     status: item.status,
     ...(item.releasedAt ? { releasedAt: item.releasedAt } : {}),
   };

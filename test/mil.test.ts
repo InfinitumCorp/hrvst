@@ -455,3 +455,23 @@ test("released lists newest first, honours since and limit, and release/hold kee
   assert.equal(heldOnly.status, "held");
   assert.deepEqual(store.list("cid:ada", "held").map((o) => o.id), [mid.id, heldOnly.id]);
 });
+
+test("a saved report with an unparseable time reloads at the epoch instead of an invalid timestamp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    const { observation } = report(store, { clientRef: "badtime001" });
+    store.release(observation.id, "cid:ada");
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].observedAt = "not a time";
+    saved.observations[0].createdAt = 42;
+    writeFileSync(file, JSON.stringify(saved));
+    const row = new MilStore(file, clock).released()[0];
+    assert.equal(row?.observedAt, "1970-01-01T00:00:00.000Z");
+    assert.equal(row?.createdAt, "1970-01-01T00:00:00.000Z");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
