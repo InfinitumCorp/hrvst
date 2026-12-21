@@ -46,6 +46,10 @@ test("GET /v1/me/statement.csv gives a person only their own lines", async () =>
     assert.match(await (await get("?owner=cid:stmt-bob", "svc")).text(), /,999,999,/);
     assert.equal((await get("", "svc")).status, 400, "a service must name the owner");
     assert.equal((await (await get("?to=2000-01-01")).text()).trim().split("\r\n").length, 1);
+    const today = new Date().toISOString().slice(0, 10);
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    assert.equal((await (await get(`?from=${today}&to=${today}`)).text()).trim().split("\r\n").length, 2, "`to` covers the whole named day");
+    assert.equal((await (await get(`?from=${tomorrow}`)).text()).trim().split("\r\n").length, 1);
     for (const bad of ["?from=yesterday", "?from=2026-02-31", "?to=2026-13-01"]) assert.equal((await get(bad)).status, 400, bad);
   } finally {
     await new Promise((r) => server.close(r));
