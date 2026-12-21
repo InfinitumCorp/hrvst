@@ -50,3 +50,10 @@ test("csvCell guards non-finite numbers and bigints that String() would turn int
   assert.equal(csvCell(Number.NaN), "NaN");
   assert.equal(csvCell(-5n), "'-5");
 });
+
+test("csvCell writes objects as JSON and dates as ISO, never [object Object]", () => {
+  assert.equal(csvCell({ a: 1 }), '"{""a"":1}"');
+  assert.equal(csvCell(new Date(Date.UTC(2026, 0, 2))), "2026-01-02T00:00:00.000Z");
+  assert.equal(csvCell(new Date(NaN)), "");
+  assert.equal(csvCell(["x", "y"]), '"x,y"');
+});

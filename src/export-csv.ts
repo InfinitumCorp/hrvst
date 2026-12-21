@@ -11,11 +11,20 @@ import type { CreditEntry, Delivery } from "./types.ts";
  * ";", tab and line breaks that are inside our cell, so a formula character right after one of those gets
  * the apostrophe too.
  */
+/** Text for a non-string cell: a Date as ISO, a plain object as JSON (never "[object Object]"), the rest as String. */
+function cellText(value: unknown): string {
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "" : value.toISOString();
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    try { return JSON.stringify(value) ?? ""; } catch { return ""; }
+  }
+  return String(value);
+}
+
 export function csvCell(value: unknown): string {
   if (value === undefined || value === null) return "";
   // Numbers (a negative longitude, a count) are written as numbers; only text can carry a formula.
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  let text = typeof value === "string" ? value : String(value);
+  let text = typeof value === "string" ? value : cellText(value);
   if (/^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
   text = text.replace(/[;\t\r\n](?=[=+\-@])/g, "$&'");
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
