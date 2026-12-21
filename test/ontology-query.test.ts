@@ -256,3 +256,11 @@ test("paging and depth bounds: limit 0, invalid depth, depth clamped to MAX_DEPT
   assert.throws(() => q.paths({ type: "Record", id: "r1" }, { type: "Record", id: "r2" }, { maxPaths: 0 }), /maxPaths/);
   assert.deepEqual(q.reachable("Record", "r1", { maxDepth: MAX_DEPTH * 10 }), q.reachable("Record", "r1", { maxDepth: MAX_DEPTH }));
 });
+
+test("search rejects a non-object sort and a non-string sort property", () => {
+  const { q } = build() as any;
+  for (const sort of ["price", 5, ["price"], {}, { property: 7 }]) {
+    assert.throws(() => q.search("Record", { sort }), /sort/i, JSON.stringify(sort));
+  }
+  assert.equal(q.search("Record", { filters: [{ property: "price", op: "eq", value: NaN }] }).total, 0);
+});
