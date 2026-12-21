@@ -125,7 +125,7 @@ export class MilStore {
       throw new Error("HRVST MIL data file is damaged");
     }
     const rows = parsed && typeof parsed === "object" ? (parsed as { observations?: unknown }).observations : undefined;
-    if (!Array.isArray(rows)) throw new Error("HRVST MIL data file is damaged");
+    if (!Array.isArray(rows) || rows.length > MAX_OBSERVATIONS) throw new Error("HRVST MIL data file is damaged");
     const ids = new Set<string>();
     for (const row of rows) {
       const obs = revive(row);

@@ -736,3 +736,20 @@ test("a saved report whose id is not one HRVST issues is refused as damaged", ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved field log holding more reports than the log limit is refused as damaged", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    const row = saved.observations[0];
+    saved.observations = Array.from({ length: 10_001 }, (_, i) => ({ ...row, id: `mil_${i.toString(16).padStart(20, "0")}` }));
+    writeFileSync(file, JSON.stringify(saved));
+    assert.throws(() => new MilStore(file, clock), /damaged/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
