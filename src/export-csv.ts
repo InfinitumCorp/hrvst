@@ -18,7 +18,7 @@ function cellText(value: unknown): string {
   if (value !== null && typeof value === "object" && (!Array.isArray(value) || hasObject)) {
     try { return JSON.stringify(value, (_k, v) => (typeof v === "bigint" ? v.toString() : v)) ?? ""; } catch { return ""; }
   }
-  return String(value);
+  try { return String(value); } catch { return ""; } // e.g. an array holding a Symbol makes join() throw
 }
 
 export function csvCell(value: unknown): string {

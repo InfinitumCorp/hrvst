@@ -58,6 +58,11 @@ test("csvCell writes objects as JSON and dates as ISO, never [object Object]", (
   assert.equal(csvCell(["x", "y"]), '"x,y"');
 });
 
+test("csvCell does not throw on a Symbol or an array holding one", () => {
+  assert.equal(csvCell([Symbol("x")]), "");
+  assert.equal(csvCell(Symbol("x")), "Symbol(x)");
+});
+
 test("csvCell writes arrays holding objects as JSON, not [object Object]", () => {
   assert.equal(csvCell([{ a: 1 }, "x"]), '"[{""a"":1},""x""]"');
 });
