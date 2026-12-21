@@ -23,6 +23,11 @@ export class LineageGraph {
     if (!edge.upstreamType || !edge.downstreamType || !edge.transformation) {
       throw new Error(`Invalid lineage edge '${edge.id}': missing upstreamType, downstreamType, or transformation`);
     }
+    for (const k of ['id', 'upstreamId', 'upstreamType', 'downstreamId', 'downstreamType', 'transformation'] as const) {
+      if (typeof edge[k] !== 'string') {
+        throw new Error(`Invalid lineage edge '${String(edge.id)}': ${k} must be a string`);
+      }
+    }
     if (edge.upstreamId === edge.downstreamId) {
       throw new Error(`Invalid lineage edge '${edge.id}': an object cannot be its own upstream`);
     }
@@ -37,7 +42,7 @@ export class LineageGraph {
       throw new Error(`Invalid lineage edge '${edge.id}': fieldLevel must be an array`);
     }
     for (const f of edge.fieldLevel ?? []) {
-      if (!f || !f.upstreamField || !f.downstreamField) {
+      if (!f || typeof f.upstreamField !== 'string' || typeof f.downstreamField !== 'string' || !f.upstreamField || !f.downstreamField) {
         throw new Error(`Invalid lineage edge '${edge.id}': field mappings need upstreamField and downstreamField`);
       }
     }

@@ -114,3 +114,12 @@ test("addEdge: a non-array fieldLevel is rejected with a clear error", () => {
   }
   assert.equal(g.listEdges().length, 0);
 });
+
+test("addEdge: non-string ids, types, transformation and field names are rejected", () => {
+  const g = new LineageGraph();
+  for (const k of ["id", "upstreamId", "downstreamId", "upstreamType", "downstreamType", "transformation"]) {
+    assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), [k]: 5 } as never), new RegExp(`${k} must be a string`));
+  }
+  assert.throws(() => g.addEdge(edge("e", "a", "b", [{ upstreamField: 1, downstreamField: "x" }] as never)), /field mappings need/);
+  assert.equal(g.listEdges().length, 0);
+});
