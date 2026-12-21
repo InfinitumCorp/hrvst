@@ -426,3 +426,11 @@ test("shedding dropped properties does not treat inherited prototype names as sc
   s.restore(snap);
   assert.deepEqual(s.getObject("Gadget", "g1")!.properties, { id: "g1", n: 1 });
 });
+
+test("listObjects does not match inherited prototype members as property values", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  s.createObject("Record", { id: "r-proto", region: "EU", price: 1 });
+  assert.deepEqual(s.listObjects("Record", { constructor: Object }), []);
+  assert.deepEqual(s.listObjects("Record", { toString: Object.prototype.toString }), []);
+  assert.equal(s.listObjects("Record", { region: "EU" }).length, 1);
+});

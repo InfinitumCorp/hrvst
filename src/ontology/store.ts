@@ -177,7 +177,7 @@ export class OntologyStore {
     if (typeof where !== 'object' || Array.isArray(where)) throw new Error(`where must be an object`);
     const keys = Object.keys(where);
     return all
-      .filter((o) => keys.every((k) => (k === 'id' ? o.id === String(where[k]) : o.properties[k] === where[k])))
+      .filter((o) => keys.every((k) => (k === 'id' ? o.id === String(where[k]) : Object.hasOwn(o.properties, k) && o.properties[k] === where[k])))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
