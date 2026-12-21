@@ -322,3 +322,18 @@ test("updating an object sheds properties a newer type version dropped", () => {
   assert.deepEqual(u.properties, { id: "g1", n: 2 });
   assert.equal(u.version, 2);
 });
+
+test("restoring a snapshot sheds properties dropped by a newer type version, but still rejects unknown ones otherwise", () => {
+  const r = new OntologyRegistry();
+  const s = new OntologyStore(r, { now: fixedNow, newId });
+  r.registerObjectType({ name: "Gadget", version: 1, primaryKey: "id", properties: { id: { type: "string" }, old: { type: "string" }, n: { type: "number" } } });
+  s.createObject("Gadget", { id: "g1", old: "x", n: 1 });
+  const snap = s.snapshot();
+  r.registerObjectType({ name: "Gadget", version: 2, primaryKey: "id", properties: { id: { type: "string" }, n: { type: "number" } } });
+  s.restore(snap);
+  assert.deepEqual(s.getObject("Gadget", "g1")!.properties, { id: "g1", n: 1 });
+  const bad = s.snapshot();
+  bad.objects[0].properties.bogus = 1;
+  bad.objects[0].version = 2;
+  assert.throws(() => s.restore(bad), /Unknown property 'bogus'/);
+});

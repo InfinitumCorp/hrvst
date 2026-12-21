@@ -323,12 +323,17 @@ export class OntologyStore {
     for (const o of snap.objects) {
       const def = o && this.registry.getObjectType(o.type);
       if (!def) throw new Error(`Snapshot object of unknown type '${String(o?.type)}'`);
-      const check = this.registry.validateObject(o.type, o.properties);
+      // Objects saved under an older type version may carry properties a newer version dropped; shed them.
+      let props = o.properties;
+      if (typeof o.version === 'number' && o.version < def.version && props && typeof props === 'object' && !Array.isArray(props)) {
+        props = Object.fromEntries(Object.entries(props).filter(([k]) => k in def.properties));
+      }
+      const check = this.registry.validateObject(o.type, props);
       if (!check.valid) throw new Error(`Snapshot ${o.type} '${String(o.id)}': ${check.errors.join('; ')}`);
-      if (String(o.properties[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
+      if (String(props[def.primaryKey]) !== o.id) throw new Error(`Snapshot ${o.type} '${String(o.id)}': id does not match primary key`);
       const b = staging.bucket(o.type);
       if (b.has(o.id)) throw new Error(`Snapshot has duplicate ${o.type} '${o.id}'`);
-      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: o.properties, createdAt: o.createdAt, updatedAt: o.updatedAt }));
+      b.set(o.id, clone({ id: o.id, type: o.type, version: o.version, properties: props, createdAt: o.createdAt, updatedAt: o.updatedAt }));
     }
     for (const l of snap.links) {
       const lt = l && this.registry.getLinkType(l.linkType);
