@@ -70,6 +70,14 @@ test("search: datetimes compare as instants, not text", () => {
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["2026-12-05T00:00:00.000Z", "nope"] }] }).items), ["r2"]);
 });
 
+test("search: sorting by datetime orders instants, not text", () => {
+  const { s, q } = build();
+  // 00:30Z is later than r2 (00:00Z) but sorts earlier as text.
+  s.createObject("Record", { id: "r5", capturedAt: "2026-12-05T00:30:00Z" });
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "capturedAt" } }).items), ["r1", "r2", "r5", "r3", "r4"]);
+  assert.deepEqual(ids(q.search("Record", { sort: { property: "capturedAt", direction: "desc" } }).items), ["r5", "r2", "r1", "r3", "r4"]);
+});
+
 test("search: sort, paging, select and total", () => {
   const { q } = build();
   const res = q.search("Record", { sort: { property: "price", direction: "desc" }, limit: 2 });

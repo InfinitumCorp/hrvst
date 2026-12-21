@@ -221,7 +221,16 @@ export class OntologyQuery {
     if (options.sort) {
       const { property, direction } = options.sort;
       const sign = direction === 'desc' ? -1 : 1;
-      const get = (o: ObjectInstance) => (property === 'id' ? o.id : o.properties[property]);
+      const isDate = property !== 'id' && def.properties[property].type === 'datetime';
+      const get = (o: ObjectInstance) => {
+        const v = property === 'id' ? o.id : o.properties[property];
+        // Datetimes sort as instants, not as text (offsets differ); unparseable values fall back to text.
+        if (isDate && typeof v === 'string') {
+          const t = Date.parse(v);
+          if (Number.isFinite(t)) return t;
+        }
+        return v;
+      };
       rows = [...rows].sort((a, b) => {
         const av = get(a);
         const bv = get(b);
