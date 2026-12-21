@@ -133,3 +133,11 @@ test("statementCsv: a reason or payment ref that starts like a formula is neutra
   const out = statementCsv([line("2026-01-01T00:00:00.000Z", 5, '=HYPERLINK("x"), y', "@ref")]);
   assert.equal(out.split("\r\n")[1], `2026-01-01T00:00:00.000Z,5,5,"'=HYPERLINK(""x""), y",'@ref`);
 });
+
+test("statementCsv: a NaN bound means unbounded instead of emptying the statement", () => {
+  const entries = [line("2026-01-01T00:00:00.000Z", 10, "a"), line("2026-01-02T00:00:00.000Z", 5, "b")];
+  assert.equal(statementCsv(entries, { from: NaN, to: NaN }).trim().split("\r\n").length, 3);
+  const onlyTo = statementCsv(entries, { from: NaN, to: Date.parse("2026-01-01T00:00:00.000Z") }).trim().split("\r\n");
+  assert.equal(onlyTo.length, 2);
+  assert.equal(onlyTo[1]!.split(",")[2], "10");
+});
