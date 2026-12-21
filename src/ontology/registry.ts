@@ -164,6 +164,8 @@ export class OntologyRegistry {
   public deprecateObjectType(name: string, reason: string): void {
     const def = this.objectTypes.get(name);
     if (!def) throw new Error(`Unknown object type '${name}'`);
+    // Already deprecated: keep the original reason and do not log a second deprecation.
+    if (def.deprecated) return;
     this.objectTypes.set(name, { ...def, deprecated: true, deprecationReason: reason });
     this.record('objectType', name, def.version, 'deprecated');
   }

@@ -280,3 +280,11 @@ test("object type upgrades cannot make required a property that an action clears
   const props = { ...harvestJob.properties, records: { ...harvestJob.properties.records, required: true, defaultValue: 0 } };
   assert.throws(() => r.registerObjectType({ ...harvestJob, version: 2, properties: props }), /makes 'records' required, but action 'ClearRecords' clears it/);
 });
+
+test("deprecating an already deprecated object type keeps the first reason and history", () => {
+  const r = registry();
+  r.deprecateObjectType("Source", "first");
+  r.deprecateObjectType("Source", "second");
+  assert.equal(r.getObjectType("Source")!.deprecationReason, "first");
+  assert.equal(r.versionHistory({ name: "Source" }).filter((h) => h.change === "deprecated").length, 1);
+});
