@@ -67,6 +67,7 @@ test("search: datetimes compare as instants, not text", () => {
   // r2 is 2026-12-05T00:00Z written with a +03:00 offset.
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "gte", value: "2026-12-05T00:00:00Z" }] }).items), ["r2"]);
   assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "eq", value: "2026-12-05T00:00:00.000Z" }] }).items), ["r2"]);
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "in", value: ["2026-12-05T00:00:00.000Z", "nope"] }] }).items), ["r2"]);
 });
 
 test("search: sort, paging, select and total", () => {
