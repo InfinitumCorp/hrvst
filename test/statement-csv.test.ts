@@ -117,3 +117,14 @@ test("statementCsv: an empty ledger gives just the header, and a line without a 
   const out = statementCsv([line("2026-01-01T00:00:00.000Z", 5, "earned")]);
   assert.equal(out.split("\r\n")[1], "2026-01-01T00:00:00.000Z,5,5,earned,");
 });
+
+test("ledgerFor returns only that account's lines in the order they were posted", () => {
+  const store = getBackend();
+  store.topUp("cid:led-ann", 10, "first");
+  store.topUp("cid:led-bob", 99, "other");
+  store.topUp("cid:led-ann", 5, "second");
+  const lines = store.ledgerFor("cid:led-ann");
+  assert.deepEqual(lines.map((e) => e.delta), [10, 5]);
+  assert.ok(lines.every((e) => e.account === "cid:led-ann"));
+  assert.deepEqual(store.ledgerFor("cid:led-nobody"), []);
+});
