@@ -271,6 +271,9 @@ function savedNumber(value: unknown, fallback: number, min: number, max: number)
   return typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
 }
 
+/** A redaction label is a short word such as "email"; anything else in a saved file is not one the filter wrote. */
+const REDACTION_LABEL = /^[a-z][a-z0-9_-]{0,31}$/i;
+
 function revive(row: unknown): FieldObservation {
   if (!row || typeof row !== "object") throw new Error("HRVST MIL data file is damaged");
   const item = row as Partial<FieldObservation>;
@@ -296,7 +299,7 @@ function revive(row: unknown): FieldObservation {
     ...(typeof item.clientRef === "string" && CLIENT_REF.test(item.clientRef) ? { clientRef: item.clientRef } : {}),
     rawClass: item.rawClass as MilClass,
     note,
-    redactions: [...new Set([...(Array.isArray(item.redactions) ? item.redactions.filter((r) => typeof r === "string") : []), ...refiltered.redactions])],
+    redactions: [...new Set([...(Array.isArray(item.redactions) ? item.redactions.slice(0, 50).filter((r) => typeof r === "string" && REDACTION_LABEL.test(r)) : []), ...refiltered.redactions])],
     lat: item.lat,
     lon: item.lon,
     altM: savedNumber(item.altM, 0, -500, 20_000),

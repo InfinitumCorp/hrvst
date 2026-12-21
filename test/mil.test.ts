@@ -771,3 +771,20 @@ test("a saved note is privacy-filtered again when the field log is reloaded", ()
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a saved redaction label that is not a short word is dropped when the field log is reloaded", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  const file = join(dir, "mil.json");
+  try {
+    const store = new MilStore(file, clock);
+    report(store, {});
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].redactions = ["email", "x".repeat(10_000), "<script>alert(1)</script>"];
+    writeFileSync(file, JSON.stringify(saved));
+    const [obs] = new MilStore(file, clock).list();
+    assert.deepEqual(obs.redactions, ["email"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
