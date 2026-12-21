@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OntologyRegistry } from "../src/ontology/registry.ts";
+import { OntologyRegistry, parseDatetime } from "../src/ontology/registry.ts";
 import { LineageGraph } from "../src/ontology/graph.ts";
 import type { LineageEdge, ObjectTypeDefinition } from "../src/ontology/types.ts";
 
@@ -378,4 +378,15 @@ test("versionHistory filters match empty-string values instead of ignoring them"
   assert.ok(r.versionHistory().length > 0);
   assert.deepEqual(r.versionHistory({ name: "" }), []);
   assert.deepEqual(r.versionHistory({ kind: "" as any }), []);
+});
+
+test("datetimes: compact offsets and Date objects are validated; zone-less values read as UTC", () => {
+  const r = registry();
+  const ok = (v: unknown) => r.validateObject("HarvestJob", { id: "j", status: "s", startedAt: v }).valid;
+  assert.equal(ok("2026-01-01T10:00+0530"), true);
+  assert.equal(ok("2026-01-01T10:00:00+0099"), false);
+  assert.equal(ok(new Date("2026-01-01T00:00:00Z")), true);
+  assert.equal(ok(new Date("nope")), false);
+  assert.equal(parseDatetime("2026-01-01T10:00:00"), Date.parse("2026-01-01T10:00:00Z"));
+  assert.equal(parseDatetime("2026-01-01T10:00"), Date.parse("2026-01-01T10:00:00Z"));
 });
