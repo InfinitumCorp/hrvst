@@ -68,3 +68,13 @@ test("csvCell keeps bigints nested inside objects instead of dropping the whole 
   loop.self = loop;
   assert.equal(csvCell(loop), "");
 });
+
+test("usageEventsCsv does not throw on props JSON.stringify cannot handle", async () => {
+  const { usageEventsCsv } = await import("../src/export-csv.ts");
+  const loop: Record<string, unknown> = {};
+  loop.self = loop;
+  const out = usageEventsCsv([{ app: "a", name: "n", at: "t", props: { n: 5n } }, { app: "a", name: "n", at: "t", props: loop }, { app: "a", name: "n", at: "t", props: "x" }]);
+  assert.equal(out.split("\r\n")[1], 'a,n,t,"{""n"":""5""}"');
+  assert.equal(out.split("\r\n")[2], "a,n,t,");
+  assert.equal(out.split("\r\n")[3], 'a,n,t,"""x"""');
+});

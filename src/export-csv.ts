@@ -61,7 +61,7 @@ export function purchasesCsv(deliveries: Delivery[]): string {
  */
 export function usageEventsCsv(events: Array<{ app: string; name: string; at: string; props?: unknown }>): string {
   const header = ["app", "name", "at", "props"];
-  return toCsv(header, events.map((e) => [e.app, e.name, e.at, e.props === undefined ? "" : typeof e.props === "number" ? e.props : JSON.stringify(e.props)]));
+  return toCsv(header, events.map((e) => [e.app, e.name, e.at, typeof e.props === "string" ? JSON.stringify(e.props) : e.props]));
 }
 
 /**
