@@ -87,7 +87,7 @@ function compare(a: unknown, b: unknown): number {
 }
 
 function boundedInt(v: unknown, name: string, min: number, max: number, fallback: number): number {
-  if (v === undefined) return fallback;
+  if (v === undefined || v === null) return fallback;
   if (typeof v !== 'number' || !Number.isInteger(v) || v < min) throw new Error(`${name} must be an integer >= ${min}`);
   return Math.min(v, max);
 }
@@ -204,6 +204,7 @@ export class OntologyQuery {
     const filters = options.filters ?? [];
     if (!Array.isArray(filters)) throw new Error('filters must be an array');
     for (const f of filters) this.checkFilter(type, f);
+    if (options.sort === null) options = { ...options, sort: undefined };
     if (options.sort && options.sort.property !== 'id' && !Object.hasOwn(def.properties, options.sort.property)) {
       throw new Error(`Cannot sort '${type}' by unknown property '${String(options.sort.property)}'`);
     }

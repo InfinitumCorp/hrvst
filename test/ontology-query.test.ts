@@ -270,3 +270,10 @@ test("search rejects a non-object sort and a non-string sort property", () => {
   }
   assert.equal(q.search("Record", { filters: [{ property: "price", op: "eq", value: NaN }] }).total, 0);
 });
+
+test("null limit, offset, sort, direction and depth bounds behave like omitted", () => {
+  const { q } = build();
+  assert.deepEqual(q.search("Record", { limit: null as never, offset: null as never, sort: null as never }), q.search("Record"));
+  assert.deepEqual(q.neighbours("Record", "r1", { direction: null as never }), q.neighbours("Record", "r1"));
+  assert.deepEqual(q.reachable("Record", "r1", { maxDepth: null as never }), q.reachable("Record", "r1"));
+});
