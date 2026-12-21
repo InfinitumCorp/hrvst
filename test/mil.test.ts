@@ -484,3 +484,15 @@ test("a saved report with an unparseable time reloads at the epoch instead of an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("cotEvents escapes markup in remarks so a note cannot inject XML elements", () => {
+  const obs = {
+    detection_id: "o1", sensor: "HRVST-SOLDIER" as const, timestamp: "2026-12-13T09:00:00.000Z",
+    lat: 1, lon: 2, alt_m: 3, velocity_mps: 0, heading_deg: 0, raw_class: "person" as const,
+    confidence: 0.5, spectrum_anomaly: false, is_potential_threat: false,
+    remarks: "</remarks><event uid=\"x\"/>&'",
+  };
+  const xml = cotEvents([obs]);
+  assert.match(xml, /<remarks>person: &lt;\/remarks&gt;&lt;event uid=&quot;x&quot;\/&gt;&amp;&apos;<\/remarks>/);
+  assert.equal(xml.match(/<event /g)?.length, 1);
+});
