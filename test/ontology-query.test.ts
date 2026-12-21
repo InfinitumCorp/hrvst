@@ -311,3 +311,12 @@ test("search returns copies: mutating a result does not change the store or late
   assert.notEqual(again.properties.price, -1);
   assert.equal(q.search("Record", { filters: [{ property: "region", op: "eq", value: "tampered" }] }).total, 0);
 });
+
+test("traversal: a self-citing object never appears as its own reachable node or path hop", () => {
+  const { s, q } = build();
+  s.link("cites", "r4", "r4");
+  assert.deepEqual(q.reachable("Record", "r4", { maxDepth: 1, linkTypes: ["cites"] }).map((n) => n.id), ["r3"]);
+  assert.deepEqual(q.paths({ type: "Record", id: "r4" }, { type: "Record", id: "r4" }), []);
+  const hops = q.neighbours("Record", "r4", { linkTypes: ["cites"] }).map((n) => `${n.direction}:${n.id}`).sort();
+  assert.deepEqual(hops, ["in:r3", "in:r4", "out:r4"]);
+});
