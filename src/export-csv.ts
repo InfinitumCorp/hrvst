@@ -16,7 +16,7 @@ export function csvCell(value: unknown): string {
   // Numbers (a negative longitude, a count) are written as numbers; only text can carry a formula.
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   let text = typeof value === "string" ? value : String(value);
-  if (!(typeof value === "number" && Number.isFinite(value)) && /^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
+  if (/^[=+\-@\t\r\n]/.test(text)) text = `'${text}`;
   text = text.replace(/[;\t\r\n](?=[=+\-@])/g, "$&'");
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }

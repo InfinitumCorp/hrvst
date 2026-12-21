@@ -44,3 +44,9 @@ test("over HTTP: every usage spreadsheet starts with a byte-order mark, so Cyril
     await new Promise<void>((r) => server.close(() => r()));
   }
 });
+
+test("csvCell guards non-finite numbers and bigints that String() would turn into formula-looking text", () => {
+  assert.equal(csvCell(Number.NEGATIVE_INFINITY), "'-Infinity");
+  assert.equal(csvCell(Number.NaN), "NaN");
+  assert.equal(csvCell(-5n), "'-5");
+});
