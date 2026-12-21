@@ -50,7 +50,7 @@ export function purchasesCsv(deliveries: Delivery[]): string {
     grant.id, grant.packetId, grant.issuedAt, grant.terms, grant.priceCredits, packet.placeLabel, packet.category ?? "other",
     (packet.tags ?? []).join(" "), packet.severity, packet.observedAt, packet.createdAt, packet.area?.lat, packet.area?.lon,
     packet.followsUp?.status, packet.followsUp?.thread ?? packet.id, packet.quality, packet.observation, packet.proof, check,
-    ...factKeys.map((k) => packet.facts?.[k]),
+    ...factKeys.map((k) => (packet.facts && Object.hasOwn(packet.facts, k) ? packet.facts[k] : undefined)), // own keys only: "toString" must not leak Object.prototype
   ]);
   return toCsv([...FIXED, ...factKeys.map((k) => `fact:${k}`)], rows);
 }

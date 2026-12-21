@@ -121,3 +121,15 @@ test("purchasesCsv with no licences writes only the fixed header, and a standalo
   assert.ok(row.includes(`,other,`), "a packet without a category is written as other");
   assert.ok(row.includes(`,,${p.id},`), "no follow-up: the thread column is the packet itself");
 });
+
+test("a fact column named like an Object.prototype member is empty, not that member's source, for rows without it", () => {
+  const mk = (id: string, facts: Record<string, unknown>) => ({
+    grant: { id: `g-${id}`, packetId: id, issuedAt: "2026-01-01T00:00:00Z", terms: "t", priceCredits: 1 },
+    packet: { id, placeLabel: "x", severity: 1, observedAt: "", createdAt: "", observation: "o", proof: "", quality: 1, facts },
+    check: "ok",
+  }) as never;
+  const lines = purchasesCsv([mk("a", { toString: "yes" }), mk("b", { other: 1 })]).trim().split("\r\n");
+  assert.match(lines[0]!, /fact:other,fact:toString$/);
+  assert.match(lines[1]!, /,,yes$/);
+  assert.match(lines[2]!, /,1,$/);
+});
