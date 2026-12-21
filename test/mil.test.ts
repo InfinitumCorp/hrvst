@@ -1006,3 +1006,31 @@ test("a note cut to the limit never ends in half of a surrogate pair", () => {
   assert.equal(observation.note, `${"a".repeat(490)} [email] `);
   assert.equal(observation.note.isWellFormed(), true);
 });
+
+test("a surrogate pair that ends exactly at the limit is kept whole", () => {
+  const store = new MilStore(undefined, clock);
+  const note = `${"a".repeat(498)}😀`;
+  const { observation } = report(store, { note });
+  assert.equal(observation.note, note);
+  assert.equal(observation.note.length, 500);
+});
+
+test("a saved note that a reload cuts mid-pair drops the half pair", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hrvst-mil-"));
+  try {
+    const file = join(dir, "mil.json");
+    const store = new MilStore(file, clock);
+    const { observation } = report(store);
+    store.save();
+    const saved = JSON.parse(readFileSync(file, "utf8"));
+    saved.observations[0].note = `${"a".repeat(499)}😀tail`;
+    writeFileSync(file, JSON.stringify(saved));
+    const loaded = new MilStore(file, clock);
+    const note = loaded.list()[0].note;
+    assert.equal(loaded.list()[0].id, observation.id);
+    assert.equal(note, "a".repeat(499));
+    assert.equal(note.isWellFormed(), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
