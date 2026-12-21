@@ -124,6 +124,10 @@ test("report CSV keeps bare scalar rows under a value column", () => {
   assert.equal(reportCsv([{ a: 1 }, 5]), "a,value\r\n1,\r\n,5\r\n");
 });
 
+test("report CSV never gives the section column the name of a data column", () => {
+  assert.equal(reportCsv({ a: [{ section: "x" }], b: [{ section: "y" }] }), "_section,section\r\na,x\r\nb,y\r\n");
+});
+
 test("report CSV flattens the first lists and quotes nested values", () => {
   const csv = reportCsv({ source: [{ value: "a", people: 5 }], medium: [{ value: "b,c", people: 6 }] });
   assert.match(csv, /^section,value,people/);
