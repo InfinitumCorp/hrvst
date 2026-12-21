@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { LineageGraph } from "../src/ontology/graph.ts";
+import type { LineageEdge } from "../src/ontology/types.ts";
+
+const at = "2026-12-20T10:00:00.000Z";
+const edge = (id: string, up: string, down: string, fieldLevel?: LineageEdge["fieldLevel"]): LineageEdge => ({
+  id, upstreamId: up, upstreamType: "T", downstreamId: down, downstreamType: "T", transformation: "copy", timestamp: at, fieldLevel,
+});
+
+test("addEdge: required identity and type fields are enforced", () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(null as never), /missing id/);
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), id: "" }), /missing id/);
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), upstreamId: "" }), /missing id/);
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), downstreamType: "" }), /upstreamType, downstreamType/);
+  assert.throws(() => g.addEdge({ ...edge("e", "a", "b"), timestamp: undefined as never }), /timestamp/);
+  assert.equal(g.listEdges().length, 0);
+});
+
+test("addEdge stores a defensive copy: later mutation of the input does not change the graph", () => {
+  const g = new LineageGraph();
+  const e = edge("e", "a", "b", [{ upstreamField: "x", downstreamField: "y" }]);
+  g.addEdge(e);
+  e.fieldLevel![0].downstreamField = "tampered";
+  e.fieldLevel!.push({ upstreamField: "q", downstreamField: "r" });
+  assert.deepEqual(g.getEdge("e")!.fieldLevel, [{ upstreamField: "x", downstreamField: "y" }]);
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
+});
+
+test("getUpstream / getDownstream are direct-only and keep insertion order", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b"));
+  g.addEdge(edge("2", "a", "c"));
+  g.addEdge(edge("3", "b", "c"));
+  assert.deepEqual(g.getDownstream("a").map((e) => e.id), ["1", "2"]);
+  assert.deepEqual(g.getUpstream("c").map((e) => e.id), ["2", "3"]);
+  assert.deepEqual(g.getUpstream("a"), []);
+  assert.equal(g.getEdge("nope"), undefined);
+});
+
+test("impactAnalysis: a diamond counts the shared node once but records both paths", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b"));
+  g.addEdge(edge("2", "a", "c"));
+  g.addEdge(edge("3", "b", "d"));
+  g.addEdge(edge("4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds, ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+  assert.deepEqual(r.paths.filter((p) => p.at(-1) === "d").map((p) => p.join(">")).sort(), ["a>b>d", "a>c>d"]);
+});
+
+test("fieldImpact: an empty fieldLevel array is an object-level dependency", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b", []));
+  assert.deepEqual(g.fieldImpact("a", "anything"), [{ objectId: "b", field: "*" }]);
+});
+
+test("fieldImpact: a whole-object impact fans out through every mapping downstream", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b"));
+  g.addEdge(edge("2", "b", "c", [{ upstreamField: "p", downstreamField: "q" }, { upstreamField: "r", downstreamField: "s" }]));
+  assert.deepEqual(g.fieldImpact("a", "x"), [
+    { objectId: "b", field: "*" },
+    { objectId: "c", field: "q" },
+    { objectId: "c", field: "s" },
+  ]);
+});
+
+test("fieldImpact: terminates on cycles and reports the start field only if re-reached under another name", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b", [{ upstreamField: "x", downstreamField: "y" }]));
+  g.addEdge(edge("2", "b", "a", [{ upstreamField: "y", downstreamField: "x" }]));
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
+  assert.deepEqual(g.fieldImpact("ghost", "x"), []);
+});
+
+test("fieldImpact: fields with the same name on different objects are distinct", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("1", "a", "b", [{ upstreamField: "id", downstreamField: "id" }]));
+  g.addEdge(edge("2", "a", "c", [{ upstreamField: "id", downstreamField: "id" }]));
+  assert.deepEqual(g.fieldImpact("a", "id"), [{ objectId: "b", field: "id" }, { objectId: "c", field: "id" }]);
+});
