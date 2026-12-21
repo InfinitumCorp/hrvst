@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { billingEnabled } from "../src/billing.ts";
 import { milEdition } from "../src/mil/edition.ts";
-import { argusCsv, argusJsonl, cotType } from "../src/mil/feed.ts";
+import { argusCsv, argusJsonl, cotEvents, cotType } from "../src/mil/feed.ts";
 import { dispatchMil } from "../src/mil/http.ts";
 import { MilStore } from "../src/mil/store.ts";
 import { createHrvstServer } from "../src/server.ts";
@@ -316,4 +316,25 @@ test("argusJsonl writes one JSON object per line with a trailing newline, and no
 
 test("cotType maps vehicle to the ground-equipment-vehicle atom", () => {
   assert.equal(cotType("vehicle"), "a-u-G-E-V");
+});
+
+test("cotType maps friendly, uas and every other class", () => {
+  assert.equal(cotType("friendly"), "a-f-G");
+  assert.equal(cotType("uas"), "a-u-A");
+  for (const c of ["unknown", "person", "jammer", "anomalous"] as const) assert.equal(cotType(c), "a-u-G");
+});
+
+test("cotEvents sets stale six hours after the sighting, escapes attributes, and wraps no rows in an empty list", () => {
+  const obs = {
+    detection_id: "o\"1", sensor: "HRVST-SOLDIER" as const, timestamp: "2026-12-13T09:00:00.000Z",
+    lat: 1.5, lon: -2.5, alt_m: 3, velocity_mps: 0, heading_deg: 0, raw_class: "uas" as const,
+    confidence: 0.5, spectrum_anomaly: false, is_potential_threat: false, remarks: "",
+  };
+  const xml = cotEvents([obs]);
+  assert.match(xml, /uid="o&quot;1"/);
+  assert.match(xml, /type="a-u-A"/);
+  assert.match(xml, /stale="2026-12-13T15:00:00.000Z"/);
+  assert.match(xml, /<point lat="1.5" lon="-2.5" hae="3"/);
+  assert.match(xml, /<remarks>uas<\/remarks>/);
+  assert.equal(cotEvents([]), '<?xml version="1.0" encoding="UTF-8"?>\n<events></events>\n');
 });
