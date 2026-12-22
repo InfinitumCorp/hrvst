@@ -186,3 +186,12 @@ test("lineage: field-level impact follows column mappings; unmapped edges affect
   assert.deepEqual(g.fieldImpact("source", "unused"), []);
   assert.deepEqual(g.fieldImpact("source", "*").map((r) => r.field), ["text", "origin", "summary", "*"]);
 });
+
+test("writes: missing required property and missing primary key are both reported", () => {
+  const r = registry();
+  const res = r.validateObject("HarvestJob", {});
+  assert.equal(res.valid, false);
+  assert.ok(res.errors.length >= 1);
+  assert.ok(res.errors.some((e) => e.includes("status")));
+  assert.equal(r.validateObject("HarvestJob", { id: "j2", status: "ok", records: Infinity }).valid, false);
+});
