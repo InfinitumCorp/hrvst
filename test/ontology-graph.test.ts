@@ -57,3 +57,11 @@ test("lineage graph: impact of a chain lists every transitive downstream node on
   assert.equal(r.totalAffected, 3);
   assert.equal(g.impactAnalysis("c").totalAffected, 1);
 });
+
+test("lineage graph: leaf node has no downstream impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  const r = g.impactAnalysis("b");
+  assert.equal(r.totalAffected, 0);
+  assert.deepEqual(r.affectedObjectIds, []);
+});
