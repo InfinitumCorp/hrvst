@@ -250,3 +250,20 @@ test("unknown action name is refused without touching the store", () => {
   if (status !== undefined) assert.notEqual(status, "committed");
   assert.equal(store.getObject("HarvestJob", "j1")?.properties.status, "queued");
 });
+
+test("commit hook receives the plan instead of the store; a throwing hook is rejected and audited", () => {
+  const { store, audit, ex } = setup();
+  let seen: unknown = null;
+  const ok = ex.execute("cancelJob", u1, { objectId: "j1", params: { reason: "dup" } }, { commit: (plan) => { seen = plan.after; } });
+  assert.equal(ok.status, "applied");
+  assert.equal((seen as any).status, "cancelled");
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.status, "queued");
+  const bad = ex.execute("cancelJob", u1, { objectId: "j1", params: { reason: "dup" } }, { commit: () => { throw new Error("db down"); } });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.status, "invalid");
+  assert.match(bad.errors.join(";"), /db down/);
+  assert.equal(store.getObject("HarvestJob", "j1")!.properties.status, "queued");
+  assert.equal(audit.length, 2);
+  assert.equal(audit.entries()[1].outcome, "rejected");
+  assert.equal(audit.verify().valid, true);
+});
