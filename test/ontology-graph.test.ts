@@ -65,3 +65,11 @@ test("lineage graph: leaf node has no downstream impact", () => {
   assert.equal(r.totalAffected, 0);
   assert.deepEqual(r.affectedObjectIds, []);
 });
+
+test("lineage graph: impact of unknown node is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  const r = g.impactAnalysis("nope");
+  assert.equal(r.totalAffected, 0);
+  assert.deepEqual(r.affectedObjectIds, []);
+});
