@@ -229,3 +229,12 @@ test("audit log file persists, reloads and refuses a tampered file", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("failed pre-condition leaves the store unchanged and chain valid", () => {
+  const { store, audit, ex } = setup();
+  const before = JSON.stringify(store.getObject("HarvestJob", "j2"));
+  const res = ex.execute("cancelJob", admin, { objectId: "j2", params: { reason: "late" } });
+  assert.notEqual(res.status, "applied");
+  assert.equal(JSON.stringify(store.getObject("HarvestJob", "j2")), before);
+  assert.equal(audit.verify().valid, true);
+});

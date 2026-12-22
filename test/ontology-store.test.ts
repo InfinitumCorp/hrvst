@@ -246,3 +246,19 @@ test("metrics: group-by with an empty filter yields no rows, and unknown group-b
   assert.deepEqual(s.aggregate("revenue", { groupBy: "region", where: { region: "none" } }), []);
   assert.throws(() => s.aggregate("revenue", { groupBy: "colour" }), /cannot group by unknown property 'colour'/);
 });
+
+test("persistence: an empty store snapshot round-trips and load of a missing file returns false", () => {
+  const s = new OntologyStore(registry(), { now: fixedNow, newId });
+  const snap = s.snapshot();
+  assert.equal(snap.objects.length, 0);
+  assert.equal(snap.links.length, 0);
+  const s2 = new OntologyStore(registry(), { now: fixedNow, newId });
+  s2.restore(snap);
+  assert.equal(s2.countObjects(), 0);
+  const dir = mkdtempSync(join(tmpdir(), "onto-empty-"));
+  try {
+    assert.equal(s2.load(join(dir, "missing.json")), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
