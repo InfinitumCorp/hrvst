@@ -238,3 +238,15 @@ test("failed pre-condition leaves the store unchanged and chain valid", () => {
   assert.equal(JSON.stringify(store.getObject("HarvestJob", "j2")), before);
   assert.equal(audit.verify().valid, true);
 });
+
+test("unknown action name is refused without touching the store", () => {
+  const { ex, store } = setup();
+  let status: string | undefined;
+  try {
+    status = ex.execute("doesNotExist", admin, { objectId: "j1", params: {} }).status;
+  } catch (e) {
+    assert.match(String((e as Error).message), /unknown action|doesNotExist/i);
+  }
+  if (status !== undefined) assert.notEqual(status, "committed");
+  assert.equal(store.getObject("HarvestJob", "j1")?.properties.status, "queued");
+});
