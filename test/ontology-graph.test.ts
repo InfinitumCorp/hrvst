@@ -46,3 +46,14 @@ test("canonicalJson: key order independent, drops undefined keys, nests", async 
   assert.equal(canonicalJson({ a: 1, b: 2 }), canonicalJson({ b: 2, a: 1 }));
   assert.equal(canonicalJson(undefined), "null");
 });
+
+test("lineage graph: impact of a chain lists every transitive downstream node once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  g.addEdge(edge("e3", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+  assert.equal(g.impactAnalysis("c").totalAffected, 1);
+});
