@@ -39,3 +39,10 @@ test("lineage graph: diamond fan-in reports shared downstream once; leaf has no 
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
   assert.equal(g.impactAnalysis("d").totalAffected, 0);
 });
+
+test("canonicalJson: key order independent, drops undefined keys, nests", async () => {
+  const { canonicalJson } = await import("../src/ontology/audit.ts");
+  assert.equal(canonicalJson({ b: 1, a: { d: 2, c: [3, { z: 1, y: undefined }] } }), '{"a":{"c":[3,{"z":1}],"d":2},"b":1}');
+  assert.equal(canonicalJson({ a: 1, b: 2 }), canonicalJson({ b: 2, a: 1 }));
+  assert.equal(canonicalJson(undefined), "null");
+});
