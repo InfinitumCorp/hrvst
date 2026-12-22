@@ -196,3 +196,11 @@ test("neighbours: an object with no links yields an empty list, and a deleted ta
   assert.deepEqual(q.neighbours("Record", "r9").map((n) => n.id), ["r4"]);
   assert.deepEqual(q.neighbours("Record", "r4", { direction: "in" }).map((n) => n.id).sort(), ["r3", "r9"]);
 });
+
+test("reachable: does not include the start object and never repeats a node", () => {
+  const { q } = build();
+  const all = q.reachable("Owner", "o1", { maxDepth: 5 });
+  const keys = all.map((n) => n.id);
+  assert.ok(!keys.includes("o1"));
+  assert.equal(new Set(keys).size, keys.length);
+});
