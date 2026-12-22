@@ -39,3 +39,29 @@ test("lineage graph: diamond fan-in reports shared downstream once; leaf has no 
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
   assert.equal(g.impactAnalysis("d").totalAffected, 0);
 });
+
+test("canonicalJson: key order independent, drops undefined keys, nests", async () => {
+  const { canonicalJson } = await import("../src/ontology/audit.ts");
+  assert.equal(canonicalJson({ b: 1, a: { d: 2, c: [3, { z: 1, y: undefined }] } }), '{"a":{"c":[3,{"z":1}],"d":2},"b":1}');
+  assert.equal(canonicalJson({ a: 1, b: 2 }), canonicalJson({ b: 2, a: 1 }));
+  assert.equal(canonicalJson(undefined), "null");
+});
+
+test("lineage graph: impact of a chain lists every transitive downstream node once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  g.addEdge(edge("e3", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+  assert.equal(g.impactAnalysis("c").totalAffected, 1);
+});
+
+test("lineage graph: leaf node has no downstream impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  const r = g.impactAnalysis("b");
+  assert.equal(r.totalAffected, 0);
+  assert.deepEqual(r.affectedObjectIds, []);
+});
