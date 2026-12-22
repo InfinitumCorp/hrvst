@@ -28,3 +28,14 @@ test("lineage graph: rejects duplicate, self and malformed edges; unknown node h
   assert.equal(g.listEdges().length, 1);
   assert.equal(g.impactAnalysis("zzz").totalAffected, 0);
 });
+
+test("lineage graph: diamond fan-in reports shared downstream once; leaf has no impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(g.impactAnalysis("d").totalAffected, 0);
+});
