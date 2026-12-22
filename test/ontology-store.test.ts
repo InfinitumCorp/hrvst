@@ -240,3 +240,9 @@ test("persistence: a bad or tampered file is refused and the store is left uncha
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("metrics: group-by with an empty filter yields no rows, and unknown group-by property is refused", () => {
+  const { s } = seeded();
+  assert.deepEqual(s.aggregate("revenue", { groupBy: "region", where: { region: "none" } }), []);
+  assert.throws(() => s.aggregate("revenue", { groupBy: "colour" }), /cannot group by unknown property 'colour'/);
+});
