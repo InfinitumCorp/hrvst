@@ -226,3 +226,19 @@ test("lineage graph: fan-in provenance lists every parent once", () => {
   assert.deepEqual(r.affectedObjectIds.sort(), ["a", "b", "c"]);
   assert.equal(r.totalAffected, 3);
 });
+
+test("lineage graph: fan-in parent impact is only the shared child", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "d"));
+  g.addEdge(edge("e2", "b", "d"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["d"]);
+  assert.equal(g.impactAnalysis("b").totalAffected, 1);
+});
+
+test("lineage graph: fan-in sibling parents do not impact each other", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "d"));
+  g.addEdge(edge("e2", "b", "d"));
+  assert.ok(!g.impactAnalysis("a").affectedObjectIds.includes("b"));
+  assert.ok(!g.provenance("a").affectedObjectIds.includes("b"));
+});
