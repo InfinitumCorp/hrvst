@@ -177,3 +177,11 @@ test("lineage graph: root node has no upstream provenance", () => {
   g.addEdge(edge("e1", "a", "b"));
   assert.equal(g.provenance("a").totalAffected, 0);
 });
+
+test("lineage graph: chain impact lists all downstream ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  g.addEdge(edge("e3", "c", "d"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds.sort(), ["b", "c", "d"]);
+});
