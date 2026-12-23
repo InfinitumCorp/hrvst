@@ -192,3 +192,9 @@ test("lineage graph: chain provenance of leaf lists all upstream ids", () => {
   g.addEdge(edge("e2", "b", "c"));
   assert.equal(g.provenance("c").totalAffected, 2);
 });
+
+test("lineage graph: unknown node has zero impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.impactAnalysis("zzz").totalAffected, 0);
+});
