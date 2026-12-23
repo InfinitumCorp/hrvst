@@ -208,3 +208,21 @@ test("lineage graph: fan-out impact counts every direct child once", () => {
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
   assert.equal(r.totalAffected, 3);
 });
+
+test("lineage graph: fan-out child provenance is only its parent", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  assert.deepEqual(g.provenance("b").affectedObjectIds, ["a"]);
+  assert.equal(g.provenance("c").totalAffected, 1);
+});
+
+test("lineage graph: fan-in provenance lists every parent once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "d"));
+  g.addEdge(edge("e2", "b", "d"));
+  g.addEdge(edge("e3", "c", "d"));
+  const r = g.provenance("d");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["a", "b", "c"]);
+  assert.equal(r.totalAffected, 3);
+});
