@@ -114,3 +114,9 @@ test("lineage graph: provenance of a root source is empty", () => {
   g.addEdge(edge("e1", "s", "r"));
   assert.equal(g.provenance("s").totalAffected, 0);
 });
+
+test("lineage graph: provenance of an unknown node is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "s", "r"));
+  assert.equal(g.provenance("nope").totalAffected, 0);
+});
