@@ -92,3 +92,11 @@ test("lineage graph: impact analysis terminates on cycles", () => {
   assert.ok(r.affectedObjectIds.includes("b"));
   assert.ok(r.affectedObjectIds.includes("c"));
 });
+
+test("lineage graph: provenance terminates on cycles", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "a"));
+  const r = g.provenance("a");
+  assert.ok(r.affectedObjectIds.includes("b"));
+});
