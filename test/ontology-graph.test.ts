@@ -139,3 +139,12 @@ test("lineage graph: diamond impact reports the sink once", () => {
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
   assert.equal(r.totalAffected, 3);
 });
+
+test("lineage graph: diamond provenance reports the root once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  assert.equal(g.provenance("d").totalAffected, 3);
+});
