@@ -165,3 +165,36 @@ test("lineage graph: disconnected components do not affect each other's impact",
   assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
   assert.deepEqual(g.provenance("y").affectedObjectIds, ["x"]);
 });
+
+test("lineage graph: leaf node has no downstream impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.impactAnalysis("b").totalAffected, 0);
+});
+
+test("lineage graph: root node has no upstream provenance", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.provenance("a").totalAffected, 0);
+});
+
+test("lineage graph: chain impact lists all downstream ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  g.addEdge(edge("e3", "c", "d"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds.sort(), ["b", "c", "d"]);
+});
+
+test("lineage graph: chain provenance of leaf lists all upstream ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  assert.equal(g.provenance("c").totalAffected, 2);
+});
+
+test("lineage graph: unknown node has zero impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.impactAnalysis("zzz").totalAffected, 0);
+});
