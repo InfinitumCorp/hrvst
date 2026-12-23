@@ -100,3 +100,11 @@ test("lineage graph: provenance terminates on cycles", () => {
   const r = g.provenance("a");
   assert.ok(r.affectedObjectIds.includes("b"));
 });
+
+test("lineage graph: provenance of fan-in lists every upstream source once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "s1", "r"));
+  g.addEdge(edge("e2", "s2", "r"));
+  g.addEdge(edge("e3", "s1", "s2"));
+  assert.deepEqual(g.provenance("r").affectedObjectIds.sort(), ["s1", "s2"]);
+});
