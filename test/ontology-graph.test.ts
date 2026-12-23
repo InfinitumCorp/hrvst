@@ -73,3 +73,12 @@ test("lineage graph: impact of unknown node is empty", () => {
   assert.equal(r.totalAffected, 0);
   assert.deepEqual(r.affectedObjectIds, []);
 });
+
+test("lineage graph: provenance walks upstream and unknown node is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  assert.deepEqual(g.provenance("c").affectedObjectIds.sort(), ["a", "b"]);
+  assert.equal(g.provenance("a").totalAffected, 0);
+  assert.equal(g.provenance("nope").totalAffected, 0);
+});
