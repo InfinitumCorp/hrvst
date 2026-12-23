@@ -82,3 +82,13 @@ test("lineage graph: provenance walks upstream and unknown node is empty", () =>
   assert.equal(g.provenance("a").totalAffected, 0);
   assert.equal(g.provenance("nope").totalAffected, 0);
 });
+
+test("lineage graph: impact analysis terminates on cycles", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  g.addEdge(edge("e3", "c", "a"));
+  const r = g.impactAnalysis("a");
+  assert.ok(r.affectedObjectIds.includes("b"));
+  assert.ok(r.affectedObjectIds.includes("c"));
+});
