@@ -198,3 +198,13 @@ test("lineage graph: unknown node has zero impact", () => {
   g.addEdge(edge("e1", "a", "b"));
   assert.equal(g.impactAnalysis("zzz").totalAffected, 0);
 });
+
+test("lineage graph: fan-out impact counts every direct child once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "a", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
