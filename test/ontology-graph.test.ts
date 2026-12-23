@@ -148,3 +148,12 @@ test("lineage graph: diamond provenance reports the root once", () => {
   g.addEdge(edge("e4", "c", "d"));
   assert.equal(g.provenance("d").totalAffected, 3);
 });
+
+test("lineage graph: diamond provenance lists exactly the upstream ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  assert.deepEqual(g.provenance("d").affectedObjectIds.sort(), ["a", "b", "c"]);
+});
