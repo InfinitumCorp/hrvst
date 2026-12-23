@@ -185,3 +185,10 @@ test("lineage graph: chain impact lists all downstream ids", () => {
   g.addEdge(edge("e3", "c", "d"));
   assert.deepEqual(g.impactAnalysis("a").affectedObjectIds.sort(), ["b", "c", "d"]);
 });
+
+test("lineage graph: chain provenance of leaf lists all upstream ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  assert.equal(g.provenance("c").totalAffected, 2);
+});
