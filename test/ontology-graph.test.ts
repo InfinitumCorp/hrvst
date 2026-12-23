@@ -171,3 +171,9 @@ test("lineage graph: leaf node has no downstream impact", () => {
   g.addEdge(edge("e1", "a", "b"));
   assert.equal(g.impactAnalysis("b").totalAffected, 0);
 });
+
+test("lineage graph: root node has no upstream provenance", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.provenance("a").totalAffected, 0);
+});
