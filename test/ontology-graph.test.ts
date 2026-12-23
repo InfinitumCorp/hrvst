@@ -108,3 +108,9 @@ test("lineage graph: provenance of fan-in lists every upstream source once", () 
   g.addEdge(edge("e3", "s1", "s2"));
   assert.deepEqual(g.provenance("r").affectedObjectIds.sort(), ["s1", "s2"]);
 });
+
+test("lineage graph: provenance of a root source is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "s", "r"));
+  assert.equal(g.provenance("s").totalAffected, 0);
+});
