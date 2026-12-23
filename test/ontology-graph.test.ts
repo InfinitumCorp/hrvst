@@ -65,3 +65,77 @@ test("lineage graph: leaf node has no downstream impact", () => {
   assert.equal(r.totalAffected, 0);
   assert.deepEqual(r.affectedObjectIds, []);
 });
+
+test("lineage graph: impact of unknown node is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  const r = g.impactAnalysis("nope");
+  assert.equal(r.totalAffected, 0);
+  assert.deepEqual(r.affectedObjectIds, []);
+});
+
+test("lineage graph: provenance walks upstream and unknown node is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  assert.deepEqual(g.provenance("c").affectedObjectIds.sort(), ["a", "b"]);
+  assert.equal(g.provenance("a").totalAffected, 0);
+  assert.equal(g.provenance("nope").totalAffected, 0);
+});
+
+test("lineage graph: impact analysis terminates on cycles", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  g.addEdge(edge("e3", "c", "a"));
+  const r = g.impactAnalysis("a");
+  assert.ok(r.affectedObjectIds.includes("b"));
+  assert.ok(r.affectedObjectIds.includes("c"));
+});
+
+test("lineage graph: provenance terminates on cycles", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "a"));
+  const r = g.provenance("a");
+  assert.ok(r.affectedObjectIds.includes("b"));
+});
+
+test("lineage graph: provenance of fan-in lists every upstream source once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "s1", "r"));
+  g.addEdge(edge("e2", "s2", "r"));
+  g.addEdge(edge("e3", "s1", "s2"));
+  assert.deepEqual(g.provenance("r").affectedObjectIds.sort(), ["s1", "s2"]);
+});
+
+test("lineage graph: provenance of a root source is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "s", "r"));
+  assert.equal(g.provenance("s").totalAffected, 0);
+});
+
+test("lineage graph: provenance of an unknown node is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "s", "r"));
+  assert.equal(g.provenance("nope").totalAffected, 0);
+});
+
+test("lineage graph: impact and provenance are symmetric on a chain", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  assert.equal(g.impactAnalysis("a").totalAffected, 2);
+  assert.equal(g.provenance("c").totalAffected, 2);
+});
+
+test("lineage graph: diamond impact reports the sink once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
