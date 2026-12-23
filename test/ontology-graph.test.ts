@@ -165,3 +165,9 @@ test("lineage graph: disconnected components do not affect each other's impact",
   assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
   assert.deepEqual(g.provenance("y").affectedObjectIds, ["x"]);
 });
+
+test("lineage graph: leaf node has no downstream impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.impactAnalysis("b").totalAffected, 0);
+});
