@@ -216,3 +216,13 @@ test("lineage graph: fan-out child provenance is only its parent", () => {
   assert.deepEqual(g.provenance("b").affectedObjectIds, ["a"]);
   assert.equal(g.provenance("c").totalAffected, 1);
 });
+
+test("lineage graph: fan-in provenance lists every parent once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "d"));
+  g.addEdge(edge("e2", "b", "d"));
+  g.addEdge(edge("e3", "c", "d"));
+  const r = g.provenance("d");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["a", "b", "c"]);
+  assert.equal(r.totalAffected, 3);
+});
