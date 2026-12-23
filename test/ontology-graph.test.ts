@@ -128,3 +128,14 @@ test("lineage graph: impact and provenance are symmetric on a chain", () => {
   assert.equal(g.impactAnalysis("a").totalAffected, 2);
   assert.equal(g.provenance("c").totalAffected, 2);
 });
+
+test("lineage graph: diamond impact reports the sink once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
