@@ -157,3 +157,11 @@ test("lineage graph: diamond provenance lists exactly the upstream ids", () => {
   g.addEdge(edge("e4", "c", "d"));
   assert.deepEqual(g.provenance("d").affectedObjectIds.sort(), ["a", "b", "c"]);
 });
+
+test("lineage graph: disconnected components do not affect each other's impact", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "x", "y"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+  assert.deepEqual(g.provenance("y").affectedObjectIds, ["x"]);
+});
