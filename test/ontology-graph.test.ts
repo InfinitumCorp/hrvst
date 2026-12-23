@@ -120,3 +120,11 @@ test("lineage graph: provenance of an unknown node is empty", () => {
   g.addEdge(edge("e1", "s", "r"));
   assert.equal(g.provenance("nope").totalAffected, 0);
 });
+
+test("lineage graph: impact and provenance are symmetric on a chain", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  assert.equal(g.impactAnalysis("a").totalAffected, 2);
+  assert.equal(g.provenance("c").totalAffected, 2);
+});
