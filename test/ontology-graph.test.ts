@@ -242,3 +242,55 @@ test("lineage graph: fan-in sibling parents do not impact each other", () => {
   assert.ok(!g.impactAnalysis("a").affectedObjectIds.includes("b"));
   assert.ok(!g.provenance("a").affectedObjectIds.includes("b"));
 });
+
+test("lineage graph: diamond reports shared descendant once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
+
+test("lineage graph: self-loop edge is rejected and leaves the graph unchanged", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e2", "a", "b"));
+  assert.throws(() => g.addEdge(edge("e1", "a", "a")), /own upstream/);
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+});
+
+test("lineage graph: duplicate edge id is rejected and original edge is preserved", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.throws(() => g.addEdge(edge("e1", "a", "c")), /already exists/);
+  assert.equal(g.listEdges().length, 1);
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+});
+
+test("lineage graph: impact analysis terminates on a cycle and excludes the origin", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  try { g.addEdge(edge("e3", "c", "a")); } catch { /* cycle may be rejected */ }
+  const r = g.impactAnalysis("a");
+  assert.ok(!r.affectedObjectIds.includes("a"));
+  assert.ok(r.affectedObjectIds.includes("b"));
+});
+
+test("lineage graph: disjoint components do not leak into impact or provenance", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "x", "y"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+  assert.deepEqual(g.provenance("y").affectedObjectIds, ["x"]);
+  assert.equal(g.impactAnalysis("y").totalAffected, 0);
+});
+
+test("lineage graph: provenance of a root and impact of a leaf are empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.provenance("a").totalAffected, 0);
+  assert.equal(g.impactAnalysis("b").totalAffected, 0);
+});
