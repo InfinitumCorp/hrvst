@@ -268,3 +268,13 @@ test("lineage graph: duplicate edge id is rejected and original edge is preserve
   assert.equal(g.listEdges().length, 1);
   assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
 });
+
+test("lineage graph: impact analysis terminates on a cycle and excludes the origin", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "b", "c"));
+  try { g.addEdge(edge("e3", "c", "a")); } catch { /* cycle may be rejected */ }
+  const r = g.impactAnalysis("a");
+  assert.ok(!r.affectedObjectIds.includes("a"));
+  assert.ok(r.affectedObjectIds.includes("b"));
+});
