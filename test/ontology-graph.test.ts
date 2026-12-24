@@ -287,3 +287,10 @@ test("lineage graph: disjoint components do not leak into impact or provenance",
   assert.deepEqual(g.provenance("y").affectedObjectIds, ["x"]);
   assert.equal(g.impactAnalysis("y").totalAffected, 0);
 });
+
+test("lineage graph: provenance of a root and impact of a leaf are empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.equal(g.provenance("a").totalAffected, 0);
+  assert.equal(g.impactAnalysis("b").totalAffected, 0);
+});
