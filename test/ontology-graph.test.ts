@@ -260,3 +260,11 @@ test("lineage graph: self-loop edge is rejected and leaves the graph unchanged",
   assert.throws(() => g.addEdge(edge("e1", "a", "a")), /own upstream/);
   assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
 });
+
+test("lineage graph: duplicate edge id is rejected and original edge is preserved", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.throws(() => g.addEdge(edge("e1", "a", "c")), /already exists/);
+  assert.equal(g.listEdges().length, 1);
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+});
