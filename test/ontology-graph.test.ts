@@ -253,3 +253,10 @@ test("lineage graph: diamond reports shared descendant once", () => {
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
   assert.equal(r.totalAffected, 3);
 });
+
+test("lineage graph: self-loop edge is rejected and leaves the graph unchanged", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e2", "a", "b"));
+  assert.throws(() => g.addEdge(edge("e1", "a", "a")), /own upstream/);
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+});
