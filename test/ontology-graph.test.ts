@@ -242,3 +242,14 @@ test("lineage graph: fan-in sibling parents do not impact each other", () => {
   assert.ok(!g.impactAnalysis("a").affectedObjectIds.includes("b"));
   assert.ok(!g.provenance("a").affectedObjectIds.includes("b"));
 });
+
+test("lineage graph: diamond reports shared descendant once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
