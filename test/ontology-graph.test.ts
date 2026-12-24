@@ -278,3 +278,12 @@ test("lineage graph: impact analysis terminates on a cycle and excludes the orig
   assert.ok(!r.affectedObjectIds.includes("a"));
   assert.ok(r.affectedObjectIds.includes("b"));
 });
+
+test("lineage graph: disjoint components do not leak into impact or provenance", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "x", "y"));
+  assert.deepEqual(g.impactAnalysis("a").affectedObjectIds, ["b"]);
+  assert.deepEqual(g.provenance("y").affectedObjectIds, ["x"]);
+  assert.equal(g.impactAnalysis("y").totalAffected, 0);
+});
