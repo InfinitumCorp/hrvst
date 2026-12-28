@@ -243,3 +243,12 @@ test("metrics: mutating the object passed in after registration does not change 
   assert.equal(r.getMetric("total_in")!.computation, "sum");
   assert.equal(r.getMetric("total_in")!.property, "records");
 });
+
+test("actions: mutating the object passed in after registration does not change the registry", () => {
+  const r = registry();
+  const action: any = { name: "cancel3", version: 1, objectType: "HarvestJob", parameters: { reason: { type: "string", required: true } } };
+  r.registerAction(action);
+  action.parameters.injected = { type: "string" };
+  delete action.parameters.reason;
+  assert.deepEqual(Object.keys(r.getAction("cancel3")!.parameters), ["reason"]);
+});
