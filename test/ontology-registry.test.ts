@@ -204,3 +204,14 @@ test("metrics: returned definitions are copies, so callers cannot change the can
   assert.equal(r.getMetric("total")!.computation, "sum");
   assert.equal(r.getMetric("total")!.property, "records");
 });
+
+test("object and link types: returned definitions are copies", () => {
+  const r = registry();
+  const t = r.listObjectTypes()[0];
+  const name = t.name;
+  const dep = t.deprecated;
+  (r.getObjectType(name) as any).deprecated = !dep;
+  (r.listObjectTypes()[0] as any).version = 999;
+  assert.equal(!!r.getObjectType(name)!.deprecated, !!dep);
+  assert.notEqual(r.getObjectType(name)!.version, 999);
+});
