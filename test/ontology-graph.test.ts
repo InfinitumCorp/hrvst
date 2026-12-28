@@ -363,3 +363,9 @@ test("lineage graph: fieldImpact from '*' follows every mapping and terminates o
     { objectId: "a", field: "x" },
   ]);
 });
+
+test("lineage graph: fieldImpact of an unknown object is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.deepEqual(g.fieldImpact("nope", "x"), []);
+});
