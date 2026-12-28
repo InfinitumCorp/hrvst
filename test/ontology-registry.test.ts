@@ -252,3 +252,13 @@ test("actions: mutating the object passed in after registration does not change 
   delete action.parameters.reason;
   assert.deepEqual(Object.keys(r.getAction("cancel3")!.parameters), ["reason"]);
 });
+
+test("link types: nested properties passed in are deep-copied on registration", () => {
+  const r = registry();
+  const link: any = { name: "feeds2", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many", properties: { weight: { type: "number" } } };
+  r.registerLinkType(link);
+  link.properties.weight.type = "string";
+  link.properties.extra = { type: "string" };
+  assert.equal((r.getLinkType("feeds2")!.properties as any).weight.type, "number");
+  assert.equal(Object.keys(r.getLinkType("feeds2")!.properties!).length, 1);
+});

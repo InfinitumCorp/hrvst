@@ -169,7 +169,7 @@ export class OntologyRegistry {
       throw new Error(`LinkType '${def.name}' cannot change its source or target type; register a new link type`);
     }
     const upgrade = this.bump('linkType', 'LinkType', def.name, def.version, existing);
-    this.linkTypes.set(def.name, { ...def });
+    this.linkTypes.set(def.name, structuredClone(def));
     this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
