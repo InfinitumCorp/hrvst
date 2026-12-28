@@ -351,3 +351,15 @@ test("lineage graph: impact of an unknown object is empty", () => {
   assert.deepEqual(r.affectedObjectIds, []);
   assert.equal(r.totalAffected, 0);
 });
+
+test("lineage graph: fieldImpact from '*' follows every mapping and terminates on cycles", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }, { upstreamField: "p", downstreamField: "q" }] }));
+  g.addEdge(edge("e2", "b", "a", { fieldLevel: [{ upstreamField: "y", downstreamField: "x" }] }));
+  const r = g.fieldImpact("a", "*");
+  assert.deepEqual(r, [
+    { objectId: "b", field: "y" },
+    { objectId: "b", field: "q" },
+    { objectId: "a", field: "x" },
+  ]);
+});
