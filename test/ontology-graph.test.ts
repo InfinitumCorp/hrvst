@@ -394,3 +394,16 @@ test("lineage graph: provenance of a diamond lists each ancestor once and ignore
   assert.equal(r.totalAffected, 3);
   assert.deepEqual(g.provenance("src").affectedObjectIds, []);
 });
+
+test("lineage graph: returned edges are copies, so callers cannot rewrite the audit trail", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  const got = g.getEdge("e1")!;
+  got.transformation = "tampered";
+  got.fieldLevel![0].upstreamField = "tampered";
+  g.listEdges()[0].downstreamId = "tampered";
+  const again = g.getEdge("e1")!;
+  assert.equal(again.transformation, "copy");
+  assert.equal(again.fieldLevel![0].upstreamField, "x");
+  assert.equal(again.downstreamId, "b");
+});
