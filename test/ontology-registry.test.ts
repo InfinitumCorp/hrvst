@@ -195,3 +195,23 @@ test("writes: missing required property and missing primary key are both reporte
   assert.ok(res.errors.some((e) => e.includes("status")));
   assert.equal(r.validateObject("HarvestJob", { id: "j2", status: "ok", records: Infinity }).valid, false);
 });
+
+test("metrics: returned definitions are copies, so callers cannot change the canonical computation", () => {
+  const r = registry();
+  r.registerMetric({ name: "total", version: 1, objectType: "HarvestJob", computation: "sum", property: "records" });
+  (r.getMetric("total") as any).computation = "avg";
+  (r.listMetrics()[0] as any).property = "ghost";
+  assert.equal(r.getMetric("total")!.computation, "sum");
+  assert.equal(r.getMetric("total")!.property, "records");
+});
+
+test("object and link types: returned definitions are copies", () => {
+  const r = registry();
+  const t = r.listObjectTypes()[0];
+  const name = t.name;
+  const dep = t.deprecated;
+  (r.getObjectType(name) as any).deprecated = !dep;
+  (r.listObjectTypes()[0] as any).version = 999;
+  assert.equal(!!r.getObjectType(name)!.deprecated, !!dep);
+  assert.notEqual(r.getObjectType(name)!.version, 999);
+});

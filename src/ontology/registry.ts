@@ -141,11 +141,12 @@ export class OntologyRegistry {
   }
 
   public getObjectType(name: string): ObjectTypeDefinition | undefined {
-    return this.objectTypes.get(name);
+    const t = this.objectTypes.get(name);
+    return t ? { ...t } : undefined;
   }
 
   public listObjectTypes(): ObjectTypeDefinition[] {
-    return Array.from(this.objectTypes.values());
+    return Array.from(this.objectTypes.values(), (t) => ({ ...t }));
   }
 
   public registerLinkType(def: LinkTypeDefinition): void {
@@ -173,11 +174,12 @@ export class OntologyRegistry {
   }
 
   public getLinkType(name: string): LinkTypeDefinition | undefined {
-    return this.linkTypes.get(name);
+    const l = this.linkTypes.get(name);
+    return l ? { ...l } : undefined;
   }
 
   public listLinkTypes(): LinkTypeDefinition[] {
-    return Array.from(this.linkTypes.values());
+    return Array.from(this.linkTypes.values(), (l) => ({ ...l }));
   }
 
   /** Link types that start or end at the given object type. */
@@ -215,11 +217,12 @@ export class OntologyRegistry {
   }
 
   public getMetric(name: string): MetricDefinition | undefined {
-    return this.metrics.get(name);
+    const m = this.metrics.get(name);
+    return m ? { ...m } : undefined;
   }
 
   public listMetrics(): MetricDefinition[] {
-    return Array.from(this.metrics.values());
+    return Array.from(this.metrics.values(), (m) => ({ ...m }));
   }
 
   public registerAction(def: ActionTypeDefinition): void {

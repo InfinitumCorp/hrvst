@@ -351,3 +351,59 @@ test("lineage graph: impact of an unknown object is empty", () => {
   assert.deepEqual(r.affectedObjectIds, []);
   assert.equal(r.totalAffected, 0);
 });
+
+test("lineage graph: fieldImpact from '*' follows every mapping and terminates on cycles", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }, { upstreamField: "p", downstreamField: "q" }] }));
+  g.addEdge(edge("e2", "b", "a", { fieldLevel: [{ upstreamField: "y", downstreamField: "x" }] }));
+  const r = g.fieldImpact("a", "*");
+  assert.deepEqual(r, [
+    { objectId: "b", field: "y" },
+    { objectId: "b", field: "q" },
+    { objectId: "a", field: "x" },
+  ]);
+});
+
+test("lineage graph: fieldImpact of an unknown object is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.deepEqual(g.fieldImpact("nope", "x"), []);
+});
+
+test("lineage graph: fieldImpact ignores edges whose mappings do not match the field", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  assert.deepEqual(g.fieldImpact("a", "other"), []);
+});
+
+test("lineage graph: fieldImpact treats edges without field mappings as whole-object dependencies", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "*" }]);
+});
+
+test("lineage graph: provenance of a diamond lists each ancestor once and ignores unrelated edges", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "src", "m1"));
+  g.addEdge(edge("e2", "src", "m2"));
+  g.addEdge(edge("e3", "m1", "out"));
+  g.addEdge(edge("e4", "m2", "out"));
+  g.addEdge(edge("e5", "src", "other"));
+  const r = g.provenance("out");
+  assert.deepEqual([...r.affectedObjectIds].sort(), ["m1", "m2", "src"]);
+  assert.equal(r.totalAffected, 3);
+  assert.deepEqual(g.provenance("src").affectedObjectIds, []);
+});
+
+test("lineage graph: returned edges are copies, so callers cannot rewrite the audit trail", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  const got = g.getEdge("e1")!;
+  got.transformation = "tampered";
+  got.fieldLevel![0].upstreamField = "tampered";
+  g.listEdges()[0].downstreamId = "tampered";
+  const again = g.getEdge("e1")!;
+  assert.equal(again.transformation, "copy");
+  assert.equal(again.fieldLevel![0].upstreamField, "x");
+  assert.equal(again.downstreamId, "b");
+});

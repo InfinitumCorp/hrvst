@@ -42,11 +42,16 @@ export class LineageGraph {
   }
 
   public getEdge(id: string): LineageEdge | undefined {
-    return this.edges.get(id);
+    const e = this.edges.get(id);
+    return e ? LineageGraph.copy(e) : undefined;
+  }
+
+  private static copy(e: LineageEdge): LineageEdge {
+    return { ...e, fieldLevel: e.fieldLevel?.map((f) => ({ ...f })) };
   }
 
   public listEdges(): LineageEdge[] {
-    return Array.from(this.edges.values());
+    return Array.from(this.edges.values(), (e) => LineageGraph.copy(e));
   }
 
   public getUpstream(objectId: string): LineageEdge[] {
