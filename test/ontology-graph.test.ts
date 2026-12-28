@@ -343,3 +343,11 @@ test("lineage graph: diamond topology reports the shared downstream node once", 
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
   assert.equal(r.totalAffected, 3);
 });
+
+test("lineage graph: impact of an unknown object is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  const r = g.impactAnalysis("nope");
+  assert.deepEqual(r.affectedObjectIds, []);
+  assert.equal(r.totalAffected, 0);
+});
