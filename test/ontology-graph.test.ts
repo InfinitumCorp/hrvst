@@ -305,3 +305,17 @@ test("lineage graph: listEdges preserves insertion order and impact total matche
   assert.equal(r.totalAffected, r.affectedObjectIds.length);
   assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
 });
+
+test("lineage graph: rejects bad timestamp and bad field mapping; stored edge is copied", () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge("e1", "a", "b", { timestamp: "not-a-date" })), /ISO date/);
+  assert.throws(
+    () => g.addEdge(edge("e2", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "" }] })),
+    /field mappings/,
+  );
+  assert.equal(g.listEdges().length, 0);
+  const fl = [{ upstreamField: "x", downstreamField: "y" }];
+  g.addEdge(edge("e3", "a", "b", { fieldLevel: fl }));
+  fl[0].downstreamField = "mutated";
+  assert.equal(g.getEdge("e3")?.fieldLevel?.[0].downstreamField, "y");
+});
