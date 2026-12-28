@@ -319,3 +319,16 @@ test("lineage graph: rejects bad timestamp and bad field mapping; stored edge is
   fl[0].downstreamField = "mutated";
   assert.equal(g.getEdge("e3")?.fieldLevel?.[0].downstreamField, "y");
 });
+
+test("lineage graph: fieldImpact follows mapped fields only and widens to '*' on unmapped edges", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  g.addEdge(edge("e2", "b", "c", { fieldLevel: [{ upstreamField: "y", downstreamField: "z" }] }));
+  g.addEdge(edge("e3", "b", "d"));
+  assert.deepEqual(g.fieldImpact("a", "x"), [
+    { objectId: "b", field: "y" },
+    { objectId: "c", field: "z" },
+    { objectId: "d", field: "*" },
+  ]);
+  assert.deepEqual(g.fieldImpact("a", "unmapped"), []);
+});
