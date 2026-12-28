@@ -369,3 +369,9 @@ test("lineage graph: fieldImpact of an unknown object is empty", () => {
   g.addEdge(edge("e1", "a", "b"));
   assert.deepEqual(g.fieldImpact("nope", "x"), []);
 });
+
+test("lineage graph: fieldImpact ignores edges whose mappings do not match the field", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  assert.deepEqual(g.fieldImpact("a", "other"), []);
+});
