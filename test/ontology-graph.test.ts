@@ -381,3 +381,16 @@ test("lineage graph: fieldImpact treats edges without field mappings as whole-ob
   g.addEdge(edge("e1", "a", "b"));
   assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "*" }]);
 });
+
+test("lineage graph: provenance of a diamond lists each ancestor once and ignores unrelated edges", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "src", "m1"));
+  g.addEdge(edge("e2", "src", "m2"));
+  g.addEdge(edge("e3", "m1", "out"));
+  g.addEdge(edge("e4", "m2", "out"));
+  g.addEdge(edge("e5", "src", "other"));
+  const r = g.provenance("out");
+  assert.deepEqual([...r.affectedObjectIds].sort(), ["m1", "m2", "src"]);
+  assert.equal(r.totalAffected, 3);
+  assert.deepEqual(g.provenance("src").affectedObjectIds, []);
+});
