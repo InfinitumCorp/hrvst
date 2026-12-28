@@ -233,3 +233,13 @@ test("object types: nested properties and tags are deep copies", () => {
   (r.listObjectTypes()[0] as any).properties.injected2 = { type: "string" };
   assert.equal(Object.keys(r.getObjectType(t.name)!.properties).length, before);
 });
+
+test("metrics: mutating the object passed in after registration does not change the registry", () => {
+  const r = registry();
+  const metric: any = { name: "total_in", version: 1, objectType: "HarvestJob", computation: "sum", property: "records" };
+  r.registerMetric(metric);
+  metric.computation = "avg";
+  metric.property = "ghost";
+  assert.equal(r.getMetric("total_in")!.computation, "sum");
+  assert.equal(r.getMetric("total_in")!.property, "records");
+});
