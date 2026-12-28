@@ -332,3 +332,14 @@ test("lineage graph: fieldImpact follows mapped fields only and widens to '*' on
   ]);
   assert.deepEqual(g.fieldImpact("a", "unmapped"), []);
 });
+
+test("lineage graph: diamond topology reports the shared downstream node once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
