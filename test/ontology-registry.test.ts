@@ -272,3 +272,14 @@ test("object types: nested properties and tags passed in are deep-copied on regi
   assert.equal(r.getObjectType("Owner2")!.properties.name.type, "string");
   assert.deepEqual(r.getObjectType("Owner2")!.tags, ["a"]);
 });
+
+test("a refused metric or action upgrade leaves the stored definition and version history untouched", () => {
+  const r = registry();
+  r.registerMetric({ name: "jobCount", version: 2, objectType: "HarvestJob", computation: "count" });
+  const before = r.versionHistory().length;
+  assert.throws(() => r.registerMetric({ name: "jobCount", version: 2, objectType: "HarvestJob", computation: "count", description: "x" }), /must be greater/);
+  assert.throws(() => r.registerMetric({ name: "jobCount", version: 1, objectType: "HarvestJob", computation: "count" }), /must be greater/);
+  assert.equal(r.getMetric("jobCount")!.version, 2);
+  assert.equal(r.getMetric("jobCount")!.description, undefined);
+  assert.equal(r.versionHistory().length, before);
+});
