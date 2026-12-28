@@ -375,3 +375,9 @@ test("lineage graph: fieldImpact ignores edges whose mappings do not match the f
   g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
   assert.deepEqual(g.fieldImpact("a", "other"), []);
 });
+
+test("lineage graph: fieldImpact treats edges without field mappings as whole-object dependencies", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "*" }]);
+});
