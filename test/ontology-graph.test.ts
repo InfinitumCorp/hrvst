@@ -294,3 +294,14 @@ test("lineage graph: provenance of a root and impact of a leaf are empty", () =>
   assert.equal(g.provenance("a").totalAffected, 0);
   assert.equal(g.impactAnalysis("b").totalAffected, 0);
 });
+
+test("lineage graph: listEdges preserves insertion order and impact total matches ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "c", "d"));
+  assert.deepEqual(g.listEdges().map((e) => e.id), ["e1", "e2", "e3"]);
+  const r = g.impactAnalysis("a");
+  assert.equal(r.totalAffected, r.affectedObjectIds.length);
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+});
