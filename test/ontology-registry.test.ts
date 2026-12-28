@@ -195,3 +195,12 @@ test("writes: missing required property and missing primary key are both reporte
   assert.ok(res.errors.some((e) => e.includes("status")));
   assert.equal(r.validateObject("HarvestJob", { id: "j2", status: "ok", records: Infinity }).valid, false);
 });
+
+test("metrics: returned definitions are copies, so callers cannot change the canonical computation", () => {
+  const r = registry();
+  r.registerMetric({ name: "total", version: 1, objectType: "HarvestJob", computation: "sum", property: "records" });
+  (r.getMetric("total") as any).computation = "avg";
+  (r.listMetrics()[0] as any).property = "ghost";
+  assert.equal(r.getMetric("total")!.computation, "sum");
+  assert.equal(r.getMetric("total")!.property, "records");
+});

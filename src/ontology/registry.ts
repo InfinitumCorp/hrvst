@@ -215,11 +215,12 @@ export class OntologyRegistry {
   }
 
   public getMetric(name: string): MetricDefinition | undefined {
-    return this.metrics.get(name);
+    const m = this.metrics.get(name);
+    return m ? { ...m } : undefined;
   }
 
   public listMetrics(): MetricDefinition[] {
-    return Array.from(this.metrics.values());
+    return Array.from(this.metrics.values(), (m) => ({ ...m }));
   }
 
   public registerAction(def: ActionTypeDefinition): void {
