@@ -224,3 +224,12 @@ test("actions: returned definitions are copies, so callers cannot loosen policy"
   assert.deepEqual(Object.keys(r.getAction("cancel2")!.parameters), ["reason"]);
   assert.equal(r.getAction("cancel2")!.policies!.length, 0);
 });
+
+test("object types: nested properties and tags are deep copies", () => {
+  const r = registry();
+  const t = r.listObjectTypes()[0];
+  const before = Object.keys(t.properties).length;
+  (r.getObjectType(t.name) as any).properties.injected = { type: "string" };
+  (r.listObjectTypes()[0] as any).properties.injected2 = { type: "string" };
+  assert.equal(Object.keys(r.getObjectType(t.name)!.properties).length, before);
+});

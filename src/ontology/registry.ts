@@ -142,11 +142,11 @@ export class OntologyRegistry {
 
   public getObjectType(name: string): ObjectTypeDefinition | undefined {
     const t = this.objectTypes.get(name);
-    return t ? { ...t } : undefined;
+    return t ? structuredClone(t) : undefined;
   }
 
   public listObjectTypes(): ObjectTypeDefinition[] {
-    return Array.from(this.objectTypes.values(), (t) => ({ ...t }));
+    return Array.from(this.objectTypes.values(), (t) => structuredClone(t));
   }
 
   public registerLinkType(def: LinkTypeDefinition): void {
@@ -175,11 +175,11 @@ export class OntologyRegistry {
 
   public getLinkType(name: string): LinkTypeDefinition | undefined {
     const l = this.linkTypes.get(name);
-    return l ? { ...l } : undefined;
+    return l ? structuredClone(l) : undefined;
   }
 
   public listLinkTypes(): LinkTypeDefinition[] {
-    return Array.from(this.linkTypes.values(), (l) => ({ ...l }));
+    return Array.from(this.linkTypes.values(), (l) => structuredClone(l));
   }
 
   /** Link types that start or end at the given object type. */
