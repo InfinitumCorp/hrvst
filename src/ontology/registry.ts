@@ -121,7 +121,7 @@ export class OntologyRegistry {
         }
       }
     }
-    this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
+    this.objectTypes.set(def.name, structuredClone({ ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } }));
     this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 

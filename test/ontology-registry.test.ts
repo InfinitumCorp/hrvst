@@ -262,3 +262,13 @@ test("link types: nested properties passed in are deep-copied on registration", 
   assert.equal((r.getLinkType("feeds2")!.properties as any).weight.type, "number");
   assert.equal(Object.keys(r.getLinkType("feeds2")!.properties!).length, 1);
 });
+
+test("object types: nested properties and tags passed in are deep-copied on registration", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  const def: any = { name: "Owner2", version: 1, primaryKey: "id", properties: { id: { type: "string" }, name: { type: "string" } }, tags: ["a"] };
+  r.registerObjectType(def);
+  def.properties.name.type = "number";
+  def.tags.push("b");
+  assert.equal(r.getObjectType("Owner2")!.properties.name.type, "string");
+  assert.deepEqual(r.getObjectType("Owner2")!.tags, ["a"]);
+});
