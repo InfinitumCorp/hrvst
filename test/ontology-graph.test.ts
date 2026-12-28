@@ -294,3 +294,60 @@ test("lineage graph: provenance of a root and impact of a leaf are empty", () =>
   assert.equal(g.provenance("a").totalAffected, 0);
   assert.equal(g.impactAnalysis("b").totalAffected, 0);
 });
+
+test("lineage graph: listEdges preserves insertion order and impact total matches ids", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "c", "d"));
+  assert.deepEqual(g.listEdges().map((e) => e.id), ["e1", "e2", "e3"]);
+  const r = g.impactAnalysis("a");
+  assert.equal(r.totalAffected, r.affectedObjectIds.length);
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+});
+
+test("lineage graph: rejects bad timestamp and bad field mapping; stored edge is copied", () => {
+  const g = new LineageGraph();
+  assert.throws(() => g.addEdge(edge("e1", "a", "b", { timestamp: "not-a-date" })), /ISO date/);
+  assert.throws(
+    () => g.addEdge(edge("e2", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "" }] })),
+    /field mappings/,
+  );
+  assert.equal(g.listEdges().length, 0);
+  const fl = [{ upstreamField: "x", downstreamField: "y" }];
+  g.addEdge(edge("e3", "a", "b", { fieldLevel: fl }));
+  fl[0].downstreamField = "mutated";
+  assert.equal(g.getEdge("e3")?.fieldLevel?.[0].downstreamField, "y");
+});
+
+test("lineage graph: fieldImpact follows mapped fields only and widens to '*' on unmapped edges", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  g.addEdge(edge("e2", "b", "c", { fieldLevel: [{ upstreamField: "y", downstreamField: "z" }] }));
+  g.addEdge(edge("e3", "b", "d"));
+  assert.deepEqual(g.fieldImpact("a", "x"), [
+    { objectId: "b", field: "y" },
+    { objectId: "c", field: "z" },
+    { objectId: "d", field: "*" },
+  ]);
+  assert.deepEqual(g.fieldImpact("a", "unmapped"), []);
+});
+
+test("lineage graph: diamond topology reports the shared downstream node once", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  g.addEdge(edge("e2", "a", "c"));
+  g.addEdge(edge("e3", "b", "d"));
+  g.addEdge(edge("e4", "c", "d"));
+  const r = g.impactAnalysis("a");
+  assert.deepEqual(r.affectedObjectIds.sort(), ["b", "c", "d"]);
+  assert.equal(r.totalAffected, 3);
+});
+
+test("lineage graph: impact of an unknown object is empty", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b"));
+  const r = g.impactAnalysis("nope");
+  assert.deepEqual(r.affectedObjectIds, []);
+  assert.equal(r.totalAffected, 0);
+});
