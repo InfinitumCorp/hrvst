@@ -212,17 +212,17 @@ export class OntologyRegistry {
     }
     // One canonical computation per metric name: changing it needs a version bump.
     const upgrade = this.bump('metric', 'Metric', def.name, def.version, this.metrics.get(def.name));
-    this.metrics.set(def.name, { ...def });
+    this.metrics.set(def.name, structuredClone(def));
     this.record('metric', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getMetric(name: string): MetricDefinition | undefined {
     const m = this.metrics.get(name);
-    return m ? { ...m } : undefined;
+    return m ? structuredClone(m) : undefined;
   }
 
   public listMetrics(): MetricDefinition[] {
-    return Array.from(this.metrics.values(), (m) => ({ ...m }));
+    return Array.from(this.metrics.values(), (m) => structuredClone(m));
   }
 
   public registerAction(def: ActionTypeDefinition): void {
