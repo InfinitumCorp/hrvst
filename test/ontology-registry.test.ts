@@ -215,3 +215,12 @@ test("object and link types: returned definitions are copies", () => {
   assert.equal(!!r.getObjectType(name)!.deprecated, !!dep);
   assert.notEqual(r.getObjectType(name)!.version, 999);
 });
+
+test("actions: returned definitions are copies, so callers cannot loosen policy", () => {
+  const r = registry();
+  r.registerAction({ name: "cancel2", version: 1, objectType: "HarvestJob", parameters: { reason: { type: "string", required: true } }, policies: [] });
+  (r.getAction("cancel2") as any).parameters.extra = { type: "string" };
+  (r.listActions().find((a) => a.name === "cancel2") as any).policies.push({ effect: "allow" });
+  assert.deepEqual(Object.keys(r.getAction("cancel2")!.parameters), ["reason"]);
+  assert.equal(r.getAction("cancel2")!.policies!.length, 0);
+});

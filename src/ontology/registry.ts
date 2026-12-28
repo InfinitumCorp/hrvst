@@ -243,11 +243,12 @@ export class OntologyRegistry {
   }
 
   public getAction(name: string): ActionTypeDefinition | undefined {
-    return this.actions.get(name);
+    const a = this.actions.get(name);
+    return a ? copyAction(a) : undefined;
   }
 
   public listActions(): ActionTypeDefinition[] {
-    return Array.from(this.actions.values());
+    return Array.from(this.actions.values(), copyAction);
   }
 
   /** Registrations, upgrades and deprecations in order (optionally for one definition). */
@@ -347,4 +348,12 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
       if (!target.properties[c]) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
     }
   }
+}
+
+function copyAction(a: ActionTypeDefinition): ActionTypeDefinition {
+  const c: ActionTypeDefinition = { ...a, parameters: { ...a.parameters } };
+  if (a.edits) c.edits = { ...a.edits };
+  if (a.preConditions) c.preConditions = [...a.preConditions];
+  if (a.policies) c.policies = [...a.policies];
+  return c;
 }
