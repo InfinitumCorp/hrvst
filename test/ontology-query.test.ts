@@ -212,3 +212,11 @@ test("traversal rejects fractional depth and never lists the start object", () =
   const all = q.reachable("Owner", "o1", { maxDepth: MAX_DEPTH });
   assert.ok(!all.some((n) => n.type === "Owner" && n.id === "o1"));
 });
+
+test("search: contains/prefix reject non-string properties and values; datetime filters compare by instant", () => {
+  const { q } = build();
+  assert.throws(() => q.search("Record", { filters: [{ property: "price", op: "contains", value: "1" }] }));
+  assert.throws(() => q.search("Record", { filters: [{ property: "title", op: "prefix", value: 5 as unknown as string }] }));
+  // r2 is 2026-12-05T00:00Z in UTC (03:00+03:00); r1 is 2026-12-01.
+  assert.deepEqual(ids(q.search("Record", { filters: [{ property: "capturedAt", op: "gt", value: "2026-12-04T00:00:00Z" }] }).items), ["r2"]);
+});
