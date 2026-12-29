@@ -238,7 +238,7 @@ export class OntologyRegistry {
     checkProperties(`Action '${def.name}'`, def.parameters ?? {});
     checkActionShape(def, target);
     const upgrade = this.bump('action', 'Action', def.name, def.version, this.actions.get(def.name));
-    this.actions.set(def.name, { ...def, parameters: { ...(def.parameters ?? {}) } });
+    this.actions.set(def.name, { ...def, parameters: structuredClone(def.parameters ?? {}) });
     this.record('action', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -351,7 +351,7 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
 }
 
 function copyAction(a: ActionTypeDefinition): ActionTypeDefinition {
-  const c: ActionTypeDefinition = { ...a, parameters: { ...a.parameters } };
+  const c: ActionTypeDefinition = { ...a, parameters: structuredClone(a.parameters) };
   if (a.edits) c.edits = { ...a.edits };
   if (a.preConditions) c.preConditions = [...a.preConditions];
   if (a.policies) c.policies = [...a.policies];

@@ -283,3 +283,14 @@ test("a refused metric or action upgrade leaves the stored definition and versio
   assert.equal(r.getMetric("jobCount")!.description, undefined);
   assert.equal(r.versionHistory().length, before);
 });
+
+test("actions: nested parameter definitions are deep-copied on registration and on read", () => {
+  const r = registry();
+  const def: any = { name: "deepParamAction", version: 1, objectType: "HarvestJob", kind: "update", parameters: { note: { type: "string", description: "orig" } } };
+  r.registerAction(def);
+  def.parameters.note.description = "changed";
+  assert.equal(r.getAction("deepParamAction")!.parameters.note.description, "orig");
+  r.getAction("deepParamAction")!.parameters.note.description = "mutated";
+  r.listActions().find((a) => a.name === "deepParamAction")!.parameters.note.description = "mutated";
+  assert.equal(r.getAction("deepParamAction")!.parameters.note.description, "orig");
+});
