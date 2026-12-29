@@ -267,3 +267,14 @@ test("commit hook receives the plan instead of the store; a throwing hook is rej
   assert.equal(audit.entries()[1].outcome, "rejected");
   assert.equal(audit.verify().valid, true);
 });
+
+test("verifyChain accepts an empty log and rejects a non-object entry", () => {
+  assert.deepEqual(verifyChain([]), { valid: true });
+  const log = new AuditLog();
+  const e = log.append({ actor: "a", actionName: "x", status: "planned" } as never);
+  assert.deepEqual(verifyChain([e]), { valid: true });
+  const bad = verifyChain([e, null as never]);
+  assert.equal(bad.valid, false);
+  assert.equal(bad.brokenAt, 2);
+  assert.equal(bad.error, "entry is not an object");
+});
