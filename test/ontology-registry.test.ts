@@ -215,3 +215,127 @@ test("object and link types: returned definitions are copies", () => {
   assert.equal(!!r.getObjectType(name)!.deprecated, !!dep);
   assert.notEqual(r.getObjectType(name)!.version, 999);
 });
+
+test("actions: returned definitions are copies, so callers cannot loosen policy", () => {
+  const r = registry();
+  r.registerAction({ name: "cancel2", version: 1, objectType: "HarvestJob", parameters: { reason: { type: "string", required: true } }, policies: [] });
+  (r.getAction("cancel2") as any).parameters.extra = { type: "string" };
+  (r.listActions().find((a) => a.name === "cancel2") as any).policies.push({ effect: "allow" });
+  assert.deepEqual(Object.keys(r.getAction("cancel2")!.parameters), ["reason"]);
+  assert.equal(r.getAction("cancel2")!.policies!.length, 0);
+});
+
+test("object types: nested properties and tags are deep copies", () => {
+  const r = registry();
+  const t = r.listObjectTypes()[0];
+  const before = Object.keys(t.properties).length;
+  (r.getObjectType(t.name) as any).properties.injected = { type: "string" };
+  (r.listObjectTypes()[0] as any).properties.injected2 = { type: "string" };
+  assert.equal(Object.keys(r.getObjectType(t.name)!.properties).length, before);
+});
+
+test("metrics: mutating the object passed in after registration does not change the registry", () => {
+  const r = registry();
+  const metric: any = { name: "total_in", version: 1, objectType: "HarvestJob", computation: "sum", property: "records" };
+  r.registerMetric(metric);
+  metric.computation = "avg";
+  metric.property = "ghost";
+  assert.equal(r.getMetric("total_in")!.computation, "sum");
+  assert.equal(r.getMetric("total_in")!.property, "records");
+});
+
+test("actions: mutating the object passed in after registration does not change the registry", () => {
+  const r = registry();
+  const action: any = { name: "cancel3", version: 1, objectType: "HarvestJob", parameters: { reason: { type: "string", required: true } } };
+  r.registerAction(action);
+  action.parameters.injected = { type: "string" };
+  delete action.parameters.reason;
+  assert.deepEqual(Object.keys(r.getAction("cancel3")!.parameters), ["reason"]);
+});
+
+test("link types: nested properties passed in are deep-copied on registration", () => {
+  const r = registry();
+  const link: any = { name: "feeds2", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many", properties: { weight: { type: "number" } } };
+  r.registerLinkType(link);
+  link.properties.weight.type = "string";
+  link.properties.extra = { type: "string" };
+  assert.equal((r.getLinkType("feeds2")!.properties as any).weight.type, "number");
+  assert.equal(Object.keys(r.getLinkType("feeds2")!.properties!).length, 1);
+});
+
+test("object types: nested properties and tags passed in are deep-copied on registration", () => {
+  const r = new OntologyRegistry({ now: fixedNow });
+  const def: any = { name: "Owner2", version: 1, primaryKey: "id", properties: { id: { type: "string" }, name: { type: "string" } }, tags: ["a"] };
+  r.registerObjectType(def);
+  def.properties.name.type = "number";
+  def.tags.push("b");
+  assert.equal(r.getObjectType("Owner2")!.properties.name.type, "string");
+  assert.deepEqual(r.getObjectType("Owner2")!.tags, ["a"]);
+});
+
+test("a refused metric or action upgrade leaves the stored definition and version history untouched", () => {
+  const r = registry();
+  r.registerMetric({ name: "jobCount", version: 2, objectType: "HarvestJob", computation: "count" });
+  const before = r.versionHistory().length;
+  assert.throws(() => r.registerMetric({ name: "jobCount", version: 2, objectType: "HarvestJob", computation: "count", description: "x" }), /must be greater/);
+  assert.throws(() => r.registerMetric({ name: "jobCount", version: 1, objectType: "HarvestJob", computation: "count" }), /must be greater/);
+  assert.equal(r.getMetric("jobCount")!.version, 2);
+  assert.equal(r.getMetric("jobCount")!.description, undefined);
+  assert.equal(r.versionHistory().length, before);
+});
+
+test("actions: nested parameter definitions are deep-copied on registration and on read", () => {
+  const r = registry();
+  const def: any = { name: "deepParamAction", version: 1, objectType: "HarvestJob", kind: "update", parameters: { note: { type: "string", description: "orig" } } };
+  r.registerAction(def);
+  def.parameters.note.description = "changed";
+  assert.equal(r.getAction("deepParamAction")!.parameters.note.description, "orig");
+  r.getAction("deepParamAction")!.parameters.note.description = "mutated";
+  r.listActions().find((a) => a.name === "deepParamAction")!.parameters.note.description = "mutated";
+  assert.equal(r.getAction("deepParamAction")!.parameters.note.description, "orig");
+});
+
+test("linkTypesFor returns copies and an empty list for unrelated or unknown types", () => {
+  const r = registry();
+  r.registerLinkType({ name: "feeds3", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many" });
+  const found = r.linkTypesFor("Source");
+  assert.ok(found.some((l) => l.name === "feeds3"));
+  found.find((l) => l.name === "feeds3")!.cardinality = "many-to-many";
+  assert.equal(r.getLinkType("feeds3")!.cardinality, "one-to-many");
+  assert.deepEqual(r.linkTypesFor("NoSuchType"), []);
+});
+
+test("link types: getLinkType and listLinkTypes return copies that cannot change cardinality or endpoints", () => {
+  const r = registry();
+  r.registerLinkType({ name: "feeds3", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many" });
+  (r.getLinkType("feeds3") as any).cardinality = "many-to-many";
+  (r.listLinkTypes().find((l) => l.name === "feeds3") as any).targetType = "Source";
+  const l = r.getLinkType("feeds3")!;
+  assert.equal(l.cardinality, "one-to-many");
+  assert.equal(l.targetType, "HarvestJob");
+});
+
+test("getObjectType and listObjectTypes return isolated copies", () => {
+  const r = registry();
+  const got = r.getObjectType("Source")!;
+  got.properties.url = { type: "number" };
+  got.tags = ["tampered"];
+  const listed = r.listObjectTypes().find((t) => t.name === "Source")!;
+  listed.properties.id = { type: "boolean" };
+  const fresh = r.getObjectType("Source")!;
+  assert.equal(fresh.properties.url.type, "string");
+  assert.equal(fresh.properties.id.type, "string");
+  assert.notDeepEqual(fresh.tags, ["tampered"]);
+});
+
+test("getMetric, listMetrics and listActions return isolated copies", () => {
+  const r = registry();
+  r.registerMetric({ name: "iso_sources", version: 1, objectType: "Source", computation: "count" });
+  r.registerAction({ name: "iso_touch", version: 1, objectType: "Source", parameters: { note: { type: "string" } } } as any);
+  (r.getMetric("iso_sources") as any).computation = "sum";
+  (r.listMetrics().find((m) => m.name === "iso_sources") as any).objectType = "HarvestJob";
+  (r.listActions().find((a) => a.name === "iso_touch") as any).parameters.note = { type: "number" };
+  assert.equal(r.getMetric("iso_sources")!.computation, "count");
+  assert.equal(r.getMetric("iso_sources")!.objectType, "Source");
+  assert.equal(r.getAction("iso_touch")!.parameters.note.type, "string");
+});

@@ -204,3 +204,11 @@ test("reachable: does not include the start object and never repeats a node", ()
   assert.ok(!keys.includes("o1"));
   assert.equal(new Set(keys).size, keys.length);
 });
+
+test("traversal rejects fractional depth and never lists the start object", () => {
+  const { q } = build();
+  assert.throws(() => q.reachable("Owner", "o1", { maxDepth: 1.5 }), /maxDepth/);
+  assert.throws(() => q.paths({ type: "Owner", id: "o1" }, { type: "Record", id: "r4" }, { maxDepth: 0 }), /maxDepth/);
+  const all = q.reachable("Owner", "o1", { maxDepth: MAX_DEPTH });
+  assert.ok(!all.some((n) => n.type === "Owner" && n.id === "o1"));
+});

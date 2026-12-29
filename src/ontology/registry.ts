@@ -121,7 +121,7 @@ export class OntologyRegistry {
         }
       }
     }
-    this.objectTypes.set(def.name, { ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } });
+    this.objectTypes.set(def.name, structuredClone({ ...def, properties: { ...def.properties, [def.primaryKey]: { ...pk, required: true } } }));
     this.record('objectType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
@@ -142,11 +142,11 @@ export class OntologyRegistry {
 
   public getObjectType(name: string): ObjectTypeDefinition | undefined {
     const t = this.objectTypes.get(name);
-    return t ? { ...t } : undefined;
+    return t ? structuredClone(t) : undefined;
   }
 
   public listObjectTypes(): ObjectTypeDefinition[] {
-    return Array.from(this.objectTypes.values(), (t) => ({ ...t }));
+    return Array.from(this.objectTypes.values(), (t) => structuredClone(t));
   }
 
   public registerLinkType(def: LinkTypeDefinition): void {
@@ -169,17 +169,17 @@ export class OntologyRegistry {
       throw new Error(`LinkType '${def.name}' cannot change its source or target type; register a new link type`);
     }
     const upgrade = this.bump('linkType', 'LinkType', def.name, def.version, existing);
-    this.linkTypes.set(def.name, { ...def });
+    this.linkTypes.set(def.name, structuredClone(def));
     this.record('linkType', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getLinkType(name: string): LinkTypeDefinition | undefined {
     const l = this.linkTypes.get(name);
-    return l ? { ...l } : undefined;
+    return l ? structuredClone(l) : undefined;
   }
 
   public listLinkTypes(): LinkTypeDefinition[] {
-    return Array.from(this.linkTypes.values(), (l) => ({ ...l }));
+    return Array.from(this.linkTypes.values(), (l) => structuredClone(l));
   }
 
   /** Link types that start or end at the given object type. */
@@ -212,17 +212,17 @@ export class OntologyRegistry {
     }
     // One canonical computation per metric name: changing it needs a version bump.
     const upgrade = this.bump('metric', 'Metric', def.name, def.version, this.metrics.get(def.name));
-    this.metrics.set(def.name, { ...def });
+    this.metrics.set(def.name, structuredClone(def));
     this.record('metric', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getMetric(name: string): MetricDefinition | undefined {
     const m = this.metrics.get(name);
-    return m ? { ...m } : undefined;
+    return m ? structuredClone(m) : undefined;
   }
 
   public listMetrics(): MetricDefinition[] {
-    return Array.from(this.metrics.values(), (m) => ({ ...m }));
+    return Array.from(this.metrics.values(), (m) => structuredClone(m));
   }
 
   public registerAction(def: ActionTypeDefinition): void {
@@ -238,16 +238,17 @@ export class OntologyRegistry {
     checkProperties(`Action '${def.name}'`, def.parameters ?? {});
     checkActionShape(def, target);
     const upgrade = this.bump('action', 'Action', def.name, def.version, this.actions.get(def.name));
-    this.actions.set(def.name, { ...def, parameters: { ...(def.parameters ?? {}) } });
+    this.actions.set(def.name, { ...def, parameters: structuredClone(def.parameters ?? {}) });
     this.record('action', def.name, def.version, upgrade ? 'upgraded' : 'registered');
   }
 
   public getAction(name: string): ActionTypeDefinition | undefined {
-    return this.actions.get(name);
+    const a = this.actions.get(name);
+    return a ? copyAction(a) : undefined;
   }
 
   public listActions(): ActionTypeDefinition[] {
-    return Array.from(this.actions.values());
+    return Array.from(this.actions.values(), copyAction);
   }
 
   /** Registrations, upgrades and deprecations in order (optionally for one definition). */
@@ -347,4 +348,12 @@ function checkActionShape(def: ActionTypeDefinition, target: ObjectTypeDefinitio
       if (!target.properties[c]) throw new Error(`${label}: policy ${i + 1} names unknown column '${c}'`);
     }
   }
+}
+
+function copyAction(a: ActionTypeDefinition): ActionTypeDefinition {
+  const c: ActionTypeDefinition = { ...a, parameters: structuredClone(a.parameters) };
+  if (a.edits) c.edits = { ...a.edits };
+  if (a.preConditions) c.preConditions = [...a.preConditions];
+  if (a.policies) c.policies = [...a.policies];
+  return c;
 }
