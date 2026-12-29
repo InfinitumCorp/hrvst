@@ -304,3 +304,13 @@ test("linkTypesFor returns copies and an empty list for unrelated or unknown typ
   assert.equal(r.getLinkType("feeds3")!.cardinality, "one-to-many");
   assert.deepEqual(r.linkTypesFor("NoSuchType"), []);
 });
+
+test("link types: getLinkType and listLinkTypes return copies that cannot change cardinality or endpoints", () => {
+  const r = registry();
+  r.registerLinkType({ name: "feeds3", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many" });
+  (r.getLinkType("feeds3") as any).cardinality = "many-to-many";
+  (r.listLinkTypes().find((l) => l.name === "feeds3") as any).targetType = "Source";
+  const l = r.getLinkType("feeds3")!;
+  assert.equal(l.cardinality, "one-to-many");
+  assert.equal(l.targetType, "HarvestJob");
+});
