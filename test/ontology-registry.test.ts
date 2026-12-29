@@ -294,3 +294,13 @@ test("actions: nested parameter definitions are deep-copied on registration and 
   r.listActions().find((a) => a.name === "deepParamAction")!.parameters.note.description = "mutated";
   assert.equal(r.getAction("deepParamAction")!.parameters.note.description, "orig");
 });
+
+test("linkTypesFor returns copies and an empty list for unrelated or unknown types", () => {
+  const r = registry();
+  r.registerLinkType({ name: "feeds3", version: 1, sourceType: "Source", targetType: "HarvestJob", cardinality: "one-to-many" });
+  const found = r.linkTypesFor("Source");
+  assert.ok(found.some((l) => l.name === "feeds3"));
+  found.find((l) => l.name === "feeds3")!.cardinality = "many-to-many";
+  assert.equal(r.getLinkType("feeds3")!.cardinality, "one-to-many");
+  assert.deepEqual(r.linkTypesFor("NoSuchType"), []);
+});
