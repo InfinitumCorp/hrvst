@@ -314,3 +314,16 @@ test("link types: getLinkType and listLinkTypes return copies that cannot change
   assert.equal(l.cardinality, "one-to-many");
   assert.equal(l.targetType, "HarvestJob");
 });
+
+test("getObjectType and listObjectTypes return isolated copies", () => {
+  const r = registry();
+  const got = r.getObjectType("Source")!;
+  got.properties.url = { type: "number" };
+  got.tags = ["tampered"];
+  const listed = r.listObjectTypes().find((t) => t.name === "Source")!;
+  listed.properties.id = { type: "boolean" };
+  const fresh = r.getObjectType("Source")!;
+  assert.equal(fresh.properties.url.type, "string");
+  assert.equal(fresh.properties.id.type, "string");
+  assert.notDeepEqual(fresh.tags, ["tampered"]);
+});
