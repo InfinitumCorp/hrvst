@@ -327,3 +327,15 @@ test("getObjectType and listObjectTypes return isolated copies", () => {
   assert.equal(fresh.properties.id.type, "string");
   assert.notDeepEqual(fresh.tags, ["tampered"]);
 });
+
+test("getMetric, listMetrics and listActions return isolated copies", () => {
+  const r = registry();
+  r.registerMetric({ name: "iso_sources", version: 1, objectType: "Source", computation: "count" });
+  r.registerAction({ name: "iso_touch", version: 1, objectType: "Source", parameters: { note: { type: "string" } } } as any);
+  (r.getMetric("iso_sources") as any).computation = "sum";
+  (r.listMetrics().find((m) => m.name === "iso_sources") as any).objectType = "HarvestJob";
+  (r.listActions().find((a) => a.name === "iso_touch") as any).parameters.note = { type: "number" };
+  assert.equal(r.getMetric("iso_sources")!.computation, "count");
+  assert.equal(r.getMetric("iso_sources")!.objectType, "Source");
+  assert.equal(r.getAction("iso_touch")!.parameters.note.type, "string");
+});
