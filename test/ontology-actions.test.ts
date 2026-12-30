@@ -267,3 +267,21 @@ test("commit hook receives the plan instead of the store; a throwing hook is rej
   assert.equal(audit.entries()[1].outcome, "rejected");
   assert.equal(audit.verify().valid, true);
 });
+
+test("verifyChain accepts an empty log and rejects a non-object entry", () => {
+  assert.deepEqual(verifyChain([]), { valid: true });
+  const log = new AuditLog();
+  const e = log.append({ actor: "a", actionName: "x", status: "planned" } as never);
+  assert.deepEqual(verifyChain([e]), { valid: true });
+  const bad = verifyChain([e, null as never]);
+  assert.equal(bad.valid, false);
+  assert.equal(bad.brokenAt, 2);
+  assert.equal(bad.error, "entry is not an object");
+});
+
+test("canonicalJson is key-order independent and drops undefined object members", () => {
+  assert.equal(canonicalJson({ b: 1, a: { d: 2, c: [3, { y: 1, x: 2 }] } }), canonicalJson({ a: { c: [3, { x: 2, y: 1 }], d: 2 }, b: 1 }));
+  assert.equal(canonicalJson({ a: 1, b: undefined }), '{"a":1}');
+  assert.equal(canonicalJson(undefined), "null");
+  assert.equal(canonicalJson([undefined, null]), "[null,null]");
+});

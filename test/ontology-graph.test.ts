@@ -407,3 +407,42 @@ test("lineage graph: returned edges are copies, so callers cannot rewrite the au
   assert.equal(again.fieldLevel![0].upstreamField, "x");
   assert.equal(again.downstreamId, "b");
 });
+
+test("lineage graph: listEdges, getUpstream and getDownstream return copies that cannot corrupt the graph", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }));
+  const listed = g.listEdges()[0];
+  listed.transformation = "tampered";
+  listed.fieldLevel![0].downstreamField = "tampered";
+  g.getUpstream("b")[0].downstreamId = "zzz";
+  g.getDownstream("a")[0].fieldLevel![0].upstreamField = "tampered";
+  const fresh = g.getEdge("e1")!;
+  assert.equal(fresh.transformation, "copy");
+  assert.equal(fresh.downstreamId, "b");
+  assert.deepEqual(fresh.fieldLevel, [{ upstreamField: "x", downstreamField: "y" }]);
+  assert.deepEqual(g.fieldImpact("a", "x"), [{ objectId: "b", field: "y" }]);
+});
+
+test("lineage graph: mutating the caller's edge after addEdge does not alter the stored edge", () => {
+  const g = new LineageGraph();
+  const input = edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }] }) as any;
+  g.addEdge(input);
+  input.downstreamId = "tampered";
+  input.fieldLevel[0].downstreamField = "tampered";
+  const stored = g.getEdge("e1")!;
+  assert.equal(stored.downstreamId, "b");
+  assert.deepEqual(stored.fieldLevel, [{ upstreamField: "x", downstreamField: "y" }]);
+});
+
+test("lineage graph: fieldImpact from '*' follows every mapping and an unmapped edge yields '*' downstream", () => {
+  const g = new LineageGraph();
+  g.addEdge(edge("e1", "a", "b", { fieldLevel: [{ upstreamField: "x", downstreamField: "y" }, { upstreamField: "p", downstreamField: "q" }] }));
+  g.addEdge(edge("e2", "b", "c"));
+  const out = g.fieldImpact("a", "*");
+  assert.deepEqual(out, [
+    { objectId: "b", field: "y" },
+    { objectId: "b", field: "q" },
+    { objectId: "c", field: "*" },
+  ]);
+  assert.deepEqual(g.fieldImpact("a", "nope"), []);
+});
