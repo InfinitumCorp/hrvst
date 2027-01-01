@@ -125,7 +125,7 @@ function run(seed: number, steps: number) {
         if (m) (m.status === "claimed" && pick(2) ? store.releaseMission(m.id, m.claimer) : store.cancelMission(m.id));
       } else if (op === 17) {
         const p = any(packets);
-        if (p) (pick(2) ? store.signalArchitect(p.id) : store.remindMe(p.id, pick(4) ? 1 + pick(30) : null));
+        if (p) (pick(2) ? store.signalConductor(p.id) : store.remindMe(p.id, pick(4) ? 1 + pick(30) : null));
         const s = any(store.signals);
         if (s && pick(2)) store.markDelivered(s.id);
       } else if (op === 18) {

@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { CLAIM_TIMEOUT_MS, ESCROW, HrvstBackend } from "../src/domain.ts";
 import { createHrvstServer } from "../src/server.ts";
 import { createCidVerifier } from "../src/cid.ts";
-import { deliverPending } from "../examples/architect-signal.ts";
+import { deliverPending } from "../examples/conductor-signal.ts";
 
 function keptPacket(store: HrvstBackend, owner: string, note = "Pothole at the crossing, about a hand wide.") {
   const cap = store.capture({ owner, note, placeLabel: "Crossing", placeClass: "street" });
@@ -83,7 +83,7 @@ test("over HTTP, top-ups and signal delivery are for services only, and the brid
   const verify = createCidVerifier("https://id.example", async () => new Response(JSON.stringify({ cid: "cid:ada", username: "ada" }), { status: 200 }));
   const hrvst = createHrvstServer("svc", verify);
   const runs: unknown[] = [];
-  const architect = createServer((req, res) => {
+  const conductor = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
@@ -93,9 +93,9 @@ test("over HTTP, top-ups and signal delivery are for services only, and the brid
     });
   });
   await new Promise<void>((r) => hrvst.listen(0, "127.0.0.1", r));
-  await new Promise<void>((r) => architect.listen(0, "127.0.0.1", r));
+  await new Promise<void>((r) => conductor.listen(0, "127.0.0.1", r));
   const hrvstUrl = `http://127.0.0.1:${(hrvst.address() as AddressInfo).port}`;
-  const architectUrl = `http://127.0.0.1:${(architect.address() as AddressInfo).port}`;
+  const conductorUrl = `http://127.0.0.1:${(conductor.address() as AddressInfo).port}`;
   const post = (path: string, token: string, body: unknown = {}) =>
     fetch(`${hrvstUrl}${path}`, {
       method: "POST",
@@ -112,43 +112,43 @@ test("over HTTP, top-ups and signal delivery are for services only, and the brid
     const signal = await (await post(`/v1/packets/${packet.id}/signal`, "svc")).json();
     assert.equal((await post(`/v1/signals/${signal.id}/delivered`, "t-ada")).status, 403);
 
-    const delivered = await deliverPending({ hrvstUrl, architectUrl, hrvstToken: "svc" });
+    const delivered = await deliverPending({ hrvstUrl, conductorUrl, hrvstToken: "svc" });
     assert.deepEqual(delivered, [signal.id]);
     assert.equal(runs.length, 1);
     const after = await (await fetch(`${hrvstUrl}/v1/board`, { headers: { authorization: "Bearer svc" } })).json();
     const marked = after.signals.find((s: { id: string }) => s.id === signal.id);
     assert.equal(marked.delivered, true);
     assert.equal(marked.architectScoreId, "run_1");
-    assert.deepEqual(await deliverPending({ hrvstUrl, architectUrl, hrvstToken: "svc" }), [], "nothing is sent twice");
+    assert.deepEqual(await deliverPending({ hrvstUrl, conductorUrl, hrvstToken: "svc" }), [], "nothing is sent twice");
   } finally {
     await new Promise((r) => hrvst.close(r));
-    await new Promise((r) => architect.close(r));
+    await new Promise((r) => conductor.close(r));
   }
 });
 
-test("the Architect bridge frees the connection of a failed reply instead of leaving its body unread", async () => {
+test("the Conductor bridge frees the connection of a failed reply instead of leaving its body unread", async () => {
   const realFetch = globalThis.fetch;
   const cancelled: string[] = [];
   const failing = (name: string, status: number) =>
     new Response(new ReadableStream({ cancel() { cancelled.push(name); } }), { status });
-  let fail: "board" | "architect" | "mark" = "board";
+  let fail: "board" | "conductor" | "mark" = "board";
   globalThis.fetch = (async (input: string | URL | Request) => {
     const url = String(input);
     if (url.endsWith("/v1/board")) {
       if (fail === "board") return failing("board", 503);
       return Response.json({ signals: [{ id: "sig_1", goal: "fix", packetId: "pkt_1", delivered: false }] });
     }
-    if (url.endsWith("/v1/signals/hrvst")) return fail === "architect" ? failing("architect", 502) : Response.json({ runId: "run_1" });
+    if (url.endsWith("/v1/signals/hrvst")) return fail === "conductor" ? failing("conductor", 502) : Response.json({ runId: "run_1" });
     return failing("mark", 401);
   }) as typeof fetch;
   try {
-    const opts = { hrvstUrl: "http://hrvst.test", architectUrl: "http://architect.test", hrvstToken: "svc" };
+    const opts = { hrvstUrl: "http://hrvst.test", conductorUrl: "http://conductor.test", hrvstToken: "svc" };
     await assert.rejects(deliverPending(opts), /hrvst 503/);
-    fail = "architect";
-    await assert.rejects(deliverPending(opts), /architect 502/);
+    fail = "conductor";
+    await assert.rejects(deliverPending(opts), /conductor 502/);
     fail = "mark";
     await assert.rejects(deliverPending(opts), /hrvst mark sig_1: 401/);
-    assert.deepEqual(cancelled, ["board", "architect", "mark"]);
+    assert.deepEqual(cancelled, ["board", "conductor", "mark"]);
   } finally {
     globalThis.fetch = realFetch;
   }

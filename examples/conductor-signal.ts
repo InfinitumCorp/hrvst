@@ -1,16 +1,16 @@
 /**
- * Hand a queued HRVST fault to a running :\ARCHITECT\ server.
- * Architect's own policy still pauses before irreversible actions.
+ * Hand a queued HRVST fault to a running /CNDCTR/ server.
+ * Conductor's own policy still pauses before irreversible actions.
  *
  * Every request has a deadline (`timeoutMs`, default 15 s), so a stalled server cannot hang a run. The
- * fault's id goes with it as `Idempotency-Key`, so if marking it delivered in HRVST fails after Architect
+ * fault's id goes with it as `Idempotency-Key`, so if marking it delivered in HRVST fails after Conductor
  * took it, the retry on the next run can be recognised as the same fault.
  */
 export async function deliverFault(opts: {
   hrvstUrl: string;
-  architectUrl: string;
+  conductorUrl: string;
   hrvstToken?: string;
-  architectToken?: string;
+  conductorToken?: string;
   signalId: string;
   goal: string;
   packetId: string;
@@ -20,9 +20,9 @@ export async function deliverFault(opts: {
     "content-type": "application/json",
     ...(token ? { authorization: `Bearer ${token}` } : {}),
   });
-  const response = await fetch(`${opts.architectUrl}/v1/signals/hrvst`, {
+  const response = await fetch(`${opts.conductorUrl}/v1/signals/hrvst`, {
     method: "POST",
-    headers: { ...headers(opts.architectToken), "idempotency-key": opts.signalId },
+    headers: { ...headers(opts.conductorToken), "idempotency-key": opts.signalId },
     body: JSON.stringify({
       type: "fault",
       payload: { packetId: opts.packetId, goal: opts.goal, source: "hrvst" },
@@ -32,21 +32,21 @@ export async function deliverFault(opts: {
   if (!response.ok) {
     // Free the connection now instead of at garbage collection.
     await response.body?.cancel().catch(() => {});
-    throw new Error(`architect ${response.status}`);
+    throw new Error(`conductor ${response.status}`);
   }
   const body = (await response.json().catch(() => ({}))) as { runId?: unknown } | null;
   return typeof body?.runId === "string" ? { runId: body.runId } : {};
 }
 
 /**
- * Hand every pending HRVST fault to Architect, then mark each one delivered in HRVST
+ * Hand every pending HRVST fault to Conductor, then mark each one delivered in HRVST
  * so it is not sent twice. Needs the HRVST service token; stops at the first failure.
  */
 export async function deliverPending(opts: {
   hrvstUrl: string;
-  architectUrl: string;
+  conductorUrl: string;
   hrvstToken?: string;
-  architectToken?: string;
+  conductorToken?: string;
   timeoutMs?: number;
 }): Promise<string[]> {
   const auth: Record<string, string> = opts.hrvstToken ? { authorization: `Bearer ${opts.hrvstToken}` } : {};
@@ -78,16 +78,16 @@ export async function deliverPending(opts: {
 }
 
 /**
- * Run the bridge: `node --experimental-strip-types examples/architect-signal.ts [--every <minutes>]`.
- * Reads HRVST_URL, ARCHITECT_URL, HRVST_API_TOKEN and ARCHITECT_TOKEN. Once by default; with --every it
+ * Run the bridge: `node --experimental-strip-types examples/conductor-signal.ts [--every <minutes>]`.
+ * Reads HRVST_URL, CONDUCTOR_URL, HRVST_API_TOKEN and CONDUCTOR_TOKEN (legacy ARCHITECT_URL / ARCHITECT_TOKEN still accepted). Once by default; with --every it
  * keeps going, and a failed run is logged and tried again at the next interval.
  */
 const self = process.argv[1] ?? "";
-if (self.endsWith("architect-signal.ts") || self.endsWith("architect-signal.js")) {
+if (self.endsWith("conductor-signal.ts") || self.endsWith("conductor-signal.js")) {
   const hrvstUrl = process.env.HRVST_URL?.replace(/\/+$/, "");
-  const architectUrl = process.env.ARCHITECT_URL?.replace(/\/+$/, "");
-  if (!hrvstUrl || !architectUrl) {
-    console.error("set HRVST_URL and ARCHITECT_URL (and HRVST_API_TOKEN, ARCHITECT_TOKEN as needed)");
+  const conductorUrl = (process.env.CONDUCTOR_URL ?? process.env.ARCHITECT_URL)?.replace(/\/+$/, "");
+  if (!hrvstUrl || !conductorUrl) {
+    console.error("set HRVST_URL and CONDUCTOR_URL (and HRVST_API_TOKEN, CONDUCTOR_TOKEN as needed)");
     process.exit(2);
   }
   const at = process.argv.indexOf("--every");
@@ -96,7 +96,7 @@ if (self.endsWith("architect-signal.ts") || self.endsWith("architect-signal.js")
     console.error("--every takes a whole number of minutes from 1 to 1440");
     process.exit(2);
   }
-  const opts = { hrvstUrl, architectUrl, hrvstToken: process.env.HRVST_API_TOKEN, architectToken: process.env.ARCHITECT_TOKEN };
+  const opts = { hrvstUrl, conductorUrl, hrvstToken: process.env.HRVST_API_TOKEN, conductorToken: process.env.CONDUCTOR_TOKEN ?? process.env.ARCHITECT_TOKEN };
   let running = false;
   const once = async () => {
     // A slow run is never overlapped by the next one, which would hand the same faults over twice.

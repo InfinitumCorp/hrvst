@@ -16,7 +16,7 @@ function safeToken(value: string): string {
   return value.replace(/[^A-Za-z0-9._:!+-]/g, "").slice(0, 64);
 }
 
-/** Routing note for logs and an Architect fault. Null when the lookup found nothing. */
+/** Routing note for logs and a Conductor fault. Null when the lookup found nothing. */
 export function geoRoutingNote(annotation: GeoAnnotation): string | null {
   const country = annotation.country ? safeToken(annotation.country) : "";
   const categories = [...new Set(annotation.categories.map(safeToken).filter(Boolean))].sort();

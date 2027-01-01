@@ -23,7 +23,7 @@ This inventory is what each product can collect or already collects. It is not a
 | Approximate area (0.01° grid), photo, checklist facts, barcode, noise level, follow-up text, observed time | No | Travel onto a non-restricted packet and its listing; area is refused on restricted places | Device measurement or file, then the capture |
 | Missions, answers, credits, licences, activity lines | No | The marketplace itself | Ledger |
 | Billing plan | No | Stripe Checkout via the revenue Worker; hidden when `HRVST_BILLING=off` | HRVST never holds a card |
-| MIL field observations (`HRVST_EDITION=mil` only) | No. Not usage events. The usage collector is unchanged | Never listed, licensed, or paid. No Architect tasking and no weapons release | Separate MIL log. Callsign and Cumulus ID stay there. Released reports feed ARGUS and ODIN without the observer id. Held reports do not leave. The point is the reported observation, not a wearer track |
+| MIL field observations (`HRVST_EDITION=mil` only) | No. Not usage events. The usage collector is unchanged | Never listed, licensed, or paid. No Conductor tasking and no weapons release | Separate MIL log. Callsign and Cumulus ID stay there. Released reports feed ARGUS and ODIN without the observer id. Held reports do not leave. The point is the reported observation, not a wearer track |
 
 ## Cumulus://ID (`infinitum-nexus` `packages/cid`, `cumulus-id-ru`)
 
@@ -33,7 +33,7 @@ User file: sign-in and session events only, if the issuer or a product sends the
 
 ## Cumulus://Mail and Cumulus://Cloud (`cumulus-mail`, `cumulus-mail-ru`, nexus `packages/mail` and `packages/cloud`)
 
-Already collected: mailbox address (`name@cumuluscloud.app`), messages between Cumulus addresses, subjects, addresses, snippets, headers, display names, signatures, authentication results (encrypted in Postgres), attachment bytes, drafts, folders, threads, aliases, calendar, contacts, Architect tasks, SCALVS briefs. Encrypted at rest. Not scanned for ads. External delivery is not in the preview. Cloud stores Drive bytes and file metadata. Share notices and wallet receipts go out as mail.
+Already collected: mailbox address (`name@cumuluscloud.app`), messages between Cumulus addresses, subjects, addresses, snippets, headers, display names, signatures, authentication results (encrypted in Postgres), attachment bytes, drafts, folders, threads, aliases, calendar, contacts, Conductor tasks, SCALVS briefs. Encrypted at rest. Not scanned for ads. External delivery is not in the preview. Cloud stores Drive bytes and file metadata. Share notices and wallet receipts go out as mail.
 
 User file: feature events (open, send, search) only. Message bodies, attachments, contacts and files stay in Mail and Cloud. Commercial sale of message or document content is out of scope for the usage collector.
 
@@ -103,11 +103,11 @@ Already collected: the question, context, product key, user CID, source, forecas
 
 User file: that a forecast was asked, not the seed material, unless a product puts that text in a short non-identifying prop (long text is dropped).
 
-## Architect / Conductor (`architect`)
+## Conductor / Conductor (`conductor`)
 
 Already collected: the goal text, plan, tool actions, evidence, screenshots on handoff, token spend, Cumulus ID of owners, saved plans, schedules, signal payloads from other products (flattened into the goal). Android counts screen views and sessions in Amplitude with taps, text, replay, IP, location and advertising ids off. Browser and workspace contents are whatever the run was allowed to read.
 
-User file: usage events. Goals, files and page contents stay in the Architect data directory.
+User file: usage events. Goals, files and page contents stay in the Conductor data directory.
 
 ## THRONE][OS and Nether (`throne-os`)
 
@@ -137,5 +137,5 @@ User file: usage events. Payment instruments are not HRVST properties (card keys
 ## What must not move onto the commercial market
 
 - Observations from `private_residence`, `school`, `hospital`, `military` and `home_interior`.
-- Any instruction that tasks a military system. Missions already refuse those place classes, and a military packet cannot start an Architect signal.
+- Any instruction that tasks a military system. Missions already refuse those place classes, and a military packet cannot start a Conductor signal.
 - Biometric templates, message and mail bodies, VPN destinations, and precise tracks. The usage collector drops the property keys that would carry them, and packaging a summary uses the privacy filter.

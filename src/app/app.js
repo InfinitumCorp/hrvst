@@ -618,7 +618,7 @@
           h("button", { type: "button", onclick: () => act(t("List"), () => api(`/v1/packets/${p.id}/decide`, { action: "list", priceCredits: Number(price.value) })) }, p.status === "listed" ? t("Update price") : t("List for sale")),
           p.status === "private" || p.status === "listed" ? remindControl(p) : null,
           p.status === "private" || p.status === "listed"
-            ? h("button", { type: "button", onclick: () => act(t("Report to Architect"), () => api(`/v1/packets/${p.id}/signal`, {})) }, t("Report as a fault"))
+            ? h("button", { type: "button", onclick: () => act(t("Report to Conductor"), () => api(`/v1/packets/${p.id}/signal`, {})) }, t("Report as a fault"))
             : null,
           del,
         ) : erasable ? h("div", { class: "actions" }, del) : null,

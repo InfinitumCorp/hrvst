@@ -304,7 +304,7 @@ export interface CreditEntry {
   ref?: string;
 }
 
-export interface ArchitectSignal {
+export interface ConductorSignal {
   id: string;
   product: "hrvst";
   type: "fault";
@@ -356,7 +356,7 @@ export interface Board {
   missions: Mission[];
   grants: Grant[];
   ledger: CreditEntry[];
-  signals: ArchitectSignal[];
+  signals: ConductorSignal[];
   balances: Record<string, number>;
   /** The person's own repeating missions (a service sees all). */
   recurrences?: Recurrence[];

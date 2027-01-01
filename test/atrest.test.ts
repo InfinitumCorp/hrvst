@@ -347,7 +347,7 @@ test("a fault signal's goal, which repeats the observation, is sealed on disk to
       const cap = first.capture({ owner: "cid:ada", note: "Broken glass on the cycle lane.", placeLabel: "Underpass", placeClass: "street" });
       const packet = first.refine(cap.id).packet!;
       first.decide(packet.id, "keep");
-      const goal = first.signalArchitect(packet.id).goal;
+      const goal = first.signalConductor(packet.id).goal;
       first.save();
       const raw = readFileSync(file, "utf8");
       assert.ok(!raw.includes("Broken glass"));

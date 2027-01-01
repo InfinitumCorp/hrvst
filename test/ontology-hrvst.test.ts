@@ -25,7 +25,7 @@ function liveBoard() {
   b.claimMission(mission.id, "cid:field");
   b.submitMission(mission.id, p2.id, "cid:field");
   b.acceptMission(mission.id, "cid:auditor");
-  const signal = b.signalArchitect(packet.id, "cid:field");
+  const signal = b.signalConductor(packet.id, "cid:field");
   return { board: b.snapshot(), packet, p2, grant, mission, signal, cap, cap2 };
 }
 

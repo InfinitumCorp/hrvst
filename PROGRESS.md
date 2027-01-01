@@ -66,7 +66,7 @@ Result: `npm test` 183/183 passing, typecheck clean.
 
 ### Examples guarded by CI
 
-`examples/architect-signal.ts` (the standalone Architect-signal bridge the README points at)
+`examples/conductor-signal.ts` (the standalone Conductor-signal bridge the README points at)
 was outside the tsconfig include and could rot unnoticed. Added `examples` to the include; it
 compiles clean under the project's strict / `erasableSyntaxOnly` settings.
 
@@ -191,10 +191,10 @@ not in this branch are older snapshots that would delete current work. Nothing t
   deleted (`409` only for one already deleted); the web app shows Delete on it.
 - **Paying twice for one packet.** A claimer could send the buyer a packet the buyer already licensed,
   or the same packet to two of the buyer's missions. Refused (`409`).
-- **Erase left words behind.** Deleting a packet kept its place label, tags and the Architect fault
+- **Erase left words behind.** Deleting a packet kept its place label, tags and the Conductor fault
   report, whose `goal` quotes the observation. Now the label and tags go (unless licensed), a fault not
   yet handed over is withdrawn, and HRVST's copy of one already delivered keeps only the packet id.
-- **One waiting fault per packet**, so Architect cannot be flooded with copies (`409`).
+- **One waiting fault per packet**, so Conductor cannot be flooded with copies (`409`).
 - **Durable saves.** The data file and photo files are flushed (`fsync`) before being renamed into
   place, so a power cut cannot leave an empty file where the last good one was.
 - **Group commit.** At 20,000 packets one save took ~400 ms and every write did one. Writes that arrive
@@ -215,7 +215,7 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - **Place labels went to the market unfiltered.** Refine filtered the note but copied the place label
   as typed, and the market shows it to anyone ("Ivan's door, call +7 916…"). The label now goes through
   the same privacy filter; ordinary labels stay as written.
-- **Architect bridge.** `deliverPending` downloaded the whole board each run to find waiting faults.
+- **Conductor bridge.** `deliverPending` downloaded the whole board each run to find waiting faults.
   New service-only `GET /v1/signals?pending=1`; the bridge uses it.
 - **Memory-only by accident.** The image now defaults `HRVST_DATA_FILE=/data/hrvst.json`, and the server
   warns at start when it is unset (memory only, demo data, lost on restart).
@@ -228,7 +228,7 @@ not in this branch are older snapshots that would delete current work. Nothing t
 - **Review of this pass's own changes** (code-review, medium) found six issues, all fixed:
   the web app read only the market's first page (it now reads every page of 500, up to 10,000, with no
   visual change); `eraseAccount` left faults on sold-then-expired packets and deleted the photo a buyer
-  paid for; the Architect bridge aborted its run when a fault was withdrawn mid-run (a 404 now skips it);
+  paid for; the Conductor bridge aborted its run when a fault was withdrawn mid-run (a 404 now skips it);
   "issuer unavailable" answers bypassed the per-client failed-sign-in budget (now counted: 503, then 429,
   never 401); the image declares `VOLUME /data`; the data folder is fsynced after the rename (not on Windows).
 - **Waiting submissions.** A submission the buyer leaves for 3 days (contributor unpaid, reward held)
@@ -264,9 +264,9 @@ collection work is already in via #44; the rest are older work-in-progress snaps
   a minute per person; a person's `GET /v1/proof` gets the cached walk (the service walks afresh); an address
   over its failed-sign-in budget still serves tokens the issuer accepted in the last minute (carrier NAT).
   `test/load-guards.test.ts` (3).
-- **Architect bridge.** 15 s deadlines on every request, `Idempotency-Key` = fault id, tolerant of a reply
+- **Conductor bridge.** 15 s deadlines on every request, `Idempotency-Key` = fault id, tolerant of a reply
   without a run id, and runnable as a command (`--every N` minutes, no overlapping runs).
-  `test/architect-bridge.test.ts` (5).
+  `test/conductor-bridge.test.ts` (5).
 - **@search DNS rebinding closed on Node.** The crawler fetches pages through `createPublicOnlyFetch`, which
   checks every resolved address in the socket's own `lookup` (and IP literals before connecting), so a name
   that turns private between the check and the fetch is refused. Workers keep the platform fetch.
@@ -358,7 +358,7 @@ Re-checked `origin/feat/*` and `origin/cursor/*` with `git cherry`: nothing newe
 - **Token-carrying URLs must be https.** `REVENUE_URL` (gets each person's Cumulus ID token), `CID_ISSUER`
   (gets every sign-in token), `CONJURE_URL` (the product key) and the @search answer model URL (its API key)
   now refuse plain http except on localhost; the server refuses to start on a bad `REVENUE_URL` or
-  `CID_ISSUER`, and the bridges turn themselves off. The Architect bridge command is left alone: it often
+  `CID_ISSUER`, and the bridges turn themselves off. The Conductor bridge command is left alone: it often
   talks to HRVST over a private container network.
 
 - **One request could stop the server.** The handler parsed the request target with `new URL` before its
@@ -647,7 +647,7 @@ older `usage.ts`, so ported by hand rather than merged), with one tightening:
 
 Checked the highest-risk paths; all sound:
 
-- **Auth / authz.** `serviceOnly` gates `/v1/credits` (minting), settlement and the Architect
+- **Auth / authz.** `serviceOnly` gates `/v1/credits` (minting), settlement and the Conductor
   bridge; `lifecycle.test.ts` asserts a person (CID token) gets 403 on `/v1/credits` and a
   service succeeds. The startup guard above is what makes this hold in production — without a
   token, every caller is a service and could mint credits or read the whole board.
