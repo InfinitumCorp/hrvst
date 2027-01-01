@@ -1,7 +1,7 @@
 /**
  * The HRVST domain as an ontology: object types, typed links, governed metrics and
  * actions for accounts, captures, packets, missions, grants, credit lines and
- * Architect signals, plus a projection that loads the live board (HrvstBackend.snapshot())
+ * Conductor signals, plus a projection that loads the live board (HrvstBackend.snapshot())
  * into an OntologyStore and records instance- and field-level lineage
  * (account -> capture -> packet -> grant / mission / signal -> governed metric).
  *
@@ -153,7 +153,7 @@ export function registerHrvstOntology(registry: OntologyRegistry): OntologyRegis
     name: 'Signal',
     version: 1,
     primaryKey: 'id',
-    metadata: { ...meta, description: 'A fault signal for :\\ARCHITECT\\' },
+    metadata: { ...meta, description: 'A fault signal for /CNDCTR/' },
     tags: ['consumer'],
     properties: { id: str, packetId: reqStr, type: str, delivered: { type: 'boolean', required: true, defaultValue: false }, createdAt: reqDt },
   });
@@ -170,7 +170,7 @@ export function registerHrvstOntology(registry: OntologyRegistry): OntologyRegis
   link('licensedAs', 'Packet', 'Grant', 'one-to-many', 'the packet a licence covers');
   link('licensee', 'Account', 'Grant', 'one-to-many', 'the buyer holding the licence');
   link('ledgerOf', 'Account', 'CreditEntry', 'one-to-many', 'the account a credit line belongs to');
-  link('signalled', 'Packet', 'Signal', 'one-to-many', 'the packet an Architect fault is about');
+  link('signalled', 'Packet', 'Signal', 'one-to-many', 'the packet a Conductor fault is about');
 
   const metric = (name: string, objectType: string, computation: 'sum' | 'avg' | 'count' | 'min' | 'max', property: string | undefined, description: string) =>
     registry.registerMetric({ name, version: 1, objectType, computation, property, description });
@@ -184,7 +184,7 @@ export function registerHrvstOntology(registry: OntologyRegistry): OntologyRegis
   metric('mission_rewards', 'Mission', 'sum', 'rewardCredits', 'Mission rewards offered');
   metric('credit_flow', 'CreditEntry', 'sum', 'delta', 'Net change of Harvest Credits over the ledger lines');
   metric('credits_held', 'Account', 'sum', 'balance', 'Harvest Credits held by accounts');
-  metric('signal_count', 'Signal', 'count', undefined, 'Architect fault signals');
+  metric('signal_count', 'Signal', 'count', undefined, 'Conductor fault signals');
 
   registry.registerAction({
     name: 'listPacket',
@@ -218,7 +218,7 @@ export function registerHrvstOntology(registry: OntologyRegistry): OntologyRegis
     name: 'markSignalDelivered',
     version: 1,
     objectType: 'Signal',
-    description: 'The Architect bridge marks a fault handed over',
+    description: 'The Conductor bridge marks a fault handed over',
     parameters: {},
     edits: { delivered: { value: true } },
     preConditions: [{ description: 'the signal is still waiting', check: (o) => o.delivered !== true }],

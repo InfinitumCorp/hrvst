@@ -420,7 +420,7 @@ function ownerFor(who: Caller, asked: unknown): string {
   return who.profile.cid;
 }
 
-/** Some routes are for HRVST's own services (the Architect bridge, settlement) and admins, never for other people. */
+/** Some routes are for HRVST's own services (the Conductor bridge, settlement) and admins, never for other people. */
 function serviceOnly(who: Caller) {
   if (who.kind !== "service" && !who.admin) throw new HrvstError("this route is for services", 403);
 }
@@ -1255,7 +1255,7 @@ export function createHrvstServer(
       }
 
       if (resource === "packets" && id && action === "signal" && req.method === "POST") {
-        return await saved(202, store.signalArchitect(id, actor, routingNote));
+        return await saved(202, store.signalConductor(id, actor, routingNote));
       }
 
       if (resource === "missions" && req.method === "POST" && !id) {
@@ -1318,18 +1318,20 @@ export function createHrvstServer(
         if (action === "reject") return await saved(200, store.missionFor(store.rejectMission(id, actor), actor));
       }
 
-      // The Architect bridge reads the faults (?pending=1: only those not yet handed over) without the whole board.
+      // The Conductor bridge reads the faults (?pending=1: only those not yet handed over) without the whole board.
       if (resource === "signals" && !id && req.method === "GET") {
         serviceOnly(who);
         const pending = /^(1|true)$/.test(url.searchParams.get("pending") ?? "");
         return json(res, 200, store.signals.filter((s) => !pending || !s.delivered));
       }
 
-      // The Architect bridge marks a fault as handed over, with Architect's run or score id.
+      // The Conductor bridge marks a fault as handed over, with Conductor's run or score id.
       if (resource === "signals" && id && action === "delivered" && req.method === "POST") {
         serviceOnly(who);
         const body = await readBody(req);
-        const scoreId = body.architectScoreId === undefined ? undefined : text(body, "architectScoreId");
+        // `architectScoreId` is the stored field name; `conductorScoreId` is accepted as its alias.
+        const scoreField = body.architectScoreId !== undefined ? "architectScoreId" : "conductorScoreId";
+        const scoreId = body[scoreField] === undefined ? undefined : text(body, scoreField);
         return await saved(200, store.markDelivered(id, scoreId));
       }
 

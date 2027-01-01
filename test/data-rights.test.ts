@@ -207,12 +207,12 @@ test("deleting or erasing takes the words out of fault signals too", () => {
   const sold = packetFor(store, "cid:ada", "Loose drain cover by the school gate.").packet;
   const other = packetFor(store, "cid:other", "Bin overflowing at the stop.").packet;
   for (const p of [waiting, sent, sold, other]) store.decide(p.id, "keep");
-  store.signalArchitect(waiting.id);
-  const delivered = store.markDelivered(store.signalArchitect(sent.id).id, "run-1");
+  store.signalConductor(waiting.id);
+  const delivered = store.markDelivered(store.signalConductor(sent.id).id, "run-1");
   store.decide(sold.id, "list", 10);
   store.license(sold.id, "cid:buyer");
-  store.markDelivered(store.signalArchitect(sold.id).id);
-  store.signalArchitect(other.id);
+  store.markDelivered(store.signalConductor(sold.id).id);
+  store.signalConductor(other.id);
 
   store.decide(waiting.id, "delete");
   store.decide(sent.id, "delete");
@@ -231,7 +231,7 @@ test("a data file that kept the words of a deleted observation in a signal drops
   const store = new HrvstBackend();
   const { packet } = packetFor(store, "cid:field", "Cracked kerb by the bakery.");
   store.decide(packet.id, "keep");
-  const signal = { ...store.signalArchitect(packet.id) };
+  const signal = { ...store.signalConductor(packet.id) };
   store.decide(packet.id, "delete");
   const state = store.toJSON();
   state.signals = [signal];

@@ -188,7 +188,7 @@
     "List": "Выставление",
     "Update price": "Изменить цену",
     "List for sale": "Выставить на продажу",
-    "Report to Architect": "Сообщение Architect",
+    "Report to Conductor": "Сообщение Conductor",
     "Report as a fault": "Сообщить о неисправности",
     "Delete this packet? It leaves the market and cannot be listed again.": "Удалить этот пакет? Он уйдёт с рынка, и выставить его снова будет нельзя.",
     "Delete": "Удалить",

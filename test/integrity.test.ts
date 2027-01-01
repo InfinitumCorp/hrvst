@@ -205,8 +205,8 @@ test("deleting a packet withdraws its waiting fault report and wipes the words f
   const store = new HrvstBackend();
   const a = keptPacket(store, "cid:a", "Gas smell at the corner of Lenina 5.");
   const b = keptPacket(store, "cid:a", "Loose railing on the footbridge.");
-  store.signalArchitect(a.id, "cid:a");
-  const sent = store.signalArchitect(b.id, "cid:a");
+  store.signalConductor(a.id, "cid:a");
+  const sent = store.signalConductor(b.id, "cid:a");
   store.markDelivered(sent.id, "score-1");
   store.decide(a.id, "delete", undefined, "cid:a");
   store.decide(b.id, "delete", undefined, "cid:a");
@@ -218,13 +218,13 @@ test("deleting a packet withdraws its waiting fault report and wipes the words f
   assert.equal(store.verifyChain().ok, true);
 });
 
-test("a packet already waiting to go to Architect is not queued twice (asking again returns the same fault)", () => {
+test("a packet already waiting to go to Conductor is not queued twice (asking again returns the same fault)", () => {
   const store = new HrvstBackend();
   const p = keptPacket(store, "cid:a");
-  const first = store.signalArchitect(p.id, "cid:a");
-  assert.equal(store.signalArchitect(p.id, "cid:a").id, first.id, "asking again returns the fault already waiting");
+  const first = store.signalConductor(p.id, "cid:a");
+  assert.equal(store.signalConductor(p.id, "cid:a").id, first.id, "asking again returns the fault already waiting");
   store.markDelivered(first.id);
-  assert.notEqual(store.signalArchitect(p.id, "cid:a").id, first.id);
+  assert.notEqual(store.signalConductor(p.id, "cid:a").id, first.id);
 });
 
 test("a number question takes a number or numeric text, not true or a list", async () => {
@@ -242,7 +242,7 @@ test("erasing an account withdraws faults on its sold, expired packets and keeps
   store.addPhoto(cap.id, { type: "image/png", bytes: Buffer.alloc(64, 3), width: 8, height: 8, removed: [] }, true, "cid:a");
   const packet = store.refine(cap.id).packet!;
   store.decide(packet.id, "list", 40, "cid:a");
-  store.signalArchitect(packet.id, "cid:a");
+  store.signalConductor(packet.id, "cid:a");
   const grant = store.license(packet.id, "cid:buyer");
   store.sweep(Date.parse(packet.expiresAt) + 1000);
   assert.equal(packet.status, "retired");

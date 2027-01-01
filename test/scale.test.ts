@@ -137,9 +137,9 @@ test("a resent capture is found by its device id, also after a reload, and not a
 test("GET /v1/signals is for services; ?pending=1 leaves out faults already handed over", async () => {
   const store = getBackend();
   const [a, b] = listMany(store, 2, "cid:signals");
-  const first = store.signalArchitect(a!, "cid:signals");
+  const first = store.signalConductor(a!, "cid:signals");
   store.markDelivered(first.id);
-  const second = store.signalArchitect(b!, "cid:signals");
+  const second = store.signalConductor(b!, "cid:signals");
   const server = createHrvstServer("svc", async (t) => (t === "person" ? { cid: "cid:signals" } : null));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;

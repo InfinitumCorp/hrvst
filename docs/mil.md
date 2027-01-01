@@ -2,7 +2,7 @@
 
 Soldier field observations for ARGUS and ODIN. This edition is off unless `HRVST_EDITION=mil`. The commercial marketplace, billing, and usage collection are unchanged when the variable is unset.
 
-Mission data is never sold. A report is not a capture, a packet, a listing, or a licence. HRVST does not task military systems: there is no engagement, no weapons release, and no Architect fault for these reports. `potentialThreat` is only what the soldier marked. It is not an order.
+Mission data is never sold. A report is not a capture, a packet, a listing, or a licence. HRVST does not task military systems: there is no engagement, no weapons release, and no Conductor fault for these reports. `potentialThreat` is only what the soldier marked. It is not an order.
 
 ## What is stored
 

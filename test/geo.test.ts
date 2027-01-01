@@ -416,9 +416,9 @@ test("a routing note is appended only as a geo annotation", () => {
   assert.ok(packet);
   store.decide(packet.id, "keep");
   // Each is handed over before the next, since a pending fault is returned as it is.
-  const plain = store.markDelivered(store.signalArchitect(packet.id).id);
-  const noted = store.markDelivered(store.signalArchitect(packet.id, undefined, "country US; categories google").id);
-  const injected = store.markDelivered(store.signalArchitect(packet.id, undefined, "country US\ninjected").id);
+  const plain = store.markDelivered(store.signalConductor(packet.id).id);
+  const noted = store.markDelivered(store.signalConductor(packet.id, undefined, "country US; categories google").id);
+  const injected = store.markDelivered(store.signalConductor(packet.id, undefined, "country US\ninjected").id);
   assert.equal(noted.goal, `${plain.goal} Geo routing: country US; categories google.`);
   assert.equal(injected.goal, plain.goal);
   assert.match(plain.goal, /approval/);

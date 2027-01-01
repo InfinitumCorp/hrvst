@@ -6,7 +6,7 @@ Personal data exchange. A capture is refined, privacy-filtered, and packaged. Th
 
 **Premise** ([premise.com](https://premise.com)) is the data buyer to approach. They already pay people for retail-shelf audits and public-place inspections. Status: prospective. There is no contract, no Harvest Credit balance, and no licence until a person signs one. A mission from Premise may ask only for `retail`, `street`, `public_building`, or `field`.
 
-A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal is a service request. Architect still stops before any irreversible step. The standalone bridge is `examples/architect-signal.ts`. `deliverPending` posts each undelivered fault to `POST /v1/signals/hrvst` on the Architect server, then marks it delivered in HRVST so it is never sent twice. Signalling a packet again while its fault is still waiting returns that same signal, so a double tap does not open two service requests.
+A kept or listed packet can emit a `fault` signal for /CNDCTR/. The signal is a service request. Conductor still stops before any irreversible step. The standalone bridge is `examples/conductor-signal.ts`. `deliverPending` posts each undelivered fault to `POST /v1/signals/hrvst` on the Conductor server, then marks it delivered in HRVST so it is never sent twice. Signalling a packet again while its fault is still waiting returns that same signal, so a double tap does not open two service requests.
 
 ## API
 
@@ -24,7 +24,7 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | GET | `/v1/grants/:id` | the licensee collects the observation and its proof, with `check`: `verified`, `linked` or `broken`; the contributor stays anonymous |
 | GET | `/v1/proof` | walk the proof chain: `{ ok, packets, sealed, tip, brokenAt?, reason? }` |
 | GET | `/v1/books` | service only: do the money books hold? `{ ok, accounts, credits, escrow, held, problems }`: every balance must match its credit lines, and escrow the rewards still to be decided. The server also warns at startup if they do not |
-| POST | `/v1/packets/:id/signal` | queue an Architect fault |
+| POST | `/v1/packets/:id/signal` | queue a Conductor fault |
 | POST | `/v1/missions` | buyer posts a rewarded request; the reward is held in escrow; restricted places are refused; with `clientRef` (8 to 64 letters, digits, `-` or `_`) the same buyer sending it again gets what was posted (`200`), nothing escrowed twice |
 | POST | `/v1/missions/:id/claim` | `{ owner }`; one person holds at most 10 claimed (not yet submitted) missions at a time, the 11th is `409` |
 | POST | `/v1/missions/:id/submit` | `{ packetId }` |
@@ -33,8 +33,8 @@ A kept or listed packet can emit a `fault` signal for :\ARCHITECT\. The signal i
 | POST | `/v1/missions/:id/cancel` | buyer withdraws an open mission, or one claimed over 7 days ago with no submission; the reward comes back |
 | POST | `/v1/missions/:id/release` | claimer gives the mission back; they can claim that same mission again after 10 minutes (`429` before) |
 | POST | `/v1/missions/:id/reject` | buyer turns a submission down; the mission reopens, the reward stays held, and that packet cannot be sent again |
-| GET | `/v1/signals` | service only: the Architect faults; `?pending=1` for only those not yet handed over |
-| POST | `/v1/signals/:id/delivered` | service only: the Architect bridge marks a fault handed over, `{ architectScoreId? }` |
+| GET | `/v1/signals` | service only: the Conductor faults; `?pending=1` for only those not yet handed over |
+| POST | `/v1/signals/:id/delivered` | service only: the Conductor bridge marks a fault handed over, `{ architectScoreId? }` |
 | GET | `/v1/stats` | service only: uptime, requests by status class, rate-limited count, save timings, board counts and whether the credits add up; no account ids |
 | POST | `/v1/credits` | service only: issue Harvest Credits after payment, `{ account, credits, reason, ref? }`; with `ref` (the payment's reference, letters, digits, `.` `_` `:` `-`, up to 120) a repeat for the same account is not credited again and answers `duplicate: true` |
 | GET | `/v1/me/statement.csv` | your credit statement as a spreadsheet: every earning, purchase, hold and refund with the balance after it; `from` and `to` (`YYYY-MM-DD`, UTC, both included) narrow the dates. A service adds `?owner=` |
@@ -75,7 +75,7 @@ A mission may carry `deadlineDays` (1 to 90). Once a minute the server sweeps: a
 
 ## Your data
 
-- **Delete a packet** (`decide` with `delete`): the capture's note and place and the packet's observation, place and tags are wiped (also where an activity line repeats the place), a fault signal still waiting for Architect is dropped and the text of one already sent is blanked; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
+- **Delete a packet** (`decide` with `delete`): the capture's note and place and the packet's observation, place and tags are wiped (also where an activity line repeats the place), a fault signal still waiting for Conductor is dropped and the text of one already sent is blanked; proof hashes stay so the chain still verifies. If someone already bought a licence, their copy stays with them.
 - **Download** (`GET /v1/me/export`): everything HRVST holds about you as JSON.
 - **Erase** (`POST /v1/me/erase` with `{ "confirm": "erase" }`): wipes all your captures and packets and your app usage data, cancels the missions you posted that are open, claimed or awaiting your decision (reward refunded, the contributor told), stops your repeating missions, and gives back missions you claimed. The title, brief, questions and area of every mission you posted (finished ones too) are wiped, also from repeat templates and other people's activity lines. Licences already sold, your credit balance and the ledger stay.
 
@@ -426,7 +426,7 @@ node --experimental-strip-types src/settings.ts --no-geo-routing
 npm start -- --geo-routing off
 ```
 
-With both switches on, HRVST reads `data/geoip.dat` and `data/geosite.dat`, logs the client country and the request host's site categories, and adds that note to an Architect fault. `npm run geo:fetch` downloads the pinned v2fly releases, checks them against `geo.lock.json` and the official `.sha256sum` assets, and stops on a mismatch. The `.dat` files are not committed. See `THIRD_PARTY_NOTICES`.
+With both switches on, HRVST reads `data/geoip.dat` and `data/geosite.dat`, logs the client country and the request host's site categories, and adds that note to a Conductor fault. `npm run geo:fetch` downloads the pinned v2fly releases, checks them against `geo.lock.json` and the official `.sha256sum` assets, and stops on a mismatch. The `.dat` files are not committed. See `THIRD_PARTY_NOTICES`.
 
 Proof of perspective is a SHA-256 chain over owner, capture time, raw digest, and the filtered observation. Raw media is not stored.
 

@@ -21,7 +21,7 @@ import {
   CATEGORIES,
   type Area,
   type Answer,
-  type ArchitectSignal,
+  type ConductorSignal,
   type Question,
   type QuestionKind,
   type Category,
@@ -69,7 +69,7 @@ export interface SummaryOffer {
 }
 
 export { CONTRIBUTOR_SHARE_BPS, PLATFORM_FEE_BPS };
-export type { ArchitectSignal, Board, Capture, Delivery, Grant, Listing, Mission, Packet, PlaceClass };
+export type { ConductorSignal, Board, Capture, Delivery, Grant, Listing, Mission, Packet, PlaceClass };
 
 export type MarketSort = "newest" | "cheapest" | "quality" | "urgent";
 
@@ -287,7 +287,7 @@ function digitCount(match: string, min: number, max: number): boolean {
 }
 
 /** @mentions that call an Infinitum product rather than name a person; the privacy filter leaves them. */
-const PRODUCT_MENTIONS = new Set(["conjure", "search", "scalvs", "scalus", "architect", "hrvst", "harvest", "openclaw"]);
+const PRODUCT_MENTIONS = new Set(["conjure", "search", "scalvs", "scalus", "conductor", "architect", "hrvst", "harvest", "openclaw"]);
 
 /** The check digits of a Russian INN: one for an organisation's 10 digits, two for a person's 12. */
 function innValid(match: string): boolean {
@@ -570,7 +570,7 @@ export class HrvstBackend {
   recurrences = new Map<string, Recurrence>();
   grants: Grant[] = [];
   ledger: CreditEntry[] = [];
-  signals: ArchitectSignal[] = [];
+  signals: ConductorSignal[] = [];
   activity: Activity[] = [];
   /** Built-in usage collection for Infinitum user files; see usage.ts. */
   usage = new UsageLedger();
@@ -1566,11 +1566,11 @@ export class HrvstBackend {
   }
 
   /**
-   * Observe → Understand → Act. A kept or listed fault becomes an Architect score, still unapproved.
-   * While a packet's fault is still waiting to be handed to Architect, asking again returns that same
+   * Observe → Understand → Act. A kept or listed fault becomes a Conductor score, still unapproved.
+   * While a packet's fault is still waiting to be handed to Conductor, asking again returns that same
    * signal, so a double tap does not open two service requests.
    */
-  signalArchitect(packetId: string, actor?: string, routingNote?: string): ArchitectSignal {
+  signalConductor(packetId: string, actor?: string, routingNote?: string): ConductorSignal {
     const packet = this.requirePacket(packetId);
     mustBe(actor, packet.owner, "owner");
     if (packet.status !== "private" && packet.status !== "listed") {
@@ -1590,7 +1590,7 @@ export class HrvstBackend {
     ) {
       goal += ` Geo routing: ${routingNote}.`;
     }
-    const signal: ArchitectSignal = {
+    const signal: ConductorSignal = {
       id: nid("sig"),
       product: "hrvst",
       type: "fault",
@@ -1603,7 +1603,7 @@ export class HrvstBackend {
     return signal;
   }
 
-  markDelivered(signalId: string, architectScoreId?: string): ArchitectSignal {
+  markDelivered(signalId: string, architectScoreId?: string): ConductorSignal {
     const signal = this.signals.find((item) => item.id === signalId);
     if (!signal) throw new HrvstError("signal not found", 404);
     signal.delivered = true;
@@ -1759,7 +1759,7 @@ export class HrvstBackend {
 
   /**
    * A fault signal's goal repeats the observation and the place, so it goes with them: a fault still
-   * waiting is dropped (Architect must not be sent words their owner deleted), and one already handed
+   * waiting is dropped (Conductor must not be sent words their owner deleted), and one already handed
    * over keeps its record without the words.
    */
   private eraseSignals(packetIds: Set<string>) {

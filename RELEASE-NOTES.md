@@ -58,7 +58,7 @@ Branch `feat/hrvst-8h-claude-build`. Not yet merged to `main`; William does merg
 
 ### What HRVST does
 
-- **Silo**: capture, refine (opt-in for restricted places), keep, list, delete, and report a fault to Architect.
+- **Silo**: capture, refine (opt-in for restricted places), keep, list, delete, and report a fault to Conductor.
 - **Market**: listed packets with place, category, tags, severity, quality and price. Filters and paging.
 - **Missions**: buyers post rewarded requests held in escrow; people claim, submit, and get paid on accept. Deadlines, reject and cancel rules.
 - **Purchases and Credits**: licences with proof; Harvest Credit balance and ledger.

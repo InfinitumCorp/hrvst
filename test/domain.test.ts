@@ -85,7 +85,7 @@ test("mission acceptance cannot be spent twice", () => {
   assert.equal(store.balance("cid:field"), 34);
 });
 
-test("architect signal requires an owner decision first", () => {
+test("conductor signal requires an owner decision first", () => {
   const store = new HrvstBackend();
   const capture = store.capture({
     owner: "cid:field",
@@ -95,10 +95,10 @@ test("architect signal requires an owner decision first", () => {
   });
   const { packet } = store.refine(capture.id);
   assert.ok(packet);
-  assert.throws(() => store.signalArchitect(packet.id));
+  assert.throws(() => store.signalConductor(packet.id));
   store.decide(packet.id, "keep");
-  const signal = store.signalArchitect(packet.id);
-  assert.equal(store.signalArchitect(packet.id).id, signal.id, "asking again while it waits gives the same fault");
+  const signal = store.signalConductor(packet.id);
+  assert.equal(store.signalConductor(packet.id).id, signal.id, "asking again while it waits gives the same fault");
   assert.equal(store.signals.filter((x) => x.packetId === packet.id).length, 1);
   assert.equal(signal.type, "fault");
   assert.match(signal.goal, /approval/);
@@ -130,7 +130,7 @@ test("restricted observations are not sold, and a military site is not tasked", 
   });
   const military = store.refine(mil.id, true).packet!;
   store.decide(military.id, "keep");
-  assert.throws(() => store.signalArchitect(military.id), /does not task military/);
+  assert.throws(() => store.signalConductor(military.id), /does not task military/);
   const mission = store.postMission({ buyer: "cid:buyer", title: "Street", brief: "", rewardCredits: 10, placeClass: "street" });
   store.claimMission(mission.id, "cid:field");
   assert.throws(() => store.submitMission(mission.id, military.id), /not sold/);
